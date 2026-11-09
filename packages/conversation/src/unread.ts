@@ -31,6 +31,8 @@ export interface StreamJudge {
   stream: string
   /** The person reading. */
   me: string
+  /** Keys whose messages count as `me`'s own: the agents `me` owns (`ownAgentsOf`, PEE-79). */
+  mine?: ReadonlySet<string>
   /** Whether `me` is a member — {@link membershipOf} for a file, the roster for a channel. */
   member: boolean
   /** Unix seconds `me` became a member; undefined for a channel, where the roster has no join time. */
@@ -82,7 +84,8 @@ export function isUnread(message: Message, root: string | undefined, merged: Rea
  * lit a stream, new and seen*).
  */
 export function lightsIn(message: Pick<Message, 'pubkey' | 'content' | 'created_at'>, judge: StreamJudge): boolean {
-  if (message.pubkey === judge.me) return false
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
+  if (message.pubkey === judge.me || judge.mine?.has(message.pubkey)) return false
   const mentioned = peopleNamedInBody(message.content).has(judge.me)
   if (!mentioned && (!judge.member || judge.muted)) return false
   return judge.since === undefined || message.created_at >= judge.since

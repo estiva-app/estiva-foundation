@@ -576,6 +576,8 @@ export interface PlaceJudge {
   stream: string
   /** The person reading. */
   me: string
+  /** Keys whose messages count as `me`'s own: the agents `me` owns (`ownAgentsOf`, PEE-79). */
+  mine?: ReadonlySet<string>
   /** {@link followingOf} for `me` on the place. */
   following: Following
   /** Whether `me` muted the place (`estiva:muted:v1`): a mute already kept still lights only mentions. */
@@ -652,7 +654,8 @@ function startedOn(message: Pick<Message, 'created_at'>, following: Following): 
  * and at All every message since All. Unread is this and newer than its marker.
  */
 function lightsOnPlace(message: Message, root: string | undefined, judge: PlaceJudge, inConversationSince: number | undefined): boolean {
-  if (message.pubkey === judge.me) return false
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
+  if (message.pubkey === judge.me || judge.mine?.has(message.pubkey)) return false
   if (peopleNamedInBody(message.content).has(judge.me)) return true
   const { following } = judge
   const levelLights =
