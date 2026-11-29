@@ -11,7 +11,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { computeEventId, serializeBlockDocument, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
-import { buildActionEvent, changedAt, combineChanges, fieldsSetBy, filesOf, historyOf, listFiles, openFile, textOf, writeChange, writeChanges, type QueryFn } from '../dist/index.js'
+import { buildActionEvent, changedAt, combineChanges, fieldsSetBy, filesOf, historyOf, listFiles, openFile, stageTagOf, statusStageOf, textOf, writeChange, writeChanges, type QueryFn } from '../dist/index.js'
 
 const OWNER = 'a'.repeat(64)
 const AGENT = 'c'.repeat(64)
@@ -391,6 +391,13 @@ describe('a change setting several fields — §6.2, ALO-4', () => {
     assert.equal(sent.content, 'Miky answered in the session')
     assert.deepEqual(sent.tags.filter((t) => t[0] === 'set').map((t) => t.slice(1)), [['about', 'issue-1', first.id], ['decider', QA1, first.id], ['status', 'accepted', first.id]])
     assert.deepEqual(sent.tags.filter((t) => ['K', 'o', 'p', 'stage'].includes(t[0])), [['K', 'osnova.highlight'], ['o', 'issue-1'], ['p', QA1], ['stage', 'status', 'accepted']])
+    // A reader gets the highlight's stage back, one of SPEC §7.4's eight.
+    assert.equal(stageTagOf(sent, 'status'), 'accepted')
+  })
+
+  it('counts an issue by its own four stages: a highlight\'s accepted on an issue\'s done counts as done, not as accepted', () => {
+    assert.equal(statusStageOf(30851, 'done', 'accepted'), 'done')
+    assert.equal(statusStageOf(30851, 'done', 'done'), 'done')
   })
 
   it('keeps the text\'s content-format beside its set, and names a field once', () => {
