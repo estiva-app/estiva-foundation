@@ -109,6 +109,71 @@ export function reactionsContext(context: string): string {
 
 const isReactionsKey = (key: string) => key.startsWith(REACTIONS_PREFIX)
 
+const HIGHLIGHTS_PREFIX = 'highlights:'
+/** A highlight's word as TYPES.md spells one (`decision`, `update`, `insight`…, or a company's own). */
+const HIGHLIGHT_WORD_RE = /^[a-z][a-z0-9-]{0,31}$/
+/** The most words one list's first look writes a start for: a list shows a handful of words, never hundreds. */
+export const MAX_FIRST_LOOK_WORDS = 8
+
+/**
+ * Where `P`'s first look at a list of highlights is kept (§11.1, THE-28): `highlights:<word>:file:<d>`, the time
+ * `P` first opened a list of the highlights of that word about the file `<d>` — a project, an issue, a team
+ * (`file:<channel uuid>`). A highlight of that word about it, created after that time, is new to `P` until `P`'s
+ * marker for the highlight reaches its `created_at`. One per word (Miky, THE-28 kickoff), so opening the Journal
+ * (Decisions and Updates) does not start the Insights.
+ *
+ * A start, not a frontier: written once, when no slot holds it, and never advanced; no stream marker reaches it and
+ * it reaches none. Undefined for a word or an id that is not one.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-journal-entry-is-new-to-its-teams-readers-from-their-first-look.md
+ */
+export function highlightsStartContext(word: string, id: string | null | undefined): string | undefined {
+  return HIGHLIGHT_WORD_RE.test(word) && id && isFileId(id) ? `${HIGHLIGHTS_PREFIX}${word}:${FILE_ID_PREFIX}${id}` : undefined
+}
+
+function isHighlightsStartKey(key: string): boolean {
+  if (!key.startsWith(HIGHLIGHTS_PREFIX)) return false
+  const rest = key.slice(HIGHLIGHTS_PREFIX.length)
+  const colon = rest.indexOf(':')
+  if (colon < 1) return false
+  const file = rest.slice(colon + 1)
+  return HIGHLIGHT_WORD_RE.test(rest.slice(0, colon)) && file.startsWith(FILE_ID_PREFIX) && isFileId(file.slice(FILE_ID_PREFIX.length))
+}
+
+/**
+ * What to write when `P` opens a list of the highlights of `words` about the file `id` (§11.2): each start the merged
+ * view lacks, at the clock, and each it holds copied as it is, so this slot keeps it past the horizon even when the
+ * device that first wrote it goes unused (§11.6). Advancing takes the later, so a copy never moves a start.
+ *
+ * `words` is the list's own fixed set (the Journal: `decision`, `update`), never words read off the events: a writer
+ * who made up hundreds would otherwise fill every reader's blob and evict their markers. Past {@link
+ * MAX_FIRST_LOOK_WORDS}, the rest are left out.
+ */
+export function highlightsFirstLook(merged: Readonly<Record<string, number>>, words: readonly string[], id: string, nowMs: number): Record<string, number> {
+  const updates: Record<string, number> = contextMap()
+  for (const word of words.slice(0, MAX_FIRST_LOOK_WORDS)) {
+    const key = highlightsStartContext(word, id)
+    if (!key) continue
+    updates[key] = has(merged, key) ? merged[key] : toContextSeconds(nowMs)
+  }
+  return updates
+}
+
+/**
+ * Is a highlight new to `P` in the list of its word about the file `listId` (§11.1): created after `P`'s first look at
+ * that list, and not yet opened (its file marker, §11.6, short of its `created_at`). Before any first look, nothing is.
+ */
+export function isNewHighlight(
+  merged: Readonly<Record<string, number>>,
+  highlight: { address: string; word: string; createdAt: number },
+  listId: string,
+): boolean {
+  const key = highlightsStartContext(highlight.word, listId)
+  const start = key && has(merged, key) ? merged[key] : undefined
+  if (start === undefined || highlight.createdAt <= start) return false
+  return (streamMarkerOf(merged, highlight.address) ?? 0) < highlight.createdAt
+}
+
 const EVENT_ID_RE = /^[0-9a-f]{64}$/
 const SLOT_ID_RE = /^[0-9a-f]{32}$/
 
@@ -243,6 +308,7 @@ export function toContextSeconds(atMs: number): number {
 export function isPublishableContextId(id: string): boolean {
   if (id === REPLY_FLOOR_CONTEXT || id === REACTIONS_FLOOR_CONTEXT) return true
   if (id.length === 0 || utf8(id) > MAX_CONTEXT_ID_BYTES) return false
+  if (isHighlightsStartKey(id)) return true
   if (!isReactionsKey(id)) return isConversationContextId(id)
   // A reaction on a reply or a message counts in its root's stream, so there is no `reactions:thread:` or `reactions:msg:` (§11.1).
   const rest = id.slice(REACTIONS_PREFIX.length)

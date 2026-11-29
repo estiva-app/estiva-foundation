@@ -12,7 +12,7 @@
  * apps: it imports no app's data layer, opens no socket, and takes every
  * environment touch — the relay read, the clock, storage — as a parameter.
  */
-export const CONVERSATION_VERSION = '0.48.0'
+export const CONVERSATION_VERSION = '0.49.0'
 
 export {
   KIND_MESSAGE,
@@ -231,6 +231,9 @@ export {
   isCarriedContextId,
   REACTIONS_FLOOR_CONTEXT,
   reactionsContext,
+  highlightsStartContext,
+  highlightsFirstLook,
+  isNewHighlight,
   reactionsSeenOf,
   loadSlotIdentity,
   rotateSlotId,
