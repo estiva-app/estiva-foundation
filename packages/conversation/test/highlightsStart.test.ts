@@ -40,6 +40,7 @@ describe('is a highlight new (§11.1)', () => {
     assert.equal(isNewHighlight(start, entry(LOOK - 60), PROJECT), false)
   })
   it('opening it, its file marker at or past its creation, makes it not new', () => {
+    assert.equal(isNewHighlight({ ...start, [fileContext(ENTRY)!]: LOOK + 60 }, entry(LOOK + 60), PROJECT), false)
     assert.equal(isNewHighlight({ ...start, [fileContext(ENTRY)!]: LOOK + 61 }, entry(LOOK + 60), PROJECT), false)
   })
   it('before any first look at that list nothing is new, and another word’s look does not count', () => {
