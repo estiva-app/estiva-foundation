@@ -6,6 +6,19 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.49.0 — 2026-11-29
+
+- **SPEC §11.1, §11.2, §11.6 (a key added):** read state keeps a person's
+  first look at a list of highlights, `highlights:<word>:file:<d>`: when they
+  first opened a list of that word's highlights about the file `<d>` (THE-28).
+  It is a start, not a frontier. It is written once, when no slot holds it, and
+  copied into each slot that draws the list after that. No marker reaches it.
+  `highlightsStartContext`, `highlightsFirstLook` (the updates a look writes)
+  and `isNewHighlight` (created after the start and its file marker short of
+  its creation) are new, and `isPublishableContextId` admits the key. An older
+  app carries the key verbatim, as it carries any key it does not know.
+  Records: a-journal-entry-is-new-to-its-teams-readers-from-their-first-look.
+
 ## 0.48.0 — 2026-11-27
 
 - **SPEC §13.6.1 (no rule changed):** `urlNames` no longer reads Peek's old
