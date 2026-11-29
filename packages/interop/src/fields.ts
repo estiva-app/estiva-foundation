@@ -574,10 +574,11 @@ export async function writeChanges(args: WriteChangesArgs): Promise<WriteChangeR
     }
     const change = combineChanges(built)
     if (typeof change === 'string') return { ok: false, refused: change }
-    const type = BASE_TYPE_OF_KIND[change.tags[0][1].split(':').map(Number)[0]]
-    // A named file (30852) is no base type: its fields go one change each.
+    // A named file (30852) is no base type: it says its type by its `K`, and with it its fields go in one change
+    // as any file's do (SPEC §6.2; probed on production 29 Nov, THE-29: taken whole, a stale prev refused whole).
+    const type = BASE_TYPE_OF_KIND[change.tags[0][1].split(':').map(Number)[0]] ?? tagValue(change, 'K')
     if (!type) {
-      return { ok: false, refused: 'Several fields go in one change only on a file of the four base types: write each with writeChange.' }
+      return { ok: false, refused: 'A change setting several fields on a file of a named type says that type (its K).' }
     }
     const signed = await args.sign(change)
     const answer = await args.publish(signed)

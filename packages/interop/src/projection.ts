@@ -6360,11 +6360,15 @@ const isOpenStatusByLabel = inSet(OPEN_STATUSES)
 const isDoneStatusByLabel = inSet(DONE_STATUSES)
 
 /**
- * What a status means: `open`, `started`, `done` or `dropped` (SPEC §7.4).
- * Anything else is not a stage, and counts as absent rather than as a fifth.
+ * What a status means, one of the eight of SPEC §7.4: a project or an issue uses
+ * `open`, `started`, `done` and `dropped`; a highlight `proposed`, `accepted`,
+ * `superseded` and `outdated` with `done` and `dropped`. Anything else is not a
+ * stage, and counts as absent rather than as a ninth.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-relies-on-an-items-stage-and-core-fields-and-each-company-adds-its-own-on-top.md
  */
-export type Stage = 'open' | 'started' | 'done' | 'dropped'
-const STAGES = new Set<Stage>(['open', 'started', 'done', 'dropped'])
+export type Stage = 'open' | 'started' | 'done' | 'dropped' | 'proposed' | 'accepted' | 'superseded' | 'outdated'
+const STAGES = new Set<Stage>(['open', 'started', 'done', 'dropped', 'proposed', 'accepted', 'superseded', 'outdated'])
 const asStage = (value: string | undefined): Stage | undefined =>
   value !== undefined && STAGES.has(value as Stage) ? (value as Stage) : undefined
 
