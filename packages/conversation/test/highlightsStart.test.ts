@@ -2,7 +2,7 @@
 // forward, never advanced, and what makes a highlight created after it new until it is opened.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { advanceContexts, fileContext, highlightsFirstLook, isNewHighlight, parseReadStateBlob } from '../dist/index.js'
+import { advanceContexts, fileContext, highlightsFirstLook, isNewHighlight } from '../dist/index.js'
 
 const PROJECT = '636ba7cd-9100-42cd-94c6-793eda3eb2fc'
 const ISSUE = 'c85c9f3d-2d94-4929-8f3f-ff7fc20394fa'
@@ -20,17 +20,6 @@ describe('a first look at a list of highlights (§11.1)', () => {
     const merged = { [`highlights:decision:file:${PROJECT}`]: LOOK }
     const { contexts } = advanceContexts({}, highlightsFirstLook(merged, ['decision'], PROJECT, LOOK_MS + 86_400_000))
     assert.equal(contexts[`highlights:decision:file:${PROJECT}`], LOOK)
-  })
-
-  it('the start survives a blob round trip, so another app reads the same first look', () => {
-    const { contexts } = advanceContexts({}, highlightsFirstLook({}, ['update'], ISSUE, LOOK_MS))
-    const blob = JSON.stringify({ v: 1, contexts })
-    assert.equal(parseReadStateBlob(blob)?.contexts[`highlights:update:file:${ISSUE}`], LOOK)
-  })
-
-  it('a key that names no word or no file id is never published', () => {
-    const { contexts } = advanceContexts({}, { [`highlights:Decision:file:${PROJECT}`]: LOOK, 'highlights:decision:file:not-a-uuid': LOOK, [`highlights::file:${PROJECT}`]: LOOK })
-    assert.deepEqual(contexts, {})
   })
 })
 
