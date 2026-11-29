@@ -21,6 +21,12 @@ describe('a first look at a list of highlights (§11.1)', () => {
     const { contexts } = advanceContexts({}, highlightsFirstLook(merged, ['decision'], PROJECT, LOOK_MS + 86_400_000))
     assert.equal(contexts[`highlights:decision:file:${PROJECT}`], LOOK)
   })
+
+  it('a list of hundreds of made-up words writes a handful of starts, so a writer cannot fill a reader’s blob', () => {
+    const words = Array.from({ length: 300 }, (_, n) => `w${n}`)
+    const { contexts } = advanceContexts({}, highlightsFirstLook({}, words, PROJECT, LOOK_MS))
+    assert.ok(Object.keys(contexts).length <= 8, `${Object.keys(contexts).length} starts`)
+  })
 })
 
 describe('is a highlight new (§11.1)', () => {

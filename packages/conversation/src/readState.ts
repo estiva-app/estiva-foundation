@@ -112,6 +112,8 @@ const isReactionsKey = (key: string) => key.startsWith(REACTIONS_PREFIX)
 const HIGHLIGHTS_PREFIX = 'highlights:'
 /** A highlight's word as TYPES.md spells one (`decision`, `update`, `insight`…, or a company's own). */
 const HIGHLIGHT_WORD_RE = /^[a-z][a-z0-9-]{0,31}$/
+/** The most words one list's first look writes a start for: a list shows a handful of words, never hundreds. */
+export const MAX_FIRST_LOOK_WORDS = 8
 
 /**
  * Where `P`'s first look at a list of highlights is kept (§11.1, THE-28): `highlights:<word>:file:<d>`, the time
@@ -142,10 +144,14 @@ function isHighlightsStartKey(key: string): boolean {
  * What to write when `P` opens a list of the highlights of `words` about the file `id` (§11.2): each start the merged
  * view lacks, at the clock, and each it holds copied as it is, so this slot keeps it past the horizon even when the
  * device that first wrote it goes unused (§11.6). Advancing takes the later, so a copy never moves a start.
+ *
+ * `words` is the list's own fixed set (the Journal: `decision`, `update`), never words read off the events: a writer
+ * who made up hundreds would otherwise fill every reader's blob and evict their markers. Past {@link
+ * MAX_FIRST_LOOK_WORDS}, the rest are left out.
  */
 export function highlightsFirstLook(merged: Readonly<Record<string, number>>, words: readonly string[], id: string, nowMs: number): Record<string, number> {
   const updates: Record<string, number> = contextMap()
-  for (const word of words) {
+  for (const word of words.slice(0, MAX_FIRST_LOOK_WORDS)) {
     const key = highlightsStartContext(word, id)
     if (!key) continue
     updates[key] = has(merged, key) ? merged[key] : toContextSeconds(nowMs)
