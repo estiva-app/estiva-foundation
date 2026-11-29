@@ -11,7 +11,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { computeEventId, serializeBlockDocument, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
-import { buildActionEvent, changedAt, combineChanges, fieldsSetBy, filesOf, historyOf, listFiles, openFile, textOf, writeChange, writeChanges, type QueryFn } from '../dist/index.js'
+import { buildActionEvent, changedAt, combineChanges, fieldsSetBy, filesOf, historyOf, listFiles, openFile, stageTagOf, statusStageOf, textOf, writeChange, writeChanges, type QueryFn } from '../dist/index.js'
 
 const OWNER = 'a'.repeat(64)
 const AGENT = 'c'.repeat(64)
@@ -365,6 +365,39 @@ describe('a change setting several fields — §6.2, ALO-4', () => {
     const other = change(AGENT, 'title', 'Launch 2', root.id, T0 + 1)
     other.tags = other.tags.map((t) => (t[0] === 'K' ? ['K', 'osnova.issue'] : t))
     assert.match(String(combineChanges([other, change(AGENT, 'status', 'done', root.id, T0 + 1)])), /one type/)
+  })
+
+  it('sends a highlight\'s about, decider and status as one change with its note, since a named file says its type by K (THE-29)', async () => {
+    const HIGHLIGHT = `30852:${AGENT}:h1`
+    const first = sign({ pubkey: AGENT, kind: 30852, created_at: Math.floor(T0 / 1000), content: '', tags: [['d', 'h1'], ['k', 'osnova.highlight'], ['h', FOLDER], ['set', 'title', 'Ship it'], ['set', 'word', 'decision']] })
+    const one = (field: string, value: string, extra: string[][], createdAtMs: number): UnsignedEvent => ({
+      pubkey: AGENT, kind: 1851, created_at: Math.floor(createdAtMs / 1000), content: 'Miky answered in the session',
+      tags: [['a', HIGHLIGHT], ['O', 'h1'], ['K', 'osnova.highlight'], ['h', FOLDER], ['ts', String(createdAtMs)], ['field', field], ['value', value], ['prev', first.id], ...extra],
+    })
+    const extras: Record<string, string[][]> = { about: [['o', 'issue-1']], decider: [['p', QA1]], status: [['stage', 'status', 'accepted']] }
+    const published: SignedEvent[] = []
+    const result = await writeChanges({
+      fields: [{ field: 'about', value: 'issue-1', prev: first.id }, { field: 'decider', value: QA1, prev: first.id }, { field: 'status', value: 'accepted', prev: first.id }],
+      build: (input) => one(input.field, input.value, extras[input.field], input.createdAtMs),
+      sign: async (e) => sign(e),
+      publish: async (e) => { published.push(e); return { ok: true, eventId: e.id } },
+      query: async () => [],
+      current: async () => undefined,
+      now: () => T0 + 2_000,
+    })
+    assert.equal(result.ok, true)
+    assert.equal(published.length, 1)
+    const [sent] = published
+    assert.equal(sent.content, 'Miky answered in the session')
+    assert.deepEqual(sent.tags.filter((t) => t[0] === 'set').map((t) => t.slice(1)), [['about', 'issue-1', first.id], ['decider', QA1, first.id], ['status', 'accepted', first.id]])
+    assert.deepEqual(sent.tags.filter((t) => ['K', 'o', 'p', 'stage'].includes(t[0])), [['K', 'osnova.highlight'], ['o', 'issue-1'], ['p', QA1], ['stage', 'status', 'accepted']])
+    // A reader gets the highlight's stage back, one of SPEC §7.4's eight.
+    assert.equal(stageTagOf(sent, 'status'), 'accepted')
+  })
+
+  it('counts an issue by its own four stages: a highlight\'s accepted on an issue\'s done counts as done, not as accepted', () => {
+    assert.equal(statusStageOf(30851, 'done', 'accepted'), 'done')
+    assert.equal(statusStageOf(30851, 'done', 'done'), 'done')
   })
 
   it('keeps the text\'s content-format beside its set, and names a field once', () => {

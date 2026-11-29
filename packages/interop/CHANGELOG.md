@@ -6,6 +6,23 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.122.0 — 2026-11-29
+
+**Manifest: no change to what a manifest declares or how it is read. A
+highlight's fields go in one change, and its stages are read** (THE-29).
+
+- `writeChanges` sends several fields of a named-type file (`kind:30852`) as
+  one change, as for the four base types: the file says its type by the `K`
+  its one-field changes carry. A change with no `K` on a named file is still
+  refused. Probed on production on 29 Nov: the relay took a highlight's
+  `about`, `decider` and `status` whole, and refused the whole change when one
+  field's `prev` was stale.
+- `Stage` is the eight of SPEC §7.4: `proposed`, `accepted`, `superseded` and
+  `outdated` join `open`, `started`, `done` and `dropped`, so a highlight's
+  `["stage", "status", "accepted"]` is read rather than dropped. Progress and
+  counts over a project's issues are unchanged: they still count only `done`
+  and leave out `dropped`.
+
 ## 0.121.0 — 2026-11-27
 
 **Manifest: no change to what a manifest declares or how it is read. Links: a

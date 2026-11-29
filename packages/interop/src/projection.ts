@@ -931,7 +931,7 @@ export interface ActionFormField {
 
 /**
  * A vocabulary entry a consumer draws and writes from. `stage` is the entry's
- * declared stage when it is one of the four (SPEC §7.3) — what an app that
+ * declared stage when it is one of the eight (SPEC §7.3, §7.4) — what an app that
  * builds its own change passes to {@link stageTagFor}, so the change says what
  * the choice means as a declared action's does (EAC-5).
  */
@@ -942,7 +942,7 @@ export interface ResolvedOption {
   stage?: Stage
 }
 
-/** A vocabulary entry as a consumer gets it: its stage only when it is one of the four. */
+/** A vocabulary entry as a consumer gets it: its stage only when it is one of the eight (SPEC §7.4). */
 function resolvedOption(entry: { value: string; label: string; colour: string; stage?: string }): ResolvedOption {
   const stage = asStage(entry.stage)
   return { value: entry.value, label: entry.label, colour: entry.colour, ...(stage ? { stage } : {}) }
@@ -2800,7 +2800,7 @@ function foldSaid(
 
 /**
  * The stage an event (a change or a root) gives `field`: `["stage", <field>, <stage>]`,
- * one of the four (SPEC §6.2). Exported for an app that folds its own changes
+ * one of the eight (SPEC §6.2, §7.4). Exported for an app that folds its own changes
  * (Ship, EAC-3): read it from the event the field's current value came from,
  * never from an older one, and pass it to {@link statusStageOf}.
  */
@@ -2813,7 +2813,7 @@ export function stageTagOf(event: Pick<SignedEvent, 'tags'>, field: string): Sta
  * stage of the option the writer offered, `["stage", <field>, <stage>]` (SPEC
  * §6.2, §7.3). `options` are the ones the writer offered it from — its own
  * vocabulary, or the layer of §7.4 it read. None when the value is cleared
- * (`''`), is not among the options, or its option carries no stage of the four:
+ * (`''`), is not among the options, or its option carries no stage of the eight:
  * a writer never guesses what a status means. {@link stageTagOf} reads it back.
  *
  * Exported for an app that builds its own changes (Ship, EAC-4); a
@@ -6360,11 +6360,15 @@ const isOpenStatusByLabel = inSet(OPEN_STATUSES)
 const isDoneStatusByLabel = inSet(DONE_STATUSES)
 
 /**
- * What a status means: `open`, `started`, `done` or `dropped` (SPEC §7.4).
- * Anything else is not a stage, and counts as absent rather than as a fifth.
+ * What a status means, one of the eight of SPEC §7.4: a project or an issue uses
+ * `open`, `started`, `done` and `dropped`; a highlight `proposed`, `accepted`,
+ * `superseded` and `outdated` with `done` and `dropped`. Anything else is not a
+ * stage, and counts as absent rather than as a ninth.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-relies-on-an-items-stage-and-core-fields-and-each-company-adds-its-own-on-top.md
  */
-export type Stage = 'open' | 'started' | 'done' | 'dropped'
-const STAGES = new Set<Stage>(['open', 'started', 'done', 'dropped'])
+export type Stage = 'open' | 'started' | 'done' | 'dropped' | 'proposed' | 'accepted' | 'superseded' | 'outdated'
+const STAGES = new Set<Stage>(['open', 'started', 'done', 'dropped', 'proposed', 'accepted', 'superseded', 'outdated'])
 const asStage = (value: string | undefined): Stage | undefined =>
   value !== undefined && STAGES.has(value as Stage) ? (value as Stage) : undefined
 
@@ -6416,7 +6420,9 @@ function stageByWords(raw: string | undefined, label: string | undefined): Stage
  *
  * A field is staged when the base type's directory gives its options stages,
  * or, for any other kind, when the vocabulary its slot maps to does. A stage on
- * an unstaged field is ignored, as is one outside the four.
+ * an unstaged field is ignored, as is one outside SPEC §7.4's eight, and on a
+ * base type one its directory entry does not use (a highlight's `accepted` on
+ * an issue counts by the directory and the words, never as `accepted`).
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-companys-statuses-are-its-own-layer-of-a-types-properties.md
  */
@@ -6431,7 +6437,8 @@ function stageOf(
 ): Stage | undefined {
   const directory = field !== undefined ? DIRECTORY_STAGES[kind]?.[field] : undefined
   const staged = directory !== undefined || (spec.map !== undefined && (manifest.vocabularies?.[spec.map] ?? []).some((v) => asStage(v.stage)))
-  if (staged && written) return written
+  const usable = written !== undefined && (directory === undefined || Object.values(directory).includes(written))
+  if (staged && usable) return written
   if (directory?.[raw]) return directory[raw]
   return stageByWords(raw, label)
 }
