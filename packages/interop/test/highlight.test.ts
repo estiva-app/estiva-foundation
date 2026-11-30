@@ -10,7 +10,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveFolderContents, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import { resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
 
@@ -100,8 +100,53 @@ describe('a Journal entry resolves with no app claiming it', () => {
     assert.equal(found.slots.status?.value, 'Accepted')
     assert.equal(found.slots.status?.stored, 'accepted')
     assert.equal(found.slots.about?.value, PROJECT_ID)
-    assert.equal(found.meta.find((m) => m.label === 'Decided by')?.value, MIKY)
+    assert.deepEqual(
+      found.meta.map((m) => [m.label, m.value]),
+      [['Decided by', MIKY], ['Written by', AGENT]],
+    )
     assert.deepEqual(found.comments.map((c) => c.author), [QA2])
+  })
+
+  it('shows a renamed or re-sorted highlight by its change, not by its first record', async () => {
+    const [root, change] = decision()
+    const later = event({
+      kind: 1851,
+      tags: [['a', ENTRY], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'Ship Leaf first', root!.id], ['set', 'word', 'update', root!.id]],
+    })
+    const found = await resolveForeignObject(ENTRY, relay([root!, change!, later]))
+    assert.equal(found?.slots.title?.value, 'Ship Leaf first')
+    assert.equal(found?.noun, 'update')
+  })
+
+  it('says who decided only of a decision, and who wrote it always', async () => {
+    const update = await resolveForeignObject(ENTRY, relay(decision('update')))
+    assert.deepEqual(update?.meta.map((m) => [m.label, m.value]), [['Written by', AGENT]])
+  })
+
+  it('links the file it is about by its address, when the reader can read it', async () => {
+    const project = event({ kind: 30850, pubkey: MIKY, tags: [['d', PROJECT_ID], ['h', TEAM], ['title', 'The Journal']] })
+    const one = await resolveForeignObject(ENTRY, relay([project, ...decision()]))
+    assert.equal(one?.about, `30850:${MIKY}:${PROJECT_ID}`)
+    const batch = await resolveForeignObjects([ENTRY], relay([project, ...decision()]))
+    assert.equal(batch[ENTRY]?.about, `30850:${MIKY}:${PROJECT_ID}`)
+    // A project this reader cannot read: no link, and the entry still draws.
+    const unseen = await resolveForeignObject(ENTRY, relay(decision()))
+    assert.equal(unseen?.about, undefined)
+    assert.equal(unseen?.noun, 'decision')
+  })
+
+  it('reads no decider, status or about from the first record, where they are never first values', async () => {
+    const forged = event({
+      kind: 30852,
+      tags: [
+        ['d', ENTRY_ID], ['k', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'Forged'], ['set', 'word', 'decision'],
+        ['set', 'status', 'accepted'], ['set', 'decider', MIKY], ['set', 'about', PROJECT_ID],
+      ],
+    })
+    const found = await resolveForeignObject(ENTRY, relay([forged]))
+    assert.equal(found?.slots.status?.stored, 'proposed')
+    assert.equal(found?.slots.about, undefined)
+    assert.deepEqual(found?.meta.map((m) => m.label), ['Written by'])
   })
 
   it('names it by its current word, and a word it does not know as a plain highlight', async () => {
@@ -123,6 +168,14 @@ describe('a Journal entry resolves with no app claiming it', () => {
     const both = await resolveForeignObjects([INVOICE, ENTRY], relay([invoice, ...decision()]))
     assert.equal(both[INVOICE], null)
     assert.equal(both[ENTRY]?.noun, 'decision')
+  })
+
+  it('draws a highlight linked by its event id, and no other named type', async () => {
+    const [root, change] = decision()
+    const invoice = event({ kind: 30852, tags: [['d', OTHER_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'INV-7']] })
+    const events = [root!, change!, invoice]
+    assert.equal((await resolveForeignEvent(root!.id, relay(events)))?.noun, 'decision')
+    assert.equal(await resolveForeignEvent(invoice.id, relay(events)), null)
   })
 
   it('reads no manifest that claims 30852', async () => {

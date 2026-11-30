@@ -223,7 +223,9 @@ function pubkeysIn(object: ForeignObject): string[] {
     if (action.control === 'pubkey' && action.current) keys.push(action.current)
   }
   if (object.deleted) keys.push(object.deleted.by)
-  return keys
+  // A field anyone in the team may set (a highlight's decider) is no key until
+  // it reads as one: one bad value must not spoil the batch's profile read.
+  return keys.filter((key) => /^[0-9a-f]{64}$/.test(key))
 }
 
 /** kind:0, the profile every other app publishes too. */
@@ -1865,6 +1867,9 @@ export const HIGHLIGHT_TYPE = 'osnova.highlight'
 /** The `declaredBy`/manifest address of the built-in highlight reading, as `spec:6.7` is a bare file's. */
 export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 
+/** The fields a highlight's first record may carry (TYPES.md `osnova.highlight`). */
+const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word']
+
 /** The words TYPES.md gives a highlight; any other word, a company's own, reads as a plain highlight. */
 const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker']
 
@@ -1948,6 +1953,36 @@ function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
 function highlightNoun(slots: Record<string, ResolvedSlot | undefined>): string {
   const word = slots.word?.value
   return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? word : 'highlight'
+}
+
+/**
+ * "Decided by X · written by Y" for a Decision, "Written by Y" otherwise:
+ * who decided is said only of a decision, and who wrote it always (record
+ * a-journal-entry-shows-who-decided-and-who-wrote-it-and-the-decider-is-told-once).
+ * The writer is the first record's author.
+ */
+function highlightMeta(meta: readonly ResolvedSlot[], noun: string, root: SignedEvent): ResolvedSlot[] {
+  const decided = noun === 'decision' ? meta.filter((m) => m.field === 'decider') : []
+  return [...decided, { label: 'Written by', value: root.pubkey, isPubkey: true }]
+}
+
+/**
+ * Each highlight's {@link ForeignObject.about}: one read for every `about` id
+ * in the set, among the file kinds, answered only with what this reader can
+ * read. A file id is unique across every kind (SPEC §6.1), so an id names one
+ * file.
+ */
+async function withAbout(objects: readonly (ForeignObject | null | undefined)[], query: QueryFn): Promise<void> {
+  const asked = objects.filter((o): o is ForeignObject => o?.kind === KIND_NAMED_FILE && !!o.slots.about?.value)
+  if (asked.length === 0) return
+  const ids = [...new Set(asked.map((o) => o.slots.about!.value))]
+  const kinds = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE)
+  const found = await query([{ kinds, '#d': ids, limit: ids.length }]).catch(() => [] as SignedEvent[])
+  const byId = new Map(found.map((e) => [tagValue(e, 'd') ?? '', `${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}`]))
+  for (const object of asked) {
+    const address = byId.get(object.slots.about!.value)
+    if (address) object.about = address
+  }
 }
 
 /**
@@ -2906,9 +2941,11 @@ function foldSaid(
   // A named-type file's first values ride on its first record as `set` tags
   // (SPEC §6.1): each is the field's value until a change sets it. Read here
   // for a highlight, the one named type drawn (THEJ-1).
+  // Only title and word: `about`, `decider` and `status` are always changes
+  // (TYPES.md), so a first record cannot name a decider it never tags.
   if (root?.kind === KIND_NAMED_FILE) {
     for (const t of root.tags) {
-      if (t[0] !== 'set' || !t[1] || typeof t[2] !== 'string' || t[1] in fields) continue
+      if (t[0] !== 'set' || !HIGHLIGHT_FIRST_VALUES.includes(t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
       fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id }
     }
   }
@@ -3804,6 +3841,15 @@ export interface ForeignObject {
    */
   parentRef?: string
   /**
+   * A highlight's: the address of the file it is about, found by its `about`
+   * id among the files this reader can read, so an app links it and the link
+   * opens in that file's own app (THEJ-1). Absent when it is about nothing,
+   * or about a file this reader cannot read.
+   *
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+   */
+  about?: string
+  /**
    * The folded field that re-parents this object, when its owner declares one
    * — SPEC §7.2's `movedBy`: `parent` on a bare file (§6.7), `project` on an
    * issue whose app declares it (MAN-1). Hard-coded to the bare file before
@@ -4160,8 +4206,10 @@ function buildObject(args: {
     // detail, and the widget's job is to draw a link, not to know the spec.
     object.openUrl = args.webTemplate?.replace('<bech32>', naddr)
   }
-  if (pointer.kind === KIND_NAMED_FILE) object.noun = highlightNoun(slots)
-  else if (shape.noun.noun !== undefined) object.noun = shape.noun.noun
+  if (pointer.kind === KIND_NAMED_FILE) {
+    object.noun = highlightNoun(slots)
+    object.meta = highlightMeta(meta, object.noun, root)
+  } else if (shape.noun.noun !== undefined) object.noun = shape.noun.noun
   if (shape.parentFields.parentField !== undefined) object.parentField = shape.parentFields.parentField
   if (shape.parentFields.parentKind !== undefined) object.parentKind = shape.parentFields.parentKind
   if (args.archived) object.archived = args.archived
@@ -4268,6 +4316,8 @@ export async function resolveForeignEvent(
     // offer a way in. `unreachable` needs a projection to be a useful state.
     return null
   }
+  // A named-type file of any type but a highlight has no reading, by its id as by its address (THEJ-1).
+  if (!readsAsItsType(root)) return null
 
   // Whoever signed it is the app's own author, which is what a `#k` lookup
   // needs when no recommendation exists. The pointer's `author` is a hint and
@@ -4286,6 +4336,8 @@ export async function resolveForeignEvent(
     root,
     manifest: resolved.manifest,
     projection,
+    // A highlight's first values ride on its first record (SPEC §6.1); its later changes are read by its address.
+    ...(root.kind === KIND_NAMED_FILE ? { folded: foldOf([], '', resolved.manifest, root) } : {}),
     records: foldRuleOf(resolved.manifest),
     webTemplate: resolved.webTemplate,
     viaRecommendation: resolved.viaRecommendation,
@@ -4345,13 +4397,11 @@ export async function resolveForeignObject(
   if (options.archivedWith) {
     await markArchivedParents([{ object: assembled.object, manifest: resolved.manifest }], query, cache, FILE_KINDS)
   }
-  return withFiles(
-    withBorrowed(
-      withPeople(assembled, await (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled))),
-      borrowedActions(pointer.kind, resolved, creators),
-    ),
-    files,
-  )
+  const [people] = await Promise.all([
+    (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
+    withAbout([assembled.object], query),
+  ])
+  return withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
 }
 
 /**
@@ -4489,7 +4539,7 @@ export async function resolveForeignObjects(
   }))
   if (options.archivedWith) {
     await markArchivedParents(
-      assembled.map(({ plan, built }) => ({ object: built.object, manifest: plan.resolved.manifest })),
+      assembled.filter(({ built }) => !built.otherType).map(({ plan, built }) => ({ object: built.object, manifest: plan.resolved.manifest })),
       query,
       cache,
       FILE_KINDS,
@@ -4497,7 +4547,14 @@ export async function resolveForeignObjects(
   }
   const wanted = [...new Set(assembled.flatMap(({ built }) => peopleOf(built)))]
   const reachable = assembled.some(({ built }) => !built.object.unreachable)
-  const people = reachable ? await (lookupPeople ?? peopleViaRelay(query))(wanted) : {}
+  const [people] = await Promise.all([
+    reachable ? (lookupPeople ?? peopleViaRelay(query))(wanted) : ({} as People),
+    // A highlight's `about`, one read for the whole set (THEJ-1).
+    withAbout(
+      assembled.filter(({ built }) => !built.otherType && !built.object.unreachable).map(({ built }) => built.object),
+      query,
+    ),
+  ])
   for (const { reference, plan, built } of assembled) {
     if (built.otherType) {
       results[reference] = null
@@ -6379,9 +6436,9 @@ function buildChildObject(args: {
     kind: root.kind,
     widget: projection.widget,
     appName: manifest.name,
-    ...nounOf(projection),
+    ...(root.kind === KIND_NAMED_FILE ? { noun: highlightNoun(slots) } : nounOf(projection)),
     slots,
-    meta,
+    meta: root.kind === KIND_NAMED_FILE ? highlightMeta(meta, highlightNoun(slots), root) : meta,
     comments: [],
     listsChildren: listsChildrenOf(projection, manifest),
     // Same field in both builders: a consumer must not get it on a file read one
@@ -8605,7 +8662,10 @@ export async function resolveFolderContents(
   // A highlight is shown by every app but listed in no team's files yet: it is
   // read by what it is about, as a Journal is (THEJ-1; record
   // every-app-shows-a-highlight-as-it-shows-a-conversation, "Consequences").
-  const listable = everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE)
+  // A caller naming `30852` in `kinds` asked for them, and gets them.
+  const listable = kinds?.includes(KIND_NAMED_FILE)
+    ? everyAddress
+    : everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE)
   const addresses = kinds
     ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN))
     : listable
