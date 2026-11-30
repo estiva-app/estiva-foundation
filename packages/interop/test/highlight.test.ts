@@ -10,7 +10,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import { buildActionEvent, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveManifest } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
 
@@ -214,5 +214,83 @@ describe('a team lists no highlight among its files', () => {
     const list = event({ kind: 30890, pubkey: 'f'.repeat(64), tags: [['d', TEAM], ['a', ENTRY]] })
     const contents = await resolveFolderContents(TEAM, relay([list, ...decision()]))
     assert.deepEqual(contents.files.map((f) => f.address), [])
+  })
+})
+
+describe('the person a decision names corrects it wherever it opens', () => {
+  /*
+    THE-26. Being named as a Decision's decider makes you a member of it, as an
+    assignee is of an issue, and Peek tells you as it tells an assignee. You
+    correct it where you are told: its status and who decided, offered from the
+    highlight's own reading, as an issue's Assign is offered from Ship's.
+
+    why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-journal-entrys-decider-becomes-a-member-of-it-as-an-assignee-does.md
+  */
+  const answers = (found: Awaited<ReturnType<typeof resolveForeignObject>>) =>
+    found?.actions.filter((a) => a.id !== 'comment').map((a) => [a.label, a.control, a.current, a.options?.map((o) => o.value)])
+
+  it('offers a decision its status and who decided, each holding its current value', async () => {
+    const found = await resolveForeignObject(ENTRY, relay(decision()))
+    assert.deepEqual(answers(found), [
+      ['Status', 'select', 'accepted', ['proposed', 'accepted', 'rejected']],
+      ['Decided by', 'pubkey', MIKY, undefined],
+    ])
+  })
+
+  it('offers a decision with no status change at Proposed, as its slot reads it', async () => {
+    const [root, change] = decision()
+    const unanswered = { ...change!, tags: change!.tags.filter((t) => t[1] !== 'status' && t[0] !== 'stage') }
+    const found = await resolveForeignObject(ENTRY, relay([root!, unanswered]))
+    assert.equal(found?.actions.find((a) => a.id === 'set-highlight-status')?.current, 'proposed')
+  })
+
+  it('offers an update its status, and no decider', async () => {
+    const found = await resolveForeignObject(ENTRY, relay(decision('update')))
+    assert.deepEqual(answers(found), [['Status', 'select', 'accepted', ['proposed', 'accepted', 'rejected']]])
+  })
+
+  it('offers neither on a word it does not know, whose statuses no answer covers', async () => {
+    const found = await resolveForeignObject(ENTRY, relay(decision('invoice')))
+    assert.deepEqual(answers(found), [])
+  })
+
+  it('offers a question no "Decided by", which would say it was already decided', async () => {
+    const found = await resolveForeignObject(ENTRY, relay(decision('question')))
+    assert.deepEqual(answers(found), [])
+  })
+
+  it('shows a replaced decision as Superseded and offers no way back, which Ship makes with what replaced it', async () => {
+    const [root, change] = decision()
+    const replaced = event({
+      kind: 1851,
+      tags: [['a', ENTRY], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'status', 'superseded', change!.id], ['stage', 'status', 'superseded']],
+    })
+    const found = await resolveForeignObject(ENTRY, relay([root!, change!, replaced]))
+    assert.deepEqual(answers(found)?.[0], ['Status', 'select', 'superseded', ['superseded']])
+  })
+
+  describe('and the change is the one Ship writes', () => {
+    const manifestOf = async () => (await resolveManifest({ kind: 30852, pubkey: AGENT, identifier: ENTRY_ID, relays: [] }, relay([])))!.manifest
+    const build = async (actionId: string, value: string) =>
+      buildActionEvent({ manifest: await manifestOf(), kind: 30852, address: ENTRY, objectAuthor: AGENT, folder: TEAM, actionId, value, pubkey: QA2, createdAtMs: 1_700_000_000_000, type: 'osnova.highlight' })
+
+    it('names the new decider in a p, so they become a member', async () => {
+      const built = await build('set-decider', MIKY)
+      assert.notEqual(typeof built, 'string', String(built))
+      const { kind, tags } = built as { kind: number; tags: string[][] }
+      assert.equal(kind, 1851)
+      assert.deepEqual(
+        tags.filter((t) => ['a', 'K', 'field', 'value', 'h', 'p'].includes(t[0]!)),
+        [['a', ENTRY], ['K', 'osnova.highlight'], ['field', 'decider'], ['value', MIKY], ['h', TEAM], ['p', MIKY]],
+      )
+    })
+
+    it('turns it down at the dropped stage, as TYPES.md counts a rejection', async () => {
+      const built = await build('set-highlight-status', 'rejected')
+      assert.notEqual(typeof built, 'string', String(built))
+      const { tags } = built as { tags: string[][] }
+      assert.deepEqual(tags.find((t) => t[0] === 'value'), ['value', 'rejected'])
+      assert.deepEqual(tags.find((t) => t[0] === 'stage'), ['stage', 'status', 'dropped'])
+    })
   })
 })
