@@ -223,10 +223,24 @@ describe('an app’s /o/<naddr> link names its file (SPEC §7.7 rule 3; THEJ-1)'
     const links = linkReader({ query: relayOf(issues).query })
     const elsewhere = `https://evil.example/o/${naddr(ENTRY)}`
     const team = `https://peek.estiva.app/o/${naddr(`39000:${SHIP}:${FOLDER}`)}`
-    await links.ask([elsewhere, team])
+    const teamThread = `${team}?thread=${MESSAGE}`
+    await links.ask([elsewhere, team, teamThread])
     // A host no app declares is never asked about: it stays a plain link.
     assert.ok(!links.known(elsewhere))
     assert.ok(!links.known(team))
+    assert.ok(!links.known(teamThread))
+  })
+  test('an issue’s link names it only when its author is the one holding that id', async () => {
+    const links = linkReader({ query: relayOf(issues).query })
+    const real = `https://peek.estiva.app/o/${naddr(`30851:${SHIP}:${D1}`)}`
+    // Another key put into the link for someone else's issue id: its `a` and `o` would name different files.
+    const forged = `https://peek.estiva.app/o/${naddr(`30851:${OTHER}:${D1}`)}`
+    // Two authors hold this id: the link cannot say which one it means by the id alone.
+    const shared = `https://peek.estiva.app/o/${naddr(`30851:${SHIP}:${SHARED}`)}`
+    await links.ask([real, forged, shared])
+    assert.equal(links.known(real), `30851:${SHIP}:${D1}`)
+    assert.ok(!links.known(forged))
+    assert.ok(!links.known(shared))
   })
 })
 

@@ -12,12 +12,17 @@ manifests already published still mean what they meant.
 `/o/<naddr>` link names its file** (THEJ-1; SPEC §7.7 rule 3).
 
 - `linkReader` reads `https://<a declared app host>/o/<naddr>` as the file the
-  `naddr` encodes, and `?thread=<id>` on it as that comment, with no relay
-  read. It is the link every app writes for a file whose type has no word,
-  such as every highlight. So a Journal entry's link pasted in a message draws
-  as the entry and earns its `a` tag. Before, it stayed a plain link.
-- An `naddr` that is not a file (a team, a channel) names nothing. A host no app
-  declares is not read, as before.
+  `naddr` encodes, and `?thread=<id>` on it as that comment. It is the link
+  every app writes for a file whose type has no word, such as every highlight.
+  So a Journal entry's link pasted in a message draws as the entry and earns
+  its `a` tag. Before, it stayed a plain link. A named file's link is read with
+  no relay read.
+- A base type's link (an issue, a project, a page, a document), which also
+  earns the bare-id `o` tag, names its file only when the naddr's author is the
+  one author holding that id, the same check a word's link gets. Otherwise
+  the `a` and the `o` would name different files.
+- An `naddr` that is not a file (a team, a channel) names nothing, with or
+  without a `?thread=`. A host no app declares is not read, as before.
 
 ## 0.123.0 — 2026-11-30
 
