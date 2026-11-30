@@ -1,0 +1,165 @@
+/*
+  A highlight — `kind:30852` with `k` `osnova.highlight` — is shown by every
+  app, as a conversation is, and no app claims it (SPEC §6.1, THEJ-1).
+
+  why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+
+  The fixture holds no manifest claiming `30852`, as production holds none:
+  the property each test comes back to is that a Journal entry still resolves —
+  which is what puts a mention under it on a person's Peek Desk.
+*/
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { resolveFolderContents, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import type { SignedEvent } from '@estiva-app/protocol'
+import { withListRead } from './list-read.mjs'
+
+const TEAM = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
+const AGENT = 'a'.repeat(64)
+const MIKY = 'b'.repeat(64)
+const QA2 = 'c'.repeat(64)
+const PROJECT_ID = '976ff684-f988-47e3-8c5d-f8a4459e6cbf'
+const ENTRY_ID = '7ae17257-e8ce-47ce-a618-ef3dcd7471d1'
+const OTHER_ID = '0b9a3f0e-6a1d-4b55-9c1e-2f1c4a7b8d90'
+const ENTRY = `30852:${AGENT}:${ENTRY_ID}`
+const INVOICE = `30852:${AGENT}:${OTHER_ID}`
+
+let seq = 0
+function event(partial: Partial<SignedEvent> & { kind: number }): SignedEvent {
+  seq += 1
+  return { id: String(seq).padStart(64, '0'), sig: '', pubkey: AGENT, created_at: 1_700_000_000 + seq, tags: [], content: '', ...partial }
+}
+
+/** A Decision as Osnova's agent writes it: title and word first, then about, decider and status as one change (TYPES.md). */
+function decision(word = 'decision'): SignedEvent[] {
+  const root = event({
+    kind: 30852,
+    tags: [['d', ENTRY_ID], ['k', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'Ship the Journal first'], ['set', 'word', word]],
+  })
+  const change = event({
+    kind: 1851,
+    tags: [
+      ['a', ENTRY],
+      ['O', ENTRY_ID],
+      ['K', 'osnova.highlight'],
+      ['h', TEAM],
+      ['set', 'about', PROJECT_ID, root.id],
+      ['set', 'status', 'accepted', root.id],
+      ['set', 'decider', MIKY, root.id],
+      ['o', PROJECT_ID],
+      ['p', MIKY],
+      ['stage', 'status', 'accepted'],
+    ],
+  })
+  return [root, change]
+}
+
+function mention(): SignedEvent {
+  return event({
+    kind: 1111,
+    pubkey: QA2,
+    tags: [['A', ENTRY], ['K', '30852'], ['P', AGENT], ['a', ENTRY], ['k', '30852'], ['p', AGENT], ['h', TEAM], ['p', MIKY]],
+    content: 'Agreed, nostr:npub… please confirm',
+  })
+}
+
+/** A generic app, as Peek publishes itself: it shows every file's conversation. */
+function app(aspect: string, web: string, extra: Partial<SignedEvent> = {}): SignedEvent {
+  return event({
+    kind: 31990,
+    pubkey: 'd'.repeat(64),
+    tags: [['d', `${aspect}-app`], ['web', web, 'naddr'], ['web', web, 'nevent']],
+    content: JSON.stringify({ name: aspect === 'highlight' ? 'Memory' : 'Peek', aspect, projections: {} }),
+    ...extra,
+  })
+}
+
+type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
+function relay(events: SignedEvent[]) {
+  const matches = (e: SignedEvent, filter: Filter) => {
+    if (filter.ids && !filter.ids.includes(e.id)) return false
+    if (filter.kinds && !filter.kinds.includes(e.kind)) return false
+    if (filter.authors && !filter.authors.includes(e.pubkey)) return false
+    for (const [key, values] of Object.entries(filter)) {
+      if (!key.startsWith('#')) continue
+      const held = e.tags.filter((t) => t[0] === key.slice(1)).map((t) => t[1])
+      if (!held.some((v) => (values as string[]).includes(v))) return false
+    }
+    return true
+  }
+  return withListRead(async (filters: Record<string, unknown>[]) => events.filter((e) => filters.some((f) => matches(e, f as Filter))), events)
+}
+
+describe('a Journal entry resolves with no app claiming it', () => {
+  it('draws its title, its word as its noun, its status and decider, and its conversation', async () => {
+    const found = await resolveForeignObject(ENTRY, relay([...decision(), mention()]))
+    assert.ok(found, 'a highlight must resolve with no kind:31990 claiming 30852')
+    assert.equal(found.unreachable, undefined)
+    assert.equal(found.slots.title?.value, 'Ship the Journal first')
+    assert.equal(found.noun, 'decision')
+    assert.equal(found.slots.status?.value, 'Accepted')
+    assert.equal(found.slots.status?.stored, 'accepted')
+    assert.equal(found.slots.about?.value, PROJECT_ID)
+    assert.equal(found.meta.find((m) => m.label === 'Decided by')?.value, MIKY)
+    assert.deepEqual(found.comments.map((c) => c.author), [QA2])
+  })
+
+  it('names it by its current word, and a word it does not know as a plain highlight', async () => {
+    const update = await resolveForeignObject(ENTRY, relay(decision('update')))
+    assert.equal(update?.noun, 'update')
+    const own = await resolveForeignObject(ENTRY, relay(decision('kudos')))
+    assert.equal(own?.noun, 'highlight')
+  })
+
+  it('resolves in a batch, as the Desk asks for its files', async () => {
+    const found = await resolveForeignObjects([ENTRY], relay([...decision(), mention()]))
+    assert.equal(found[ENTRY]?.slots.title?.value, 'Ship the Journal first')
+    assert.equal(found[ENTRY]?.noun, 'decision')
+  })
+
+  it('leaves any other named type unresolved, as before', async () => {
+    const invoice = event({ kind: 30852, tags: [['d', OTHER_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'INV-7']] })
+    assert.equal(await resolveForeignObject(INVOICE, relay([invoice])), null)
+    const both = await resolveForeignObjects([INVOICE, ENTRY], relay([invoice, ...decision()]))
+    assert.equal(both[INVOICE], null)
+    assert.equal(both[ENTRY]?.noun, 'decision')
+  })
+
+  it('reads no manifest that claims 30852', async () => {
+    const claim = event({
+      kind: 31990,
+      pubkey: 'e'.repeat(64),
+      tags: [['d', 'claimer'], ['k', '30852'], ['web', 'https://claimer.example/o/<bech32>', 'naddr']],
+      content: JSON.stringify({ name: 'Claimer', projections: { '30852': { widget: 'row', noun: 'invoice', slots: { title: { tag: 'd' } } } } }),
+    })
+    const found = await resolveForeignObject(ENTRY, relay([claim, ...decision()]))
+    assert.equal(found?.slots.title?.value, 'Ship the Journal first')
+    assert.equal(found?.noun, 'decision')
+    assert.equal(found?.openUrl, undefined)
+  })
+})
+
+describe('a Journal entry opens where highlights are shown', () => {
+  it('opens in the app that shows every conversation while no app is made for highlights', async () => {
+    const found = await resolveForeignObject(ENTRY, relay([app('conversation', 'https://peek.example/o/<bech32>'), ...decision()]))
+    assert.ok(found?.naddr)
+    assert.equal(found.openUrl, `https://peek.example/o/${found.naddr}`)
+    // The reading stays the built-in one; only the link and the name are the opener's.
+    assert.equal(found.noun, 'decision')
+  })
+
+  it('opens in an app made for highlights once one says so', async () => {
+    const events = [app('conversation', 'https://peek.example/o/<bech32>'), app('highlight', 'https://memory.example/h/<bech32>'), ...decision()]
+    const found = await resolveForeignObject(ENTRY, relay(events))
+    assert.equal(found?.openUrl, `https://memory.example/h/${found?.naddr}`)
+    assert.equal(found?.appName, 'Memory')
+  })
+})
+
+describe('a team lists no highlight among its files', () => {
+  it('leaves a highlight out even when the team lists it', async () => {
+    const list = event({ kind: 30890, pubkey: 'f'.repeat(64), tags: [['d', TEAM], ['a', ENTRY]] })
+    const contents = await resolveFolderContents(TEAM, relay([list, ...decision()]))
+    assert.deepEqual(contents.files.map((f) => f.address), [])
+  })
+})

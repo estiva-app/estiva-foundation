@@ -6,6 +6,25 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.123.0 — 2026-11-30
+
+**Manifest: a manifest claiming `kind:30852` is no longer read for a highlight,
+and the `highlight` aspect is new.** Every app shows a highlight, as it shows a
+conversation (THEJ-1; SPEC §6.1, §7.8; record
+[every-app-shows-a-highlight-as-it-shows-a-conversation](https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md)).
+
+- `resolveForeignObject(s)` draw a `30852` whose `k` is `osnova.highlight`
+  with a built-in reading, from TYPES.md's fields: title, status (TYPES.md's
+  defaults), decider, details, and `word` and `about` as slots. Its noun is its
+  word (`decision`, `update`…), and a word the reader does not know reads as
+  `highlight`. Any other named type still resolves to `null`.
+- A first record's `set` values seed a highlight's fields until a change sets
+  them (SPEC §6.1).
+- It opens in the newest app declaring the `highlight` aspect, else in the one
+  declaring `conversation`, as a bare file does. `ASPECTS` gains `highlight`.
+- `resolveFolderContents` lists no highlight, even one a team's list names.
+- New exports: `KIND_NAMED_FILE`, `HIGHLIGHT_TYPE`, `HIGHLIGHT_MANIFEST_ADDRESS`.
+
 ## 0.122.0 — 2026-11-29
 
 **Manifest: no change to what a manifest declares or how it is read. A

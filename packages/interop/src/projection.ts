@@ -1110,7 +1110,7 @@ interface Manifest {
  * file, minus `properties`, which is what a *type* adds and so what a
  * specialized app owns rather than something a generic one renders.
  */
-export const ASPECTS = ['conversation', 'document'] as const
+export const ASPECTS = ['conversation', 'document', 'highlight'] as const
 export type Aspect = (typeof ASPECTS)[number]
 
 /** Actions declared for this kind, resolved against the vocabularies. */
@@ -1856,6 +1856,100 @@ function bareFileOpenedBy(opener: Manifest, template: string): ResolvedManifest 
   }
 }
 
+/** A named-type file's first record (SPEC §6.1): every type beyond the four base types starts as one. */
+export const KIND_NAMED_FILE = 30852
+
+/** The shared highlight type (TYPES.md `osnova.highlight`): a Decision, an Update, an Insight… by its `word`. */
+export const HIGHLIGHT_TYPE = 'osnova.highlight'
+
+/** The `declaredBy`/manifest address of the built-in highlight reading, as `spec:6.7` is a bare file's. */
+export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
+
+/** The words TYPES.md gives a highlight; any other word, a company's own, reads as a plain highlight. */
+const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker']
+
+/**
+ * A highlight, read the way every app reads one — THEJ-1.
+ *
+ * A highlight is shown by every app, as a conversation is, and no app claims
+ * it: a `kind:31990` naming `30852` is never read for it (SPEC §6.1). So its
+ * reading is built in, from the type's fields in the public directory, the way
+ * a bare file's is. Only a `30852` whose `k` is `osnova.highlight` is drawn
+ * with it; any other named type resolves to nothing, as before.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+ */
+const HIGHLIGHT_MANIFEST: Manifest = {
+  name: 'Highlight',
+  about: 'Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.',
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    [String(KIND_NAMED_FILE)]: {
+      widget: 'card',
+      noun: 'highlight',
+      slots: {
+        title: { fold: 'title' },
+        status: { fold: 'status', map: 'highlightStatuses', default: 'proposed' },
+        meta: [{ label: 'Decided by', fold: 'decider', as: 'pubkey' }],
+        body: { fold: 'description' },
+        // Read by `highlightOf` below and by a consumer that links what it is about.
+        word: { fold: 'word' },
+        about: { fold: 'about' },
+      },
+    },
+  },
+  actions: [
+    {
+      id: 'comment',
+      label: 'Comment',
+      description:
+        'Say something about this highlight. The comment lands in the team the highlight is filed in, ' +
+        'and is what every reader of it sees under it.',
+      effect: 'writes',
+      appliesTo: [String(KIND_NAMED_FILE)],
+      emits: { kind: KIND_COMMENT, scope: 'address' },
+      input: { type: 'string' },
+    },
+  ],
+  vocabularies: {
+    // TYPES.md's defaults; a company's own status reads by its id until its schema is read.
+    highlightStatuses: [
+      { value: 'proposed', label: 'Proposed', colour: 'neutral' },
+      { value: 'accepted', label: 'Accepted', colour: 'green' },
+      { value: 'open', label: 'Open', colour: 'blue' },
+      { value: 'resolved', label: 'Resolved', colour: 'green' },
+      { value: 'superseded', label: 'Superseded', colour: 'muted' },
+      { value: 'outdated', label: 'Outdated', colour: 'muted' },
+      { value: 'rejected', label: 'Rejected', colour: 'muted' },
+    ],
+  },
+}
+
+/**
+ * The highlight's reading, opened by the app made for highlights (the
+ * `highlight` aspect, SPEC §7.8) or, while none is published, by the app that
+ * shows every file's conversation, as a bare file is.
+ */
+function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
+  return {
+    manifest: { ...HIGHLIGHT_MANIFEST, ...(opener ? { name: wordOf(opener.manifest.name) ?? HIGHLIGHT_MANIFEST.name } : {}) },
+    address: HIGHLIGHT_MANIFEST_ADDRESS,
+    viaRecommendation: false,
+    ...(opener?.webTemplate ? { webTemplate: opener.webTemplate } : {}),
+  }
+}
+
+/**
+ * A highlight's noun is its word — "decision", "update" — read at draw time,
+ * since the word is a field that can change (record
+ * a-highlight-is-one-type-and-its-word-is-a-field); a word the reader does
+ * not know reads as a plain highlight.
+ */
+function highlightNoun(slots: Record<string, ResolvedSlot | undefined>): string {
+  const word = slots.word?.value
+  return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? word : 'highlight'
+}
+
 /**
  * How many handler events a sweep of the relay asks for.
  *
@@ -2164,7 +2258,10 @@ export function createProjectionCache(ttlMs: number = MANIFEST_TTL_MS): Projecti
  * for every topic in a folder, whoever started them.
  */
 function manifestKeyOf(pointer: AddressPointer): string {
-  return pointer.kind === KIND_BARE_FILE ? String(KIND_BARE_FILE) : `${pointer.kind}:${pointer.pubkey}`
+  // A highlight's reading is built in too, one for every author (THEJ-1).
+  return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE
+    ? String(pointer.kind)
+    : `${pointer.kind}:${pointer.pubkey}`
 }
 
 /**
@@ -2200,6 +2297,17 @@ export async function resolveManifest(
   // Not remembered (`throughCache` keeps no failure), so the next resolve asks.
   if (pointer.kind === KIND_CHANNEL_METADATA) {
     return folderManifest(await resolveAspectApp('conversation', query, cache, 'naddr').catch(() => null))
+  }
+  // A named-type file: the only shared type read without a claim is a
+  // highlight, shown by every app (SPEC §6.1), and opened by the app made for
+  // highlights, else the conversation app. Which type a `30852` is, its `k`,
+  // is checked on its first record (`assembleObject`).
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+  if (pointer.kind === KIND_NAMED_FILE) {
+    const opener =
+      (await resolveAspectApp('highlight', query, cache, 'naddr').catch(() => null)) ??
+      (await resolveAspectApp('conversation', query, cache, 'naddr').catch(() => null))
+    return highlightOpenedBy(opener)
   }
   return throughCache(cache, `${pointer.kind}:${pointer.pubkey}`, () => resolveManifestUncached(pointer, query, cache))
 }
@@ -2794,6 +2902,15 @@ function foldSaid(
       const held: (typeof fields)[string] = { value, by: change.pubkey, at: change.created_at, format: formatOf(one.format), id: change.id }
       if (stage) held.stage = stage
       fields[field] = held
+  }
+  // A named-type file's first values ride on its first record as `set` tags
+  // (SPEC §6.1): each is the field's value until a change sets it. Read here
+  // for a highlight, the one named type drawn (THEJ-1).
+  if (root?.kind === KIND_NAMED_FILE) {
+    for (const t of root.tags) {
+      if (t[0] !== 'set' || !t[1] || typeof t[2] !== 'string' || t[1] in fields) continue
+      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id }
+    }
   }
   return fields
 }
@@ -4043,7 +4160,8 @@ function buildObject(args: {
     // detail, and the widget's job is to draw a link, not to know the spec.
     object.openUrl = args.webTemplate?.replace('<bech32>', naddr)
   }
-  if (shape.noun.noun !== undefined) object.noun = shape.noun.noun
+  if (pointer.kind === KIND_NAMED_FILE) object.noun = highlightNoun(slots)
+  else if (shape.noun.noun !== undefined) object.noun = shape.noun.noun
   if (shape.parentFields.parentField !== undefined) object.parentField = shape.parentFields.parentField
   if (shape.parentFields.parentKind !== undefined) object.parentKind = shape.parentFields.parentKind
   if (args.archived) object.archived = args.archived
@@ -4222,6 +4340,7 @@ export async function resolveForeignObject(
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : []
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache)
   const assembled = assembleObject(plan, answered, childChanges, childOwners, options.archivedChildren)
+  if (assembled.otherType) return null
   if (assembled.object.unreachable) return assembled.object
   if (options.archivedWith) {
     await markArchivedParents([{ object: assembled.object, manifest: resolved.manifest }], query, cache, FILE_KINDS)
@@ -4380,6 +4499,10 @@ export async function resolveForeignObjects(
   const reachable = assembled.some(({ built }) => !built.object.unreachable)
   const people = reachable ? await (lookupPeople ?? peopleViaRelay(query))(wanted) : {}
   for (const { reference, plan, built } of assembled) {
+    if (built.otherType) {
+      results[reference] = null
+      continue
+    }
     if (built.object.unreachable) {
       results[reference] = built.object
       continue
@@ -5506,6 +5629,32 @@ async function openedEvents(plans: readonly ObjectPlan[], query: QueryFn, text =
 interface AssembledObject {
   object: ForeignObject
   children?: ForeignObject[]
+  /** A named-type file of a type nothing here reads: the resolve answers `null`, as for a kind no app claims. */
+  otherType?: true
+}
+
+/** Whether a root is read by the manifest it was planned with: always, but for a `30852` only a highlight. */
+function readsAsItsType(root: SignedEvent): boolean {
+  return root.kind !== KIND_NAMED_FILE || tagValue(root, 'k') === HIGHLIGHT_TYPE
+}
+
+/** A placeholder for {@link AssembledObject.otherType}; never handed to a caller. */
+function unreadType(address: string, naddr: string, pointer: AddressPointer): ForeignObject {
+  return {
+    ref: address,
+    address,
+    naddr: naddr.replace(/^nostr:/, ''),
+    eventId: '',
+    kind: pointer.kind,
+    widget: 'card',
+    appName: '',
+    slots: {},
+    meta: [],
+    comments: [],
+    actions: [],
+    viaRecommendation: false,
+    unreachable: true,
+  }
 }
 
 /**
@@ -5568,6 +5717,9 @@ function assembleObject(
       },
     }
   }
+
+  // A named-type file of any type but a highlight has no reading here (SPEC §6.1, THEJ-1).
+  if (!readsAsItsType(root)) return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true }
 
   const folded = foldOf(events, address, manifest, root)
 
@@ -8450,9 +8602,13 @@ export async function resolveFolderContents(
       ? { addresses: [], placed: new Map<string, SignedEvent[]>() }
       : await addressesByContainment(folder, query, cache)
   const { kinds } = options
+  // A highlight is shown by every app but listed in no team's files yet: it is
+  // read by what it is about, as a Journal is (THEJ-1; record
+  // every-app-shows-a-highlight-as-it-shows-a-conversation, "Consequences").
+  const listable = everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE)
   const addresses = kinds
-    ? everyAddress.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN))
-    : everyAddress
+    ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN))
+    : listable
 
   if (addresses.length === 0) {
     // Nothing listed, so no change query to ride on: the Folder's own archive
