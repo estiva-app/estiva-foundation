@@ -222,11 +222,14 @@ describe('an app’s /o/<naddr> link names its file (SPEC §7.7 rule 3; THEJ-1)'
   test('names nothing on a host no app declares, or for an naddr that is not a file', async () => {
     const links = linkReader({ query: relayOf(issues).query })
     const elsewhere = `https://evil.example/o/${naddr(ENTRY)}`
+    const lookalike = `https://peek.estiva.app.evil.example/o/${naddr(ENTRY)}`
     const team = `https://peek.estiva.app/o/${naddr(`39000:${SHIP}:${FOLDER}`)}`
     const teamThread = `${team}?thread=${MESSAGE}`
-    await links.ask([elsewhere, team, teamThread])
+    await links.ask([elsewhere, lookalike, team, teamThread])
     // A host no app declares is never asked about: it stays a plain link.
     assert.ok(!links.known(elsewhere))
+    // A declared host with more labels after it is another host.
+    assert.ok(!links.known(lookalike))
     assert.ok(!links.known(team))
     assert.ok(!links.known(teamThread))
   })
