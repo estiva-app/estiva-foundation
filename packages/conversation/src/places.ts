@@ -706,7 +706,8 @@ export function unreadOnListedFile<E extends Message>(
 /** Whether one message on a listed file lights the place for `me` at all, read or not ({@link unreadOnListedFile} without the marker). */
 function lightsOnListedFile(message: Message, root: string | undefined, judge: PlaceJudge & { under?: boolean }, inSince: number | undefined): boolean {
   const { following, me } = judge
-  if (!following.in || message.pubkey === me) return false
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
+  if (!following.in || message.pubkey === me || judge.mine?.has(message.pubkey)) return false
   if (following.since !== undefined && message.created_at < following.since) return false
   const allFrom = following.level === 'all' && !judge.under && !judge.muted ? (following.allSince ?? following.since ?? 0) : undefined
   const mentioned = peopleNamedInBody(message.content).has(me)

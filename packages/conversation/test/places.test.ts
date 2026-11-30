@@ -293,6 +293,12 @@ describe('§11.8 what names you on a file a place lists (ACT-2)', () => {
     assert.deepEqual(ids(unreadOnListedFile([named, plain], {}, judge(inAt('all', T0, T0)))), [named.id, plain.id])
   })
 
+  it('on a listed file at All, a message by an agent P owns lights nothing for P, and still lights for anyone else (PEE-79)', () => {
+    const update = onIssue(CAROL, T0 + 10, 'an update from Bob’s agent')
+    assert.deepEqual(ids(unreadOnListedFile([update], {}, { ...judge(inAt('all', T0, T0)), mine: new Set([CAROL]) })), [])
+    assert.deepEqual(ids(unreadOnListedFile([update], {}, judge(inAt('all', T0, T0)))), [update.id])
+  })
+
   it('a reply in a conversation P started lights at Important, held root or not, and one in a conversation P is not in does not', () => {
     const mine = onIssue(BOB, T0 + 10, 'my question')
     const toMe = answer(ALICE, mine, T0 + 11, 'an answer')
