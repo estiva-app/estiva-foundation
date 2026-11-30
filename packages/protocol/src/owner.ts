@@ -4,8 +4,9 @@
  *
  * Estiva ID signs `["auth", owner, conditions, sig]` with the owner's key over
  * `nostr:agent-auth:<agent>:<conditions>` and puts it on the agent's `kind:0`.
- * Any app checks the signature against the agent's own key, with no list kept
- * by Estiva. A message by an agent you own then counts as your own (SPEC §11.8).
+ * Any app checks the signature against the owner's key, over a statement that
+ * names the profile's own key as the agent (so a tag cannot be moved to another
+ * agent, and an agent cannot sign one for itself), with no list kept by Estiva. A message by an agent you own then counts as your own (SPEC §11.8).
  *
  * Only an attestation with **no conditions** names an owner here. Conditions
  * narrow which events an agent may sign for its owner (kinds, a time window);
@@ -33,12 +34,30 @@ export function ownerOf(event: { pubkey?: string; tags?: readonly (readonly stri
     if (tag[0] !== 'auth') continue
     const [, owner, conditions, sig] = tag
     if (!owner || !HEX64.test(owner) || owner === agent || conditions !== '' || !sig || !HEX128.test(sig)) continue
-    try {
-      const digest = sha256(utf8ToBytes(`nostr:agent-auth:${agent}:`))
-      if (schnorr.verify(hexToBytes(sig), digest, hexToBytes(owner))) return owner
-    } catch {
-      // A point off the curve is a tag that proves nothing, not an error.
-    }
+    if (verified(agent, owner, sig)) return owner
   }
   return undefined
+}
+
+/**
+ * Apps re-read the same few agent profiles on every fold, so each tag is
+ * verified once: the answer is a pure function of its three strings. Bounded,
+ * so a flood of junk profiles cannot grow it without end.
+ */
+const checked = new Map<string, boolean>()
+const CHECKED_MAX = 1024
+
+function verified(agent: string, owner: string, sig: string): boolean {
+  const key = `${agent}:${owner}:${sig}`
+  const known = checked.get(key)
+  if (known !== undefined) return known
+  let ok = false
+  try {
+    ok = schnorr.verify(hexToBytes(sig), sha256(utf8ToBytes(`nostr:agent-auth:${agent}:`)), hexToBytes(owner))
+  } catch {
+    // A point off the curve is a tag that proves nothing, not an error.
+  }
+  if (checked.size >= CHECKED_MAX) checked.clear()
+  checked.set(key, ok)
+  return ok
 }

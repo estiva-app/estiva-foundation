@@ -336,8 +336,8 @@ export interface Profile {
    */
   bot?: true
   /**
-   * The agent's owner, when its profile carries a NIP-OA tag that verifies
-   * against its key ({@link ownerOf}, PEE-79). Read only when `parseProfile`
+   * The agent's owner, when its profile carries a NIP-OA tag the owner signed
+   * over the agent's key ({@link ownerOf}, PEE-79). Read only when `parseProfile`
    * is handed the event's `pubkey` and `tags`.
    */
   owner?: string

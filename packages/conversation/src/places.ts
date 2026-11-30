@@ -686,8 +686,9 @@ function newerThanItsMarker(message: Message, root: string | undefined, merged: 
  * on a file the place lists directly, every message since `P` chose All lights too. `under` is a file one level under
  * a listed one (a listed project's issue, a listed document's page): only what names `P` lights there, at either level.
  * A new conversation that does not name `P` never lights at Important. Nothing lights when `P` is not in the place,
- * and nothing from before `P`'s start on it. A reply to `P`'s agent belongs here and lights nothing until an app can
- * tell whose agent it is (§6.5).
+ * and nothing from before `P`'s start on it. A message by `P`'s own agent (`judge.mine`) lights nothing, like `P`'s own;
+ * a reply to it does not yet count as one in a conversation `P` is in — whether the owner joins what their agent
+ * writes in someone else's file is open (record an-agents-owner-is-a-member-of-the-files-their-agent-writes).
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/at-important-what-names-you-on-a-listed-file-lights-the-topic.md
  */
