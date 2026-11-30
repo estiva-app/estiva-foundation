@@ -247,14 +247,19 @@ describe('the person a decision names corrects it wherever it opens', () => {
     assert.deepEqual(answers(found), [])
   })
 
-  it('still shows a replaced decision as Superseded, without offering Superseded to choose', async () => {
+  it('offers a question no "Decided by", which would say it was already decided', async () => {
+    const found = await resolveForeignObject(ENTRY, relay(decision('question')))
+    assert.deepEqual(answers(found), [])
+  })
+
+  it('shows a replaced decision as Superseded and offers no way back, which Ship makes with what replaced it', async () => {
     const [root, change] = decision()
     const replaced = event({
       kind: 1851,
       tags: [['a', ENTRY], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'status', 'superseded', change!.id], ['stage', 'status', 'superseded']],
     })
     const found = await resolveForeignObject(ENTRY, relay([root!, change!, replaced]))
-    assert.deepEqual(answers(found)?.[0], ['Status', 'select', 'superseded', ['proposed', 'accepted', 'rejected', 'superseded']])
+    assert.deepEqual(answers(found)?.[0], ['Status', 'select', 'superseded', ['superseded']])
   })
 
   describe('and the change is the one Ship writes', () => {
@@ -274,7 +279,9 @@ describe('the person a decision names corrects it wherever it opens', () => {
     })
 
     it('turns it down at the dropped stage, as TYPES.md counts a rejection', async () => {
-      const { tags } = (await build('set-highlight-status', 'rejected')) as { tags: string[][] }
+      const built = await build('set-highlight-status', 'rejected')
+      assert.notEqual(typeof built, 'string', String(built))
+      const { tags } = built as { tags: string[][] }
       assert.deepEqual(tags.find((t) => t[0] === 'value'), ['value', 'rejected'])
       assert.deepEqual(tags.find((t) => t[0] === 'stage'), ['stage', 'status', 'dropped'])
     })

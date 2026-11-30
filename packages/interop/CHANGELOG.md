@@ -14,11 +14,11 @@ a-journal-entrys-decider-becomes-a-member-of-it-as-an-assignee-does).
 
 - A highlight resolves with **Status** (`set-highlight-status`, a `select` of
   Proposed, Accepted and Rejected) on a Decision or an Update, and **Decided
-  by** (`set-decider`, a `pubkey`) on a Decision or a Question. A consumer that
-  draws an issue's Assign draws these the same way, so the person a decision
-  names can turn it down or say who really decided wherever it opens.
-- A highlight at a status no answer offers (Superseded) still lists it, as one
-  more option, so the control shows where it stands.
+  by** (`set-decider`, a `pubkey`) on a Decision. A consumer that draws an
+  issue's Assign draws these the same way, so the person a decision names can
+  turn it down or say who really decided wherever it opens.
+- A highlight at a status no answer offers (Superseded) lists only that status:
+  moving it back also clears what replaced it, which Ship's Undo writes.
 - Each status in `highlightStatuses` carries its TYPES.md stage, so a change
   built from the action says it (`["stage", "status", "dropped"]` for Rejected).
 - Building either needs `type: 'osnova.highlight'`, as any change on a `30852`

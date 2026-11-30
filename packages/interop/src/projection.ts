@@ -1200,10 +1200,11 @@ function resolveActions(
     }
 
     const declaredVocab = action.input?.enum ? manifest.vocabularies?.[action.input.enum] : undefined
-    // A highlight set to a status no answer offers (Superseded) still shows where it stands, as one more option.
+    // A highlight at a status no answer offers (Superseded) shows where it stands and offers nothing else: moving it
+    // back also clears what replaced it (TYPES.md), in one change only the app that set it writes (Ship's Undo).
     const held = action === HIGHLIGHT_STATUS_ACTION ? folded.status?.value : undefined
     const standing = held && !declaredVocab?.some((o) => o.value === held) ? manifest.vocabularies?.highlightStatuses?.find((o) => o.value === held) : undefined
-    const vocab = declaredVocab && standing ? [...declaredVocab, standing] : declaredVocab
+    const vocab = standing ? [standing] : declaredVocab
     const control = vocab ? 'select' : action.input?.type === 'pubkey' ? 'pubkey' : 'text'
     // A change only: a comment's body is §13.2 marker text, and a format on
     // one is nothing this version writes (`buildActionEvent` refuses it).
@@ -1915,7 +1916,7 @@ const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
   id: 'set-decider',
   label: 'Decided by',
   description:
-    'Say who decided a Decision, or who will decide a Question, by public key. That person becomes a member of it ' +
+    'Say who decided a Decision, by public key. That person becomes a member of it ' +
     'and hears its conversation, as an assignee does on an issue.',
   effect: 'writes',
   appliesTo: [String(KIND_NAMED_FILE)],
@@ -1979,8 +1980,8 @@ const HIGHLIGHT_MANIFEST: Manifest = {
 
 /** The words a person answers by hand: Accept, turn down, set back (TYPES.md "offered for"). */
 const HIGHLIGHT_STATUS_WORDS: ReadonlySet<string> = new Set(['decision', 'update'])
-/** The words whose `decider` means something (TYPES.md: who decides a Question, who decided a Decision). */
-const HIGHLIGHT_DECIDER_WORDS: ReadonlySet<string> = new Set(['decision', 'question'])
+/** The words "Decided by" is true of: on a Question the same field means who will decide (TYPES.md). */
+const HIGHLIGHT_DECIDER_WORDS: ReadonlySet<string> = new Set(['decision'])
 
 /**
  * The highlight's reading, opened by the app made for highlights (the
