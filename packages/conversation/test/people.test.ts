@@ -6,7 +6,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { addrToNaddr, encodeNevent, encodeNpub } from '@estiva-app/protocol'
-import { mentionablePeople, messageWords, namedProfilesOf, openingWords, rosterOf } from '../dist/index.js'
+import { mentionablePeople, messageWords, namedProfilesOf, openingWords, ownAgentsOf, rosterOf } from '../dist/index.js'
 
 const key = (c: string) => c.repeat(64)
 const [ANNA, BOB, EMILE, ZOE, AGENT, ME, APP] = ['1', '2', '3', '4', '5', '6', '7'].map(key)
@@ -140,5 +140,18 @@ describe('the words a message is found by', () => {
   it('a message that is only a link has no words of its own', () => {
     assert.equal(messageWords(`nostr:${encodeNevent({ id: key('c'), relays: [] })}`, nameOf), '')
     assert.equal(messageWords('https://ship.estiva.app/issue/draft', nameOf), '')
+  })
+})
+
+describe('whose agents count as the viewer’s own (PEE-79)', () => {
+  it('only the agents whose verified owner is the viewer, never a colleague’s agent, and nothing without a viewer', () => {
+    const profiles = [
+      { pubkey: AGENT, owner: ME },
+      { pubkey: APP, owner: BOB },
+      { pubkey: ZOE },
+    ]
+    assert.deepEqual([...ownAgentsOf(profiles, ME)], [AGENT])
+    assert.deepEqual([...ownAgentsOf(profiles, BOB)], [APP])
+    assert.deepEqual([...ownAgentsOf(profiles, undefined)], [])
   })
 })
