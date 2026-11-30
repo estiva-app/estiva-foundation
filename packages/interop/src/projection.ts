@@ -1217,7 +1217,8 @@ function resolveActions(
       control,
       ...(format ? { format } : {}),
       options: vocab?.map(resolvedOption),
-      current: action.emits.field ? folded[action.emits.field]?.value : undefined,
+      // A highlight with no status change is Proposed (TYPES.md), as its slot reads it.
+      current: action.emits.field ? (folded[action.emits.field]?.value ?? (action === HIGHLIGHT_STATUS_ACTION ? 'proposed' : undefined)) : undefined,
       field: action.emits.field,
     })
   }
@@ -1883,17 +1884,6 @@ const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word'
 const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker']
 
 /**
- * A highlight, read the way every app reads one — THEJ-1.
- *
- * A highlight is shown by every app, as a conversation is, and no app claims
- * it: a `kind:31990` naming `30852` is never read for it (SPEC §6.1). So its
- * reading is built in, from the type's fields in the public directory, the way
- * a bare file's is. Only a `30852` whose `k` is `osnova.highlight` is drawn
- * with it; any other named type resolves to nothing, as before.
- *
- * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
- */
-/**
  * Who answers a highlight, offered wherever it opens — THE-26. The person a
  * Decision names as its decider is told of it as an assignee is, and corrects
  * it where they are told: its status (turn it down) and who decided. Written as
@@ -1924,6 +1914,17 @@ const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
   input: { type: 'pubkey' },
 }
 
+/**
+ * A highlight, read the way every app reads one — THEJ-1.
+ *
+ * A highlight is shown by every app, as a conversation is, and no app claims
+ * it: a `kind:31990` naming `30852` is never read for it (SPEC §6.1). So its
+ * reading is built in, from the type's fields in the public directory, the way
+ * a bare file's is. Only a `30852` whose `k` is `osnova.highlight` is drawn
+ * with it; any other named type resolves to nothing, as before.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+ */
 const HIGHLIGHT_MANIFEST: Manifest = {
   name: 'Highlight',
   about: 'Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.',

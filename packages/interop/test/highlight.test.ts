@@ -237,6 +237,13 @@ describe('the person a decision names corrects it wherever it opens', () => {
     ])
   })
 
+  it('offers a decision with no status change at Proposed, as its slot reads it', async () => {
+    const [root, change] = decision()
+    const unanswered = { ...change!, tags: change!.tags.filter((t) => t[1] !== 'status' && t[0] !== 'stage') }
+    const found = await resolveForeignObject(ENTRY, relay([root!, unanswered]))
+    assert.equal(found?.actions.find((a) => a.id === 'set-highlight-status')?.current, 'proposed')
+  })
+
   it('offers an update its status, and no decider', async () => {
     const found = await resolveForeignObject(ENTRY, relay(decision('update')))
     assert.deepEqual(answers(found), [['Status', 'select', 'accepted', ['proposed', 'accepted', 'rejected']]])
