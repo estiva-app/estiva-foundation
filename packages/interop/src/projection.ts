@@ -1127,6 +1127,10 @@ function resolveActions(
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
     if (!applies(action)) continue
+    // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
+    const word = folded.word?.value?.trim().toLowerCase() ?? ''
+    if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
+    if (action === HIGHLIGHT_DECIDER_ACTION && !HIGHLIGHT_DECIDER_WORDS.has(word)) continue
     /*
       Three shapes now, where there were two.
 
@@ -1195,7 +1199,11 @@ function resolveActions(
       continue
     }
 
-    const vocab = action.input?.enum ? manifest.vocabularies?.[action.input.enum] : undefined
+    const declaredVocab = action.input?.enum ? manifest.vocabularies?.[action.input.enum] : undefined
+    // A highlight set to a status no answer offers (Superseded) still shows where it stands, as one more option.
+    const held = action === HIGHLIGHT_STATUS_ACTION ? folded.status?.value : undefined
+    const standing = held && !declaredVocab?.some((o) => o.value === held) ? manifest.vocabularies?.highlightStatuses?.find((o) => o.value === held) : undefined
+    const vocab = declaredVocab && standing ? [...declaredVocab, standing] : declaredVocab
     const control = vocab ? 'select' : action.input?.type === 'pubkey' ? 'pubkey' : 'text'
     // A change only: a comment's body is §13.2 marker text, and a format on
     // one is nothing this version writes (`buildActionEvent` refuses it).
@@ -1884,6 +1892,37 @@ const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'co
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
  */
+/**
+ * Who answers a highlight, offered wherever it opens — THE-26. The person a
+ * Decision names as its decider is told of it as an assignee is, and corrects
+ * it where they are told: its status (turn it down) and who decided. Written as
+ * Ship writes them, so every app's change is the same event.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-journal-entrys-decider-becomes-a-member-of-it-as-an-assignee-does.md
+ */
+const HIGHLIGHT_STATUS_ACTION: ManifestAction = {
+  id: 'set-highlight-status',
+  label: 'Status',
+  description:
+    'Accept a highlight, turn it down, or set it back to waiting. Anyone who may write in its team may answer, ' +
+    'the person named as its decider included.',
+  effect: 'writes',
+  appliesTo: [String(KIND_NAMED_FILE)],
+  emits: { kind: 1851, field: 'status' },
+  input: { type: 'string', enum: 'highlightAnswers' },
+}
+
+const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
+  id: 'set-decider',
+  label: 'Decided by',
+  description:
+    'Say who decided a Decision, or who will decide a Question, by public key. That person becomes a member of it ' +
+    'and hears its conversation, as an assignee does on an issue.',
+  effect: 'writes',
+  appliesTo: [String(KIND_NAMED_FILE)],
+  emits: { kind: 1851, field: 'decider' },
+  input: { type: 'pubkey' },
+}
+
 const HIGHLIGHT_MANIFEST: Manifest = {
   name: 'Highlight',
   about: 'Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.',
@@ -1915,20 +1954,33 @@ const HIGHLIGHT_MANIFEST: Manifest = {
       emits: { kind: KIND_COMMENT, scope: 'address' },
       input: { type: 'string' },
     },
+    HIGHLIGHT_STATUS_ACTION,
+    HIGHLIGHT_DECIDER_ACTION,
   ],
   vocabularies: {
-    // TYPES.md's defaults; a company's own status reads by its id until its schema is read.
+    // TYPES.md's defaults, each with its stage; a company's own status reads by its id until its schema is read.
     highlightStatuses: [
-      { value: 'proposed', label: 'Proposed', colour: 'neutral' },
-      { value: 'accepted', label: 'Accepted', colour: 'green' },
-      { value: 'open', label: 'Open', colour: 'blue' },
-      { value: 'resolved', label: 'Resolved', colour: 'green' },
-      { value: 'superseded', label: 'Superseded', colour: 'muted' },
-      { value: 'outdated', label: 'Outdated', colour: 'muted' },
-      { value: 'rejected', label: 'Rejected', colour: 'muted' },
+      { value: 'proposed', label: 'Proposed', colour: 'neutral', stage: 'proposed' },
+      { value: 'accepted', label: 'Accepted', colour: 'green', stage: 'accepted' },
+      { value: 'open', label: 'Open', colour: 'blue', stage: 'accepted' },
+      { value: 'resolved', label: 'Resolved', colour: 'green', stage: 'done' },
+      { value: 'superseded', label: 'Superseded', colour: 'muted', stage: 'superseded' },
+      { value: 'outdated', label: 'Outdated', colour: 'muted', stage: 'outdated' },
+      { value: 'rejected', label: 'Rejected', colour: 'muted', stage: 'dropped' },
+    ],
+    // What a person sets by hand on a Decision or an Update. Superseded is not here: it is set with what replaced it.
+    highlightAnswers: [
+      { value: 'proposed', label: 'Proposed', colour: 'neutral', stage: 'proposed' },
+      { value: 'accepted', label: 'Accepted', colour: 'green', stage: 'accepted' },
+      { value: 'rejected', label: 'Rejected', colour: 'muted', stage: 'dropped' },
     ],
   },
 }
+
+/** The words a person answers by hand: Accept, turn down, set back (TYPES.md "offered for"). */
+const HIGHLIGHT_STATUS_WORDS: ReadonlySet<string> = new Set(['decision', 'update'])
+/** The words whose `decider` means something (TYPES.md: who decides a Question, who decided a Decision). */
+const HIGHLIGHT_DECIDER_WORDS: ReadonlySet<string> = new Set(['decision', 'question'])
 
 /**
  * The highlight's reading, opened by the app made for highlights (the

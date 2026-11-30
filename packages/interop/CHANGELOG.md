@@ -6,6 +6,24 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.125.0 — 2026-11-30
+
+**Manifest: no change to what a manifest may declare or how it is read. The
+built-in highlight reading declares two more actions** (THE-26; record
+a-journal-entrys-decider-becomes-a-member-of-it-as-an-assignee-does).
+
+- A highlight resolves with **Status** (`set-highlight-status`, a `select` of
+  Proposed, Accepted and Rejected) on a Decision or an Update, and **Decided
+  by** (`set-decider`, a `pubkey`) on a Decision or a Question. A consumer that
+  draws an issue's Assign draws these the same way, so the person a decision
+  names can turn it down or say who really decided wherever it opens.
+- A highlight at a status no answer offers (Superseded) still lists it, as one
+  more option, so the control shows where it stands.
+- Each status in `highlightStatuses` carries its TYPES.md stage, so a change
+  built from the action says it (`["stage", "status", "dropped"]` for Rejected).
+- Building either needs `type: 'osnova.highlight'`, as any change on a `30852`
+  does; `set-decider` adds the decider's `p`, which makes them a member.
+
 ## 0.124.0 — 2026-11-30
 
 **Manifest: no change to what a manifest declares or how it is read. An app's
