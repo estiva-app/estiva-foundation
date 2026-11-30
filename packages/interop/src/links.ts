@@ -24,7 +24,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-edit-says-what-the-message-links-now.md
  */
 import { MAX_PARTS } from '@estiva-app/conversation'
-import { fileIdFormOf, partTag, valuesIn, type LinkResolver, type PartPointer, type RenderBlock } from '@estiva-app/protocol'
+import { FILE_KINDS, fileIdFormOf, isFileId, naddrToAddr, partTag, valuesIn, type LinkResolver, type PartPointer, type RenderBlock } from '@estiva-app/protocol'
 import { matchObjectUrl, urlPatternsOf, type UrlPattern } from './objectUrl.js'
 import type { QueryFn } from './projection.js'
 
@@ -116,6 +116,35 @@ export const MAX_LINKS_ASKED = 24
 const EVENT_ID = /^[0-9a-f]{64}$/i
 const RETRY_MS = 5000
 
+const NADDR_PATH = /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/
+
+/**
+ * What an app's `/o/<naddr>` link names (SPEC §7.7 rule 3), on a host an app
+ * declares: the file the `naddr` encodes, or the comment its `?thread=` names.
+ * It is the link every app writes for a file whose type has no word — every
+ * highlight, a Journal entry among them (THEJ-1) — so it reads back as that
+ * file, as a word's link does. `undefined` for any other URL, which the `urls`
+ * shapes then read; `null` for an `naddr` that names no file, with or without
+ * a `?thread=`.
+ */
+function openedAt(url: string, origins: ReadonlySet<string>): { address: string } | { thread: string } | null | undefined {
+  const parts = /^https:\/\/([^/?#@]+)(\/[^?#]*)(?:\?([^#]*))?(?:#.*)?$/i.exec(url.trim())
+  if (!parts || !origins.has(`https://${parts[1]!.toLowerCase()}`)) return undefined
+  const naddr = NADDR_PATH.exec(parts[2]!)?.[1]
+  if (!naddr) return undefined
+  let address: string
+  try {
+    address = naddrToAddr(naddr)
+  } catch {
+    return null
+  }
+  const [kind, pubkey, d] = address.split(':')
+  if (!FILE_KINDS.includes(Number(kind)) || !/^[0-9a-f]{64}$/.test(pubkey ?? '') || !isFileId(d ?? '')) return null
+  const thread = (parts[3] ?? '').split('&').find((pair) => pair.startsWith('thread='))?.slice('thread='.length)
+  if (thread !== undefined) return EVENT_ID.test(thread) ? { thread: thread.toLowerCase() } : null
+  return { address }
+}
+
 /** NIP-89's handler information, where an app publishes its manifest and `urls` (§7.2). */
 const KIND_APP_HANDLER = 31990
 
@@ -155,6 +184,20 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     const shapes = await shapesOf()
     // No manifest read yet is no answer: kept as one, the link would name nothing for the reader's life.
     if (shapes.length === 0) throw new Error('No app manifest has been read yet.')
+    const opened = openedAt(url, origins)
+    if (opened === null) return { value: null }
+    if (opened && 'thread' in opened) return { value: opened.thread }
+    if (opened) {
+      // A base type's file is also tagged by its bare id (`o`), which names
+      // whoever holds that id: the naddr's author must be the only one, as a
+      // word's link requires, or the two tags would name different files.
+      const byId = fileIdFormOf(opened.address)
+      if (!byId) return { value: opened.address }
+      const [kind, pubkey] = opened.address.split(':')
+      const found = await query([{ kinds: [Number(kind)], '#d': [byId.id], limit: 2 }])
+      const authors = new Set(found.map((event) => event.pubkey.toLowerCase()))
+      return { value: authors.size === 1 && authors.has(pubkey!) ? opened.address : null }
+    }
     const hit = matchObjectUrl(url, shapes)
     if (!hit) return { value: null }
     if (hit.by === 'id') return { value: EVENT_ID.test(hit.identifier) ? hit.identifier.toLowerCase() : null }
