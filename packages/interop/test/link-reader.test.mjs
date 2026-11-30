@@ -203,6 +203,33 @@ describe('asking what a link names', () => {
   })
 })
 
+describe('an app’s /o/<naddr> link names its file (SPEC §7.7 rule 3; THEJ-1)', () => {
+  const ENTRY = `30852:${SHIP}:${D1}`
+  const naddr = (address) => {
+    const [kind, pubkey, identifier] = address.split(':')
+    return encodeNaddr({ kind: Number(kind), pubkey, identifier, relays: [] })
+  }
+  test('a Journal entry’s link from Peek or Ship names the entry, and its ?thread= names the comment', async () => {
+    const links = linkReader({ query: relayOf(issues).query })
+    const peek = `https://peek.estiva.app/o/${naddr(ENTRY)}`
+    const ship = `https://ship.estiva.app/o/${naddr(ENTRY)}`
+    const thread = `${peek}?thread=${MESSAGE}`
+    await links.ask([peek, ship, thread])
+    assert.equal(links.known(peek), ENTRY)
+    assert.equal(links.known(ship), ENTRY)
+    assert.equal(links.known(thread), MESSAGE)
+  })
+  test('names nothing on a host no app declares, or for an naddr that is not a file', async () => {
+    const links = linkReader({ query: relayOf(issues).query })
+    const elsewhere = `https://evil.example/o/${naddr(ENTRY)}`
+    const team = `https://peek.estiva.app/o/${naddr(`39000:${SHIP}:${FOLDER}`)}`
+    await links.ask([elsewhere, team])
+    // A host no app declares is never asked about: it stays a plain link.
+    assert.ok(!links.known(elsewhere))
+    assert.ok(!links.known(team))
+  })
+})
+
 describe('a manifest read that came back empty', () => {
   test('is asked again, so a link read before the manifests arrived still names its file', async () => {
     const relay = relayOf(issues)

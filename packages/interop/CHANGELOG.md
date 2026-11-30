@@ -6,6 +6,19 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.124.0 — 2026-11-30
+
+**Manifest: no change to what a manifest declares or how it is read. An app's
+`/o/<naddr>` link names its file** (THEJ-1; SPEC §7.7 rule 3).
+
+- `linkReader` reads `https://<a declared app host>/o/<naddr>` as the file the
+  `naddr` encodes, and `?thread=<id>` on it as that comment, with no relay
+  read. It is the link every app writes for a file whose type has no word,
+  such as every highlight. So a Journal entry's link pasted in a message draws
+  as the entry and earns its `a` tag. Before, it stayed a plain link.
+- An `naddr` that is not a file (a team, a channel) names nothing. A host no app
+  declares is not read, as before.
+
 ## 0.123.0 — 2026-11-30
 
 **Manifest: a manifest claiming `kind:30852` is no longer read for a highlight,
