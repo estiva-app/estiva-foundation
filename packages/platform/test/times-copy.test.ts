@@ -238,6 +238,25 @@ describe('the times read on a reopen (THE-21)', () => {
     assert.equal(again.whole.mock.callCount(), 1)
   })
 
+  it('keeps nothing from a read still on its way when the copy is cleared for another person', async () => {
+    file(30851, 'i1', T0 - 500)
+    const first = reads()
+    let answer!: () => void
+    first.whole.mock.mockImplementation(async (filters: Filters) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return relayTimes(filters)
+    })
+    const onItsWay = copy.read(RELAY, ME, [UNDER], first)
+    for (let i = 0; i < 50 && !answer; i++) await Promise.resolve()
+    copy.clear()
+    answer()
+    await onItsWay
+    reload()
+    const again = reads()
+    await copy.read(RELAY, ME, [UNDER], again)
+    assert.equal(again.whole.mock.callCount(), 1)
+  })
+
   it('keeps each app’s rows under its own key: a question Peek kept is asked in full by an app with its own copy', async () => {
     file(30851, 'i1', T0 - 500)
     await copy.read(RELAY, ME, [UNDER], reads())
