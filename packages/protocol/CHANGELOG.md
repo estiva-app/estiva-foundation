@@ -4,6 +4,23 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.73.0 — 2026-12-01
+
+**Wire bytes: unchanged; when they are sent changes, for an app that asks.** A
+publish the relay refuses as `rate-limited:` (the per-minute quota's `429`, or
+an `OK` with that prefix) can wait the time the relay names ("retry in 12s",
+else five seconds), jittered, and send the same signed event again, until it is
+taken, refused for another reason, or `writeWaitMs` has passed. Off unless an
+app passes `writeWaitMs` (`RATE_LIMITED_WRITE_WAIT_MS`, 70 s: past the relay's
+fixed minute); `onWriteWaiting(event, done)` tells it a write is waiting.
+`onRefused` hears only the last answer, so a write that went through is not
+reported. While a write waits, later publishes on the same `Relay` go after it,
+in the order they were made: a member added past the limit and then removed
+must not land as added. The refusal comes before the relay takes the event, and a copy that
+did land answers `duplicate:`, which is saved. On 20 Nov an archive and a save
+past the limit made Ship say "Not archived" and "Not saved" (SHI-69).
+`isRateLimitedRefusal(result)` and `rateLimitHintMs(reason)` name the case.
+
 ## 0.72.1 — 2026-12-01
 
 **Wire behaviour: unchanged.** A request the relay refuses as a replay (`401

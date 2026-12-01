@@ -470,3 +470,136 @@ test('an onRefused that throws never changes what the caller is told', async () 
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'blocked: no')
 })
+
+// ── a write past the relay's per-minute limit (SHI-69) ─────────────────────
+// 20 Nov, 19:51: an archive and a save in the same second were refused as rate-limited and Ship said "Not archived"
+// and "Not saved". A write the relay refused for the limit waits for the minute to turn and is sent again.
+
+const QUOTA = { status: 429, body: JSON.stringify({ error: 'rate-limited: quota exceeded; retry in 12s' }) }
+const TAKEN = { status: 200, body: JSON.stringify({ accepted: true, event_id: 'e1' }) }
+
+/** A relay giving `answers` to each publish in turn (the last repeats), with the bodies sent and the codes heard. */
+function waitingRelay(answers, options = {}) {
+  const sent = []
+  const codes = []
+  const waits = []
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    busyRetryDelaysMs: [],
+    writeWaitMs: protocol.RATE_LIMITED_WRITE_WAIT_MS,
+    onRefused: (code) => codes.push(code),
+    onWriteWaiting: (event, done) => waits.push({ event, done }),
+    ...options,
+    fetch: async (_url, init) => {
+      const answer = answers[Math.min(sent.length, answers.length - 1)]
+      sent.push({ at: Date.now(), body: init.body, auth: init.headers.authorization })
+      return { status: answer.status, text: async () => answer.body, headers: { get: () => null } }
+    },
+  })
+  return { relay, sent, codes, waits }
+}
+
+const EVENT = { id: 'e1', kind: 30851, pubkey: 'p', created_at: 1, tags: [], content: '', sig: 's' }
+
+/** `settle`, moving the clock a second at a time, so the times the relay is asked are read to the second. */
+async function settleBySecond(promise) {
+  let done = false
+  const tracked = promise.finally(() => {
+    done = true
+  })
+  tracked.catch(() => {})
+  while (!done) {
+    await new Promise((resolve) => setImmediate(resolve))
+    mock.timers.tick(1_000)
+  }
+  return tracked
+}
+
+test('a publish refused for the per-minute limit waits the time the relay names, then the same event is sent again and saved', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  const { relay, sent, codes } = waitingRelay([QUOTA, TAKEN])
+  const result = await settleBySecond(relay.publish(EVENT))
+  assert.equal(result.ok, true)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].body, sent[0].body, 'the same signed event, not a new one')
+  assert.notEqual(sent[1].auth, sent[0].auth, 'each ask signs its own authorization')
+  assert.ok(sent[1].at - sent[0].at >= 12_000, `waited ${sent[1].at - sent[0].at} ms, the relay asked for 12 s`)
+  assert.deepEqual(codes, [], 'a write that went through is not reported as refused')
+})
+
+test('a write refused for the limit in the relay’s OK, with no wait named, is sent again too', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { relay, sent } = waitingRelay([{ status: 200, body: JSON.stringify({ accepted: false, message: 'rate-limited: slow down' }) }, TAKEN])
+  assert.equal((await settleBySecond(relay.publish(EVENT))).ok, true)
+  assert.equal(sent.length, 2)
+})
+
+test('the app is told the write is waiting, and told again when it is through', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { relay, waits } = waitingRelay([QUOTA, TAKEN])
+  const publish = relay.publish(EVENT)
+  for (let i = 0; i < 5 && waits.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(waits.length, 1)
+  assert.equal(waits[0].event.id, 'e1')
+  await settleBySecond(publish)
+  assert.equal((await waits[0].done).ok, true)
+})
+
+test('a relay still refusing after a little over a minute is given up on, and its refusal reaches the caller and onRefused once', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  const { relay, sent, codes } = waitingRelay([QUOTA])
+  const result = await settleBySecond(relay.publish(EVENT))
+  assert.equal(result.ok, false)
+  assert.match(result.reason, /^rate-limited:/)
+  // Each ask is read to the second the clock moved by, so each may show up to a second late.
+  const span = sent.at(-1).at - sent[0].at
+  assert.ok(span > 60_000, `waited ${span} ms, past the relay's minute`)
+  assert.ok(span <= protocol.RATE_LIMITED_WRITE_WAIT_MS + 1_000 * sent.length, `waited ${span} ms, never past the limit`)
+  assert.ok(sent.length >= 5 && sent.length <= 7, `asked ${sent.length} times, about once per 12 s`)
+  assert.deepEqual(codes, ['rate-limited'])
+})
+
+test('a write made while an earlier one waits out the limit reaches the relay after it, in the order they were made', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  // A member added past the limit, then removed once the minute has turned: the relay applies them as they arrive.
+  const add = { ...EVENT, id: 'add', kind: 9000 }
+  const remove = { ...EVENT, id: 'remove', kind: 9001 }
+  const sent = []
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    busyRetryDelaysMs: [],
+    writeWaitMs: protocol.RATE_LIMITED_WRITE_WAIT_MS,
+    fetch: async (_url, init) => {
+      const { id } = JSON.parse(init.body)
+      sent.push(id)
+      const refused = id === 'add' && sent.length === 1
+      return { status: refused ? QUOTA.status : 200, text: async () => (refused ? QUOTA.body : JSON.stringify({ accepted: true, event_id: id })), headers: { get: () => null } }
+    },
+  })
+  const adding = relay.publish(add)
+  for (let i = 0; i < 5 && sent.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  const removing = relay.publish(remove)
+  const [added, removed] = await settleBySecond(Promise.all([adding, removing]))
+  assert.equal(added.ok, true)
+  assert.equal(removed.ok, true)
+  assert.deepEqual(sent, ['add', 'add', 'remove'])
+})
+
+test('a write refused for any other reason is not sent again', async () => {
+  const { relay, sent, waits } = waitingRelay([{ status: 200, body: JSON.stringify({ accepted: false, message: 'blocked: not a member' }) }])
+  assert.equal((await relay.publish(EVENT)).ok, false)
+  assert.equal(sent.length, 1)
+  assert.equal(waits.length, 0)
+})
+
+test('an app that has not asked to wait hears the limit at once, as before', async () => {
+  const { relay, sent } = waitingRelay([QUOTA, TAKEN], { writeWaitMs: undefined })
+  const result = await relay.publish(EVENT)
+  assert.equal(result.ok, false)
+  assert.match(result.reason, /^rate-limited: quota exceeded/)
+  assert.equal(sent.length, 1)
+})
