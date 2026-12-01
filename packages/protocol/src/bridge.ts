@@ -957,7 +957,10 @@ export class Relay {
       while (isRateLimitedRefusal(result)) {
         const room = this.writeWaitMs - waited
         if (room <= 0) break
-        const wait = Math.min((rateLimitHintMs(result.reason ?? '') ?? RATE_LIMITED_WRITE_STEP_MS) + Math.random() * 1_000, room)
+        const named = rateLimitHintMs(result.reason ?? '') ?? RATE_LIMITED_WRITE_STEP_MS
+        // A resend before the time the relay named would be refused again, and spend a request of the person's.
+        if (waited > 0 && named > room) break
+        const wait = Math.min(named + Math.random() * 1_000, room)
         waited += wait
         await new Promise<void>((resolve) => setTimeout(resolve, wait))
         result = await this.publishOnce(event)
