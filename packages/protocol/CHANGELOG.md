@@ -14,7 +14,9 @@ taken, refused for another reason, or `writeWaitMs` has passed. Off unless an
 app passes `writeWaitMs` (`RATE_LIMITED_WRITE_WAIT_MS`, 70 s: past the relay's
 fixed minute); `onWriteWaiting(event, done)` tells it a write is waiting.
 `onRefused` hears only the last answer, so a write that went through is not
-reported. The refusal comes before the relay takes the event, and a copy that
+reported. While a write waits, later publishes on the same `Relay` go after it,
+in the order they were made: a member added past the limit and then removed
+must not land as added. The refusal comes before the relay takes the event, and a copy that
 did land answers `duplicate:`, which is saved. On 20 Nov an archive and a save
 past the limit made Ship say "Not archived" and "Not saved" (SHI-69).
 `isRateLimitedRefusal(result)` and `rateLimitHintMs(reason)` name the case.

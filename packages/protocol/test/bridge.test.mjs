@@ -562,6 +562,33 @@ test('a relay still refusing after a little over a minute is given up on, and it
   assert.deepEqual(codes, ['rate-limited'])
 })
 
+test('a write made while an earlier one waits out the limit reaches the relay after it, in the order they were made', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  // A member added past the limit, then removed once the minute has turned: the relay applies them as they arrive.
+  const add = { ...EVENT, id: 'add', kind: 9000 }
+  const remove = { ...EVENT, id: 'remove', kind: 9001 }
+  const sent = []
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    busyRetryDelaysMs: [],
+    writeWaitMs: protocol.RATE_LIMITED_WRITE_WAIT_MS,
+    fetch: async (_url, init) => {
+      const { id } = JSON.parse(init.body)
+      sent.push(id)
+      const refused = id === 'add' && sent.length === 1
+      return { status: refused ? QUOTA.status : 200, text: async () => (refused ? QUOTA.body : JSON.stringify({ accepted: true, event_id: id })), headers: { get: () => null } }
+    },
+  })
+  const adding = relay.publish(add)
+  for (let i = 0; i < 5 && sent.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  const removing = relay.publish(remove)
+  const [added, removed] = await settleBySecond(Promise.all([adding, removing]))
+  assert.equal(added.ok, true)
+  assert.equal(removed.ok, true)
+  assert.deepEqual(sent, ['add', 'add', 'remove'])
+})
+
 test('a write refused for any other reason is not sent again', async () => {
   const { relay, sent, waits } = waitingRelay([{ status: 200, body: JSON.stringify({ accepted: false, message: 'blocked: not a member' }) }])
   assert.equal((await relay.publish(EVENT)).ok, false)

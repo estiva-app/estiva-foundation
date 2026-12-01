@@ -964,6 +964,7 @@ export class Relay {
       }
       return result
     })()
+    this.holdLane(done)
     try {
       this.onWriteWaiting?.(event, done)
     } catch {
@@ -1010,7 +1011,31 @@ export class Relay {
     return { status: res.status, text: await res.text(), retryAfterMs: retryAfterMsOf(res.headers?.get('retry-after')) }
   }
 
-  async publish(event: SignedEvent): Promise<PublishResult> {
+  /**
+   * Set while a write waits out the rate limit ({@link RelayOptions.writeWaitMs}): a publish made then goes after it,
+   * and after every write queued before it, so the writes reach the relay in the order they were made (SHI-69). A
+   * member added and then removed must not land as added, and the relay applies a roster in the order it receives it.
+   */
+  private lane: Promise<unknown> | undefined
+
+  publish(event: SignedEvent): Promise<PublishResult> {
+    const lane = this.lane
+    if (!lane) return this.publishNow(event)
+    const run = lane.then(() => this.publishNow(event))
+    this.holdLane(run)
+    return run
+  }
+
+  /** Later publishes wait for `run` too, until it settles. */
+  private holdLane(run: Promise<unknown>): void {
+    const held = Promise.allSettled([this.lane, run]).then(() => {})
+    this.lane = held
+    void held.then(() => {
+      if (this.lane === held) this.lane = undefined
+    })
+  }
+
+  private async publishNow(event: SignedEvent): Promise<PublishResult> {
     const first = await this.publishOnce(event)
     const result = isRateLimitedRefusal(first) && this.writeWaitMs > 0 ? await this.waitedOut(event, first) : first
     if (!result.ok && this.onRefused) {
