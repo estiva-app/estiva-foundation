@@ -364,7 +364,8 @@ function signedScriptedRelay(answers) {
 test('a read the relay refuses as a replay is signed again and asked once more, and returns what the relay then sends', async () => {
   const event = { id: 'e1', kind: 9 }
   const { relay, auths } = signedScriptedRelay([REPLAY, { status: 200, body: JSON.stringify([event]) }])
-  assert.deepEqual(await relay.query([{ kinds: [9] }]), [event])
+  const answer = await relay.query([{ kinds: [9] }]).catch((error) => error.message)
+  assert.deepEqual(answer, [event])
   assert.equal(auths.length, 2)
   assert.notEqual(auths[1], auths[0])
 })
