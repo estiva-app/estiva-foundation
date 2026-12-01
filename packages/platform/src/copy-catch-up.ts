@@ -170,7 +170,7 @@ export interface CatchUpTally {
 export interface CopyCatchUpSetup {
   /**
    * Whether the relay at `relayUrl` speaks NIP-77, when a read does not say: the app's own relay's NIP-11
-   * ({@link relaySpeaksNip77} of it), and false for any other relay, which is asked plainly.
+   * (`relaySpeaksNip77` of it, from this package), and false for any other relay, which is asked plainly.
    */
   speaksNip77(relayUrl: string): boolean | Promise<boolean>
 }
