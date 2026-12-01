@@ -490,6 +490,29 @@ describe('a reopen asks first what is new, and compares in full after (THE-22)',
     assert.equal(later.mock.callCount(), 0)
   })
 
+  it('compares a question spanning two teams in full when the person was removed from one of them, and shows nothing more of it', async () => {
+    const kept = `${room}-kept`
+    const both = [{ kinds: [9], '#h': [room, kept] }]
+    const rosters = { kinds: [39002], '#d': [room, kept] }
+    const keptRoster = event(39002, [['d', kept], ['p', ME]], 900)
+    const left = Array.from({ length: 10 }, (_, i) => event(9, [['h', room]], 1_000 + i))
+    const stays = Array.from({ length: 10 }, (_, i) => event(9, [['h', kept]], 1_000 + i))
+    const copy = await copyHolding([...both, rosters], [...left, ...stays, roster(ME), keptRoster])
+    // Removed from `room` only: its roster no longer names them, and the relay leaves its messages out.
+    const relay = fakeRelay([...stays, roster('b'.repeat(64)), keptRoster])
+    const later = mock.fn()
+
+    const answer = await catchUpFromCopy(copy, both, { ...options(relay), ...quick(later), smallestHeld: 1 })
+
+    assert.deepEqual(relay.plain.filter((filters) => filters.some((f) => 'since' in f)), [])
+    assert.equal(later.mock.callCount(), 0)
+    assert.deepEqual(
+      answer?.events.filter((e) => e.kind === 9).map((e) => e.id).sort(),
+      stays.map((e) => e.id).sort(),
+    )
+    assert.ok(!copy.held(both[0] as SnapshotFilter)?.some((e) => e.tags.some((t) => t[0] === 'h' && t[1] === room)))
+  })
+
   it('compares a room at once when more arrived while away than its window shows, so no message is left out between', async () => {
     const window = [{ kinds: [9], '#h': [room], limit: 5 }]
     const before = Array.from({ length: 20 }, (_, i) => event(9, [['h', room]], 1_000 + i))
