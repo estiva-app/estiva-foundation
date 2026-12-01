@@ -10,5 +10,6 @@
     "is what ships. `npm run typecheck` builds first."
   ],
   "extends": "../../tsconfig.base.test.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
   "include": ["test/**/*.ts"]
 }

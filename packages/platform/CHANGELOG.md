@@ -1,5 +1,21 @@
 # @estiva-app/platform
 
+## 0.17.0
+
+The last two pieces of Peek's copy that were Peek's own, moved here so Ship
+and Leaf can draw their lists of files from a copy (SPD-3). Nothing changes on
+the wire.
+
+- `answerFromCopy(snapshot, filters)`: what the copy says for a read, list
+  reads (`fields`) answered by their last answer beside the plain reads asked
+  with them, in the relay's order; `null` when the copy cannot say for one.
+- `createTimesCopy({ storageKey, storage })`: the times read (`"fields":
+  "times"`) kept on the device and caught up by what is new. Each app names its
+  own key (Peek: `peek.timesCopy`), so each copy lasts as long as its own
+  app's sign-in. `read(relayUrl, pubkey, filters, reads)` and `clear()`.
+- Tests: the IndexedDB storage of remembered lists, across page loads,
+  sign-out and a version change.
+
 ## 0.16.1
 
 `failureReasonOf` no longer files the relay's own 401s as `signed-out`. A
