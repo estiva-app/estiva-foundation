@@ -219,6 +219,8 @@ export function createTimesCopy(options: TimesCopyOptions): TimesCopy {
           // Nothing kept to clear.
         }
       }
+      // A read still on its way belongs to the page load before: it keeps nothing in this one.
+      cleared += 1
       memory = null
       signedOut = false
       rosterChecks.clear()
