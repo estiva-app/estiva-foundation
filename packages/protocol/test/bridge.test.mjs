@@ -375,6 +375,16 @@ test('a read refused as a replay twice is not asked a third time, and fails', as
   assert.equal(auths.length, 2)
 })
 
+test('a publish refused as a replay is signed again and sent once more, and the relay taking it as a duplicate counts as saved', async () => {
+  const signed = { id: 'e2', kind: 1, pubkey: 'p', created_at: 1, tags: [], content: 'hi', sig: 's' }
+  const duplicate = { status: 200, body: JSON.stringify({ accepted: true, event_id: 'e2', message: 'duplicate: already processed' }) }
+  const { relay, auths } = signedScriptedRelay([REPLAY, duplicate])
+  const result = await relay.publish(signed)
+  assert.equal(result.ok, true)
+  assert.equal(auths.length, 2)
+  assert.notEqual(auths[1], auths[0])
+})
+
 test('a 401 that is not a replay is asked once, as before', async () => {
   const { relay, auths } = signedScriptedRelay([{ status: 401, body: JSON.stringify({ error: 'missing Nostr auth' }) }])
   await assert.rejects(relay.query([{ kinds: [9] }]))
