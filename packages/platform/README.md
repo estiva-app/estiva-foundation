@@ -219,6 +219,34 @@ const { loaded, stoppedBy } = await loader.done
 What a step reads and where it keeps it are the app's: a step that reads into
 the same cache a click reads from is what makes the click draw at once.
 
+### Reading over the socket, and a reopen that asks what is new first
+
+`createSocketReader` answers a read over the tab's live socket (one REQ per ten
+filters, closed at EOSE), packs one-filter reads asked together into one REQ,
+and hands a read back (`null`) when it should go over HTTP: another relay or
+person, a quota pause, a REQ the relay never finished. Its `reconcile` sends one
+NEG-OPEN for a catch-up. The app passes its share of the person's allowance
+(`pacing`), its frame shaper (`frames`), and where it records what it asked.
+
+`createCopyCatchUp` is the reopen's order (THE-22): on the first ask of a page
+load, who is in which team is compared in full, every other question the copy
+answered before is asked only for what is newer than its last whole answer (the
+times `createCaughtUpAt` keeps on the device), and the full comparisons follow
+in the background through the app's `later`.
+
+```ts
+import { createCaughtUpAt, createCopyCatchUp, createSocketReader, relaySpeaksNip77 } from '@estiva-app/platform'
+
+const caughtUpAt = createCaughtUpAt({ storageKey: 'ship.caughtUpAt', storage: () => localStorage })
+const copyCatchUp = createCopyCatchUp({ speaksNip77: async (url) => url === RELAY && relaySpeaksNip77(await info()) })
+const reader = createSocketReader({ getClient, currentPubkey, budget, httpBudget, pacing: SHIP_PACING })
+
+const answer = await copyCatchUp.catchUpFromCopy(copy, filters, {
+  relayUrl, reconcile: (f, held) => reader.reconcile!(relayUrl, f, held, pubkey), ask, keep,
+  quickSince: (f) => caughtUpAt.lastCaughtUp(relayUrl, pubkey, f), member: pubkey, later: compareInFull,
+})
+```
+
 ## What this deliberately does not know
 
 Where anything is stored, beyond the copy's storage you hand it. Peek's version took a `LiveProjectionApi`, and
