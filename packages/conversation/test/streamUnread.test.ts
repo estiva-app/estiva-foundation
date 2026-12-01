@@ -43,6 +43,13 @@ describe('streamHasUnread — SPEC §11.8 over a list’s message projection', (
     assert.equal(streamHasUnread(agentSaid, FILE, terms, frontier(), never), true)
   })
 
+  it('a message by the viewer’s own agent that names them still lights, even on a file they muted', () => {
+    const agentAsked = [said('m', NOW - 10, THEM)]
+    const mine = { ...frontier(), mine: new Set([THEM]) }
+    assert.equal(streamHasUnread(agentAsked, FILE, { member: true, muted: false }, mine, () => true), true)
+    assert.equal(streamHasUnread(agentAsked, FILE, { member: true, muted: true }, mine, () => true), true)
+  })
+
   it('reading the file’s marker puts the dot out', () => {
     const terms = { member: true, muted: false }
     const messages = [said('m', NOW - 10)]

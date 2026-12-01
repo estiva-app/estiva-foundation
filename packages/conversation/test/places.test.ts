@@ -230,6 +230,11 @@ describe('§11.8 what is unread on a place', () => {
     assert.deepEqual(ids(unreadOnPlace([top], {}, { stream: TOPIC, me: ALICE, following: inAt('all') })), [top.id])
   })
 
+  it('a message by an agent P owns that names P still lights for P, at Important too', () => {
+    const asked = comment(CAROL, T0 + 10, `${mention(BOB)} which one should I build?`)
+    assert.deepEqual(ids(unreadOnPlace([asked], {}, { ...judge(inAt('important')), mine: new Set([CAROL]) })), [asked.id])
+  })
+
   it('at Important a reply lights once P wrote in that conversation or was mentioned there, not before', () => {
     const top = comment(ALICE, T0 + 10, 'new')
     const early = reply(CAROL, top, T0 + 11)
@@ -297,6 +302,11 @@ describe('§11.8 what names you on a file a place lists (ACT-2)', () => {
     const update = onIssue(CAROL, T0 + 10, 'an update from Bob’s agent')
     assert.deepEqual(ids(unreadOnListedFile([update], {}, { ...judge(inAt('all', T0, T0)), mine: new Set([CAROL]) })), [])
     assert.deepEqual(ids(unreadOnListedFile([update], {}, judge(inAt('all', T0, T0)))), [update.id])
+  })
+
+  it('on a listed file, a message by an agent P owns that names P still lights for P', () => {
+    const asked = onIssue(CAROL, T0 + 10, `${mention(BOB)} which one should I build?`)
+    assert.deepEqual(ids(unreadOnListedFile([asked], {}, { ...judge(inAt('important')), mine: new Set([CAROL]) })), [asked.id])
   })
 
   it('a reply in a conversation P started lights at Important, held root or not, and one in a conversation P is not in does not', () => {

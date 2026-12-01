@@ -32,7 +32,7 @@ export interface StreamFrontier {
   merged: Readonly<Record<string, number>>
   /** The viewer's pubkey; their own messages do not count. */
   me: string | undefined
-  /** The viewer's own agents, whose messages do not count either (`ownAgentsOf`, PEE-79). */
+  /** The viewer's own agents, whose messages do not count either unless they name the viewer (`ownAgentsOf`, PEE-79). Not for a DM. */
   mine?: ReadonlySet<string>
   /** Now, unix seconds. */
   nowSeconds: number
