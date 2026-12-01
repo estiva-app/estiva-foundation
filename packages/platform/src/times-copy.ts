@@ -67,8 +67,6 @@ export interface TimesCopy {
   read(relayUrl: string, pubkey: string, filters: Record<string, unknown>[], reads: TimesReads): Promise<FileTimes[]>
   /** Sign-out, or another person's copy: the rows name the files and teams this person reads. A sign-out keeps nothing after. */
   clear(options?: { signOut?: boolean }): void
-  /** A fresh page load, for tests: forgets what this load read and checked, keeps what is stored. */
-  resetForTest(): void
 }
 
 export function createTimesCopy(options: TimesCopyOptions): TimesCopy {
@@ -206,12 +204,6 @@ export function createTimesCopy(options: TimesCopyOptions): TimesCopy {
       } catch {
         // Nothing kept to clear.
       }
-    },
-
-    resetForTest() {
-      memory = null
-      signedOut = false
-      rosterChecks.clear()
     },
   }
 }
