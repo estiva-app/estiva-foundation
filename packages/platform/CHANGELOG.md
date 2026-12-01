@@ -1,5 +1,26 @@
 # @estiva-app/platform
 
+## 0.16.0
+
+Peek's reopen order and its socket reader, moved here so Ship and Leaf can
+use what Peek has proven (4fdfb448). Nothing changes on the wire: the same
+reads, comparisons and order, from code the app configures.
+
+- `createSocketReader(options)`: reads over the tab's live socket, packed and
+  paced, handed back for HTTP when the socket cannot answer; `reconcile` sends
+  one NEG-OPEN. The app passes `pacing` (its share of the person's allowance),
+  `frames` (its frame shaper), and `onRequest`, `onAnswered`, `onRead` for its
+  meters. With `answerOf`, `QueryLane`, `SocketReader` and the relay's limits
+  (`MAX_FILTERS_PER_REQ`, `EOSE_TIMEOUT_MS`, …).
+- `createCopyCatchUp({ speaksNip77 })`: the catch-up from the copy, in the
+  order of the record a-reopen-asks-what-is-new-first-and-compares-in-full-after
+  — rosters compared in full first, other questions asked from their last
+  whole answer less `QUICK_MARGIN_SECS`, full comparisons after. One per page
+  load; `catchUps()` says what each read did.
+- `createCaughtUpAt({ storageKey, storage })`: when each question last had a
+  whole answer, kept on the device under the app's key once the copy holding
+  it is saved, and wiped at sign-out.
+
 ## 0.15.1
 
 A file list whose files changed since it was last asked catches up from the

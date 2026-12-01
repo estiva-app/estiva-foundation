@@ -1,0 +1,251 @@
+/**
+ * 4fdfb448 — the socket reader, moved from Peek: what goes on the wire for a read and a catch-up, and when a read is
+ * handed back to go over HTTP. Peek's own suite (`src/nostr/socketRead.test.ts`) runs the same reader with Peek's
+ * frame shaper and numbers; this one runs it with an app's numbers passed in and no shaper, as Ship would.
+ *
+ * A fake live client records each REQ and NEG-OPEN; a hand-held clock runs the reader's and the pacer's timers.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { ReconcileOutcome, RelayState, SignedEvent } from '@estiva-app/protocol'
+import {
+  EOSE_TIMEOUT_MS,
+  MAX_FILTERS_PER_REQ,
+  createSocketReader,
+  type LiveClient,
+  type SocketReaderOptions,
+  type SocketReaderPacing,
+} from '../dist/index.js'
+
+const ME = 'a'.repeat(64)
+const RELAY = 'wss://relay'
+const PACING: SocketReaderPacing = { perWindow: 20, windowMs: 6_000, aheadReserve: 5, spillPerMinute: 60, aheadSpillPerMinute: 10 }
+
+function fakeClock() {
+  let at = 0
+  let next = 0
+  const pending = new Map<number, { run: () => void; due: number }>()
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  return {
+    now: () => at,
+    setTimer(run: () => void, ms: number) {
+      pending.set(++next, { run, due: at + ms })
+      return next
+    },
+    clearTimer(handle: unknown) {
+      pending.delete(handle as number)
+    },
+    settle,
+    async advance(ms: number) {
+      const until = at + ms
+      for (;;) {
+        const due = [...pending].filter(([, t]) => t.due <= until).sort((a, b) => a[1].due - b[1].due)[0]
+        if (!due) break
+        pending.delete(due[0])
+        at = due[1].due
+        due[1].run()
+        await settle()
+      }
+      at = until
+      await settle()
+    },
+  }
+}
+
+interface Sub {
+  filters: Record<string, unknown>[]
+  onEvent: (event: SignedEvent) => void
+  onEose?: () => void
+  onClosed?: (reason: string) => void
+  closed: boolean
+}
+
+function fakeClient() {
+  const subs: Sub[] = []
+  const reconciles: { filter: Record<string, unknown>; outcome: (value: ReconcileOutcome) => void }[] = []
+  const client = {
+    state: (): RelayState => 'live',
+    onState: () => () => {},
+    relay: {
+      subscribe(filters: Record<string, unknown>[], onEvent: (event: SignedEvent) => void, options: Partial<Sub> = {}) {
+        const sub: Sub = { filters, onEvent, ...options, closed: false }
+        subs.push(sub)
+        return { close: () => void (sub.closed = true) }
+      },
+      reconcile(filter: Record<string, unknown>) {
+        return new Promise<ReconcileOutcome>((outcome) => reconciles.push({ filter, outcome }))
+      },
+    },
+  } as unknown as LiveClient
+  return { client, subs, reconciles }
+}
+
+const event = (id: string, h: string, created_at = 1) =>
+  ({ id: id.padStart(64, '0'), kind: 9, pubkey: ME, created_at, tags: [['h', h]], content: '', sig: '' }) as SignedEvent
+
+function readerOn(clock: ReturnType<typeof fakeClock>, client: LiveClient, extra: Partial<SocketReaderOptions> = {}) {
+  const requests: { verb: string; filters: Record<string, unknown>[]; refused: string | null }[] = []
+  const budget = { paused: 0, noteRateLimited: () => 0, pausedForMs: () => budget.paused }
+  const read = createSocketReader({
+    getClient: (url) => (url === RELAY ? client : null),
+    currentPubkey: () => ME,
+    budget,
+    httpBudget: { pausedForMs: () => 0 },
+    pacing: PACING,
+    onRequest: (verb, filters, refused) => requests.push({ verb, filters, refused }),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    ...extra,
+  })
+  return { read, requests, budget }
+}
+
+test(`sends at most ${MAX_FILTERS_PER_REQ} filters a REQ, merges the answers, and closes each REQ at EOSE`, async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read, requests } = readerOn(clock, client)
+  const filters = Array.from({ length: 23 }, (_, i) => ({ kinds: [9], '#h': [`t${i}`] }))
+
+  const answer = read(RELAY, filters, ME)
+  await clock.settle()
+  assert.deepEqual(
+    subs.map((sub) => sub.filters.length),
+    [10, 10, 3],
+  )
+  subs[0].onEvent(event('1', 't0'))
+  subs[1].onEvent(event('1', 't0'))
+  subs[1].onEvent(event('2', 't12'))
+  for (const sub of subs) sub.onEose?.()
+
+  assert.deepEqual(await answer, { ok: true, events: [event('1', 't0'), event('2', 't12')] })
+  assert.ok(subs.every((sub) => sub.closed))
+  assert.deepEqual(
+    requests.map((r) => [r.verb, r.filters.length, r.refused]),
+    [
+      ['REQ', 10, null],
+      ['REQ', 10, null],
+      ['REQ', 3, null],
+    ],
+  )
+})
+
+test("one-filter reads asked in the same moment share a REQ, and each gets only what its own filter matches", async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read } = readerOn(clock, client)
+
+  const a = read(RELAY, [{ kinds: [9], '#h': ['a'] }], ME)
+  const b = read(RELAY, [{ kinds: [9], '#h': ['b'] }], ME)
+  await clock.settle()
+  assert.equal(subs.length, 1)
+  assert.equal(subs[0].filters.length, 2)
+  subs[0].onEvent(event('1', 'a'))
+  subs[0].onEvent(event('2', 'b'))
+  subs[0].onEose?.()
+
+  assert.deepEqual((await a)?.events, [event('1', 'a')])
+  assert.deepEqual((await b)?.events, [event('2', 'b')])
+})
+
+test("a read wider than the app's window goes over HTTP: the reader hands it back without sending a REQ", async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read } = readerOn(clock, client)
+  const filters = Array.from({ length: (PACING.perWindow + 1) * MAX_FILTERS_PER_REQ }, (_, i) => ({ kinds: [9], '#h': [`t${i}`] }))
+
+  assert.equal(await read(RELAY, filters, ME), null)
+  assert.equal(subs.length, 0)
+})
+
+test('a REQ naming only teams the reader is not in answers nothing, as /query does, not an error', async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read, requests } = readerOn(clock, client)
+
+  const answer = read(RELAY, [{ kinds: [9], '#h': ['private'] }, { kinds: [9], '#h': ['other'] }], ME)
+  await clock.settle()
+  subs[0].onClosed?.('restricted: not a channel member')
+
+  assert.deepEqual(await answer, { ok: true, events: [] })
+  assert.equal(requests[0].refused, null)
+})
+
+test('a REQ refused for quota goes over HTTP and pauses the socket; the refusal is reported with its reason', async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const noted: string[] = []
+  const full: number[] = []
+  const { read, requests } = readerOn(clock, client, {
+    budget: { noteRateLimited: (reason: string) => (noted.push(reason), 0), pausedForMs: () => 0 },
+    relayFull: (ms) => full.push(ms),
+  })
+
+  const answer = read(RELAY, [{ kinds: [9], '#h': ['a'] }, { kinds: [9], '#h': ['b'] }], ME)
+  await clock.settle()
+  subs[0].onClosed?.('rate-limited: quota exceeded, retry in 3s')
+
+  assert.equal(await answer, null)
+  assert.deepEqual(noted, ['rate-limited: quota exceeded, retry in 3s'])
+  assert.deepEqual(full, [3_000])
+  assert.deepEqual(requests[0].refused, 'rate-limited: quota exceeded, retry in 3s')
+})
+
+test('a REQ with no EOSE is closed and handed back to go over HTTP', async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read } = readerOn(clock, client)
+
+  const answer = read(RELAY, [{ kinds: [9], '#h': ['a'] }, { kinds: [9], '#h': ['b'] }], ME)
+  await clock.settle()
+  await clock.advance(EOSE_TIMEOUT_MS)
+
+  assert.equal(await answer, null)
+  assert.equal(subs[0].closed, true)
+})
+
+test("a catch-up sends one NEG-OPEN, waits out a short quota pause first, and reports the relay's answer", async () => {
+  const clock = fakeClock()
+  const { client, reconciles } = fakeClient()
+  const answered: boolean[] = []
+  const { read, requests, budget } = readerOn(clock, client, { onAnswered: (ok) => answered.push(ok) })
+  budget.paused = 2_000
+
+  const outcome = read.reconcile!(RELAY, { kinds: [9], '#h': ['a'] }, [], ME)
+  await clock.settle()
+  assert.equal(reconciles.length, 0)
+  budget.paused = 0
+  await clock.advance(2_000)
+  assert.equal(reconciles.length, 1)
+  reconciles[0].outcome({ ok: true, need: ['x'], have: [] })
+
+  assert.deepEqual(await outcome, { ok: true, need: ['x'], have: [] })
+  assert.deepEqual(answered, [true])
+  assert.deepEqual(
+    requests.map((r) => [r.verb, r.refused]),
+    [['NEG-OPEN', null]],
+  )
+})
+
+test('a catch-up does not wait out a quota pause longer than the relay window: it says to ask plainly', async () => {
+  const clock = fakeClock()
+  const { client, reconciles } = fakeClient()
+  const { read, budget } = readerOn(clock, client)
+  budget.paused = 8_000
+
+  assert.equal(read.canReconcile!(RELAY, ME), false)
+  const outcome = await read.reconcile!(RELAY, { kinds: [9], '#h': ['a'] }, [], ME)
+
+  assert.equal(outcome.ok, false)
+  assert.equal(reconciles.length, 0)
+})
+
+test("a read for another relay or another person's socket is handed back to go over HTTP", async () => {
+  const clock = fakeClock()
+  const { client, subs } = fakeClient()
+  const { read } = readerOn(clock, client)
+
+  assert.equal(await read('wss://elsewhere', [{ kinds: [9] }], ME), null)
+  assert.equal(await read(RELAY, [{ kinds: [9] }], 'b'.repeat(64)), null)
+  assert.equal(subs.length, 0)
+})
