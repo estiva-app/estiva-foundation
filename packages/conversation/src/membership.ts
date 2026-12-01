@@ -10,6 +10,7 @@
  * | join | the event |
  * | --- | --- |
  * | created it | the root, ordered before every other event for the file |
+ * | its author works for `P` | the root, by an agent whose profile names `P` as its owner (§6.5); ordered as the creation, and only the creation: nothing the agent writes later brings back an owner who left |
  * | took part | a message in the stream, by `P` |
  * | was mentioned | a message in the stream whose content names `P` (`nostr:npub…`) |
  * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`), with a non-empty `value`, carrying `["p", P]` |
@@ -30,6 +31,7 @@
 import { changeTypeTags, fileIdOf, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
 import { FILE_ADDRESS as ADDRESS, FOLDER_ID, KIND_APP_DATA, KIND_CHANGE, KIND_COMMENT, KIND_MESSAGE } from './kinds.js'
 import { byOrder } from './order.js'
+import type { OwnerOf } from './people.js'
 import { anchorsOf, isAbout, isCommentOn, peopleNamedInBody } from './strength.js'
 import { groupThreads } from './threads.js'
 
@@ -124,9 +126,10 @@ type Step = { event: Event; join: boolean; creation?: boolean }
 /**
  * Every join and leave in a file's events, per person. `events` may hold
  * anything; only the file's root versions, its stream and its `kind:1851`
- * changes are read.
+ * changes are read. `ownerOf` names who the root's author works for, when it
+ * is an agent: that person joins as the creation does (THEJ-2).
  */
-function stepsOf(file: string, events: readonly Event[]): Map<string, Step[]> {
+function stepsOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map<string, Step[]> {
   const steps = new Map<string, Step[]>()
   const add = (person: string, event: Event, join: boolean, creation = false) => {
     if (!PUBKEY.test(person)) return
@@ -139,7 +142,13 @@ function stepsOf(file: string, events: readonly Event[]): Map<string, Step[]> {
   // the reader holds is usually the last edit. Its join is ordered first, so
   // an edit after a leave does not make the author a member again.
   const versions = events.filter((e) => addressOf(e) === file).sort(byOrder)
-  if (versions[0]) add(versions[0].pubkey, versions[0], true, true)
+  if (versions[0]) {
+    add(versions[0].pubkey, versions[0], true, true)
+    // The person the author works for joins with the creation, and only with it: the agent's
+    // later messages are its own taking part, never the owner's, so they bring back nobody who left.
+    const owner = ownerOf?.(versions[0].pubkey)
+    if (owner && owner !== versions[0].pubkey) add(owner, versions[0], true, true)
+  }
 
   for (const message of streamOf(file, events)) {
     add(message.pubkey, message, true)
@@ -206,18 +215,21 @@ function fold(steps: readonly Step[] | undefined): Membership {
 
 /**
  * One person's membership of one file (§11.8 *The fold*), from the file's own
- * events: its root, its stream and its changes.
+ * events: its root, its stream and its changes. `ownerOf` says who an agent
+ * author works for ({@link ownersOf}, {@link ownerOfAgents}); without it an
+ * agent's file has no owner in it.
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/membership-replaces-following.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
  */
-export function membershipOf(file: string, person: string, events: readonly Event[]): Membership {
-  return fold(stepsOf(file, events).get(person))
+export function membershipOf(file: string, person: string, events: readonly Event[], ownerOf?: OwnerOf): Membership {
+  return fold(stepsOf(file, events, ownerOf).get(person))
 }
 
-/** Every member of a file and since when, from the file's own events. People who left are absent. */
-export function membersOf(file: string, events: readonly Event[]): Map<string, Membership> {
+/** Every member of a file and since when, from the file's own events. People who left are absent. `ownerOf` as {@link membershipOf}. */
+export function membersOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map<string, Membership> {
   const members = new Map<string, Membership>()
-  for (const [person, steps] of stepsOf(file, events)) {
+  for (const [person, steps] of stepsOf(file, events, ownerOf)) {
     const membership = fold(steps)
     if (membership.member) members.set(person, membership)
   }
@@ -229,14 +241,23 @@ export function membersOf(file: string, events: readonly Event[]): Map<string, M
  * changes that name them, what they wrote, and what mentions them. Each
  * candidate file is then read and folded with {@link membershipOf}. The files
  * they created are the app's own query; `since` bounds all three.
+ *
+ * With `agents`, the keys `person` owns ({@link ownAgentsOf}), a fourth finds
+ * the comments on files those agents created (their `P`, §6.4), bounded by
+ * `agentsSince` (else `since`). It only finds candidates: the owner's
+ * membership is the file's address and the agent's profile, so a comment the
+ * bound leaves out loses that comment's discovery, never the membership.
  */
-export function membershipFilters(person: string, since?: number): Filter[] {
+export function membershipFilters(person: string, since?: number, agents?: Iterable<string>, agentsSince?: number): Filter[] {
   if (!PUBKEY.test(person)) throw new Error(`not a lowercase hex pubkey: ${JSON.stringify(person)}`)
   const bound = since === undefined ? {} : { since }
+  const own = [...(agents ?? [])].filter((k) => PUBKEY.test(k) && k !== person).sort()
+  const agentsBound = agentsSince === undefined ? bound : { since: agentsSince }
   return [
     { kinds: [KIND_CHANGE], '#p': [person], ...bound },
     { kinds: [KIND_COMMENT, KIND_MESSAGE], authors: [person], ...bound },
     { kinds: [KIND_COMMENT, KIND_MESSAGE], '#p': [person], ...bound },
+    ...(own.length ? [{ kinds: [KIND_COMMENT], '#P': own, ...agentsBound }] : []),
   ]
 }
 

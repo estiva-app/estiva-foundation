@@ -1,0 +1,175 @@
+/*
+  SPEC §11.8 — the person an agent works for is in what the agent creates (THEJ-2).
+  why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
+*/
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import type { SignedEvent } from '@estiva-app/protocol'
+import {
+  buildMembershipChange,
+  foldMemberships,
+  followingOf,
+  membersOf,
+  membershipJudges,
+  membershipOf,
+  membershipQueries,
+  namedProfilesOf,
+  ownerOfAgents,
+  ownersOf,
+  placeListing,
+  streamTermsOf,
+  AGENT_FILES_HORIZON_SECONDS,
+  HORIZON_SECONDS,
+} from '../dist/index.js'
+
+const MIKY = 'a'.repeat(64)
+const CLAUDE = 'c'.repeat(64)
+const KATERINA = 'b'.repeat(64)
+const STRAY = 'd'.repeat(64)
+const FOLDER = '85db5b59-9e49-4ea1-8e93-3d2a2d78c048'
+const D = 'd68a8c78-5ec7-4652-b236-89ab57ac5b1e'
+// An issue Claude filed: a Journal entry (30852) folds the same way, and needs a named type on every change.
+const ENTRY = `30851:${CLAUDE}:${D}`
+const TOPIC = `30840:${CLAUDE}:${D}`
+const T0 = 1_700_000_000
+const NOW = T0 + 10 * 86400
+
+let seq = 0
+const event = (partial: Partial<SignedEvent> & { kind: number }): SignedEvent => ({
+  id: (++seq).toString(16).padStart(64, '0'),
+  sig: '',
+  pubkey: CLAUDE,
+  created_at: T0 + seq,
+  tags: [],
+  content: '',
+  ...partial,
+})
+const root = (address = ENTRY, by = CLAUDE, at = T0) => event({ kind: Number(address.split(':')[0]), pubkey: by, created_at: at, tags: [['d', D], ['h', FOLDER]] })
+const comment = (by: string, at: number, on = ENTRY) => {
+  const author = on.split(':')[1]
+  return event({ kind: 1111, pubkey: by, created_at: at, tags: [['A', on], ['K', on.split(':')[0]], ['P', author], ['a', on], ['k', on.split(':')[0]], ['p', author], ['h', FOLDER]] })
+}
+const leave = (person: string, at: number, file = ENTRY) =>
+  ({ ...event({ kind: 1851 }), ...buildMembershipChange(person, at * 1000, { file, folder: FOLDER, person, member: false }) }) as SignedEvent
+
+const claudeIsMikys = ownersOf([{ pubkey: CLAUDE, owner: MIKY }])
+
+describe('THEJ-2 — an agent\'s file has its owner in it', () => {
+  it('the owner joins at the creation\'s second, as its author does', () => {
+    const events = [root(), comment(KATERINA, T0 + 60)]
+    assert.deepEqual(membershipOf(ENTRY, MIKY, events, claudeIsMikys), { member: true, since: T0 })
+    assert.deepEqual([...membersOf(ENTRY, events, claudeIsMikys).keys()].sort(), [CLAUDE, KATERINA, MIKY].sort())
+  })
+
+  it('an agent with no owner on its profile adds nobody', () => {
+    const nobody = ownersOf([{ pubkey: CLAUDE }])
+    const events = [root(), comment(KATERINA, T0 + 60)]
+    assert.equal(membershipOf(ENTRY, MIKY, events, nobody).member, false)
+    assert.deepEqual([...membersOf(ENTRY, events, nobody).keys()].sort(), [CLAUDE, KATERINA].sort())
+  })
+
+  it('an owner tag nobody signed is no owner: the profile read adds nobody', () => {
+    const profile = {
+      kind: 0,
+      pubkey: CLAUDE,
+      created_at: T0,
+      content: JSON.stringify({ name: 'Claude', bot: true }),
+      tags: [['auth', MIKY, '', 'f'.repeat(128)]],
+    }
+    const owners = ownersOf(namedProfilesOf([profile]).values())
+    assert.equal(owners(CLAUDE), undefined)
+    assert.equal(membershipOf(ENTRY, MIKY, [root()], owners).member, false)
+  })
+
+  it('a file someone else wrote gains no owner from the agent commenting on it', () => {
+    const katerinas = `30851:${KATERINA}:${D}`
+    const events = [root(katerinas, KATERINA), comment(CLAUDE, T0 + 60, katerinas)]
+    assert.equal(membershipOf(katerinas, MIKY, events, claudeIsMikys).member, false)
+  })
+
+  it('an owner who left stays out when the agent writes in it again', () => {
+    const events = [root(), leave(MIKY, T0 + 100), comment(CLAUDE, T0 + 200), comment(KATERINA, T0 + 300)]
+    assert.equal(membershipOf(ENTRY, MIKY, events, claudeIsMikys).member, false)
+  })
+
+  it('an owner who left stays out after the agent edits the file', () => {
+    const edited = { ...root(ENTRY, CLAUDE, T0 + 500), id: 'e'.repeat(64) }
+    const events = [edited, leave(MIKY, T0 + 100)]
+    assert.equal(membershipOf(ENTRY, MIKY, events, claudeIsMikys).member, false)
+  })
+
+  it('the agent leaving its own file keeps its owner in', () => {
+    const events = [root(), leave(CLAUDE, T0 + 100)]
+    assert.equal(membershipOf(ENTRY, MIKY, events, claudeIsMikys).member, true)
+  })
+})
+
+describe('THEJ-2 — the viewer\'s own read', () => {
+  const agents = new Set([CLAUDE])
+
+  it('finds the comments on files the viewer\'s agents created, within 30 days', () => {
+    const filters = membershipQueries(MIKY, NOW, 1000, agents)
+    assert.equal(filters.length, 4)
+    assert.deepEqual(filters[3], { kinds: [1111], '#P': [CLAUDE], since: NOW - AGENT_FILES_HORIZON_SECONDS, limit: 1000 })
+    assert.equal(filters[0].since, NOW - HORIZON_SECONDS)
+  })
+
+  it('asks nothing more of a viewer with no agents', () => {
+    assert.equal(membershipQueries(MIKY, NOW, 1000).length, 3)
+    assert.equal(membershipQueries(MIKY, NOW, 1000, new Set()).length, 3)
+  })
+
+  it('a comment on the agent\'s file makes it the viewer\'s, from the horizon\'s start', () => {
+    const read = foldMemberships(MIKY, [comment(KATERINA, NOW - 60)], NOW, agents)
+    assert.deepEqual(read.files.get(ENTRY), { member: true, since: NOW - HORIZON_SECONDS })
+  })
+
+  it('without the agents, the same comment makes nobody a member', () => {
+    const read = foldMemberships(MIKY, [comment(KATERINA, NOW - 60)], NOW)
+    assert.equal(read.files.get(ENTRY)?.member, false)
+  })
+
+  it('a leave of the viewer\'s among the read still takes them off', () => {
+    const read = foldMemberships(MIKY, [comment(KATERINA, NOW - 120), leave(MIKY, NOW - 60)], NOW, agents)
+    assert.equal(read.files.get(ENTRY)?.member, false)
+  })
+
+  it('a file of the viewer\'s agent with nothing read is still theirs, and judged', () => {
+    const read = { files: new Map(), floor: NOW - HORIZON_SECONDS }
+    assert.deepEqual(streamTermsOf(ENTRY, read, MIKY, new Set(), agents), { member: true, since: read.floor, muted: false })
+    assert.equal(membershipJudges(ENTRY, read, MIKY, agents), true)
+    assert.equal(streamTermsOf(ENTRY, read, MIKY, new Set()).member, false)
+    assert.equal(membershipJudges(ENTRY, read, MIKY), false)
+  })
+
+  it('ownerOfAgents names the viewer for their own agents only', () => {
+    const ownerOf = ownerOfAgents(MIKY, agents)
+    assert.equal(ownerOf(CLAUDE), MIKY)
+    assert.equal(ownerOf(STRAY), undefined)
+    assert.equal(ownerOfAgents(undefined, agents)(CLAUDE), undefined)
+  })
+})
+
+describe('THEJ-2 — a topic or space the agent created has its owner in it', () => {
+  const place = { address: TOPIC, team: FOLDER }
+
+  it('the owner is in it at Important, from its creation, as its author is', () => {
+    const f = followingOf(place, MIKY, { events: [root(TOPIC)], ownerOf: claudeIsMikys })
+    assert.deepEqual({ in: f.in, level: f.level, since: f.since, ways: f.ways }, { in: true, level: 'important', since: T0, ways: ['author'] })
+  })
+
+  it('without an owner, the agent\'s topic holds nobody else', () => {
+    assert.equal(followingOf(place, MIKY, { events: [root(TOPIC)] }).in, false)
+    assert.equal(followingOf(place, MIKY, { events: [root(TOPIC)], ownerOf: ownersOf([{ pubkey: CLAUDE }]) }).in, false)
+  })
+
+  it('the owner who left it is out', () => {
+    const f = followingOf(place, MIKY, { events: [root(TOPIC), leave(MIKY, T0 + 100, TOPIC)], ownerOf: claudeIsMikys })
+    assert.equal(f.in, false)
+  })
+
+  it('the place lists its owner beside its author', () => {
+    const listed = placeListing(place, { events: [root(TOPIC)], ownerOf: claudeIsMikys }).map((l) => l.pubkey)
+    assert.deepEqual(listed.sort(), [CLAUDE, MIKY].sort())
+  })
+})

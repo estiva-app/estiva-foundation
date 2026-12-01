@@ -13,6 +13,7 @@
  */
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
 import { candidateFilesOf, membershipFilters, membershipOf, mentions, type Membership } from './membership.js'
+import { ownerOfAgents } from './people.js'
 import { READ_STATE_HORIZON_DAYS, fileContext } from './readState.js'
 import { isUnread } from './unread.js'
 
@@ -100,9 +101,21 @@ export const MEMBERSHIP_LIMIT = 1000
 /** The read horizon, in seconds: nothing before it can light a dot. */
 export const HORIZON_SECONDS = READ_STATE_HORIZON_DAYS * 24 * 60 * 60
 
-/** The three filters that find every file the viewer may be a member of (§11.8), bounded by the horizon. */
-export function membershipQueries(pubkey: string, nowSeconds: number, limit = MEMBERSHIP_LIMIT): Record<string, unknown>[] {
-  return membershipFilters(pubkey, nowSeconds - HORIZON_SECONDS).map((filter) => ({ ...filter, limit }))
+/**
+ * How far back the comments on files the viewer's own agents created are read (THEJ-2). By time, so
+ * every app finds the same ones: for Miky's Claude on 1 Dec 2026, 242 comments (280 KB) in 30 days
+ * against 1,860 (2.2 MB) in the 90-day horizon. Only finding an older unread comment lapses, never the membership.
+ */
+export const AGENT_FILES_HORIZON_SECONDS = 30 * 24 * 60 * 60
+
+/**
+ * The filters that find every file the viewer may be a member of (§11.8), bounded by the horizon: three,
+ * and a fourth for the comments on files their own `agents` created ({@link membershipFilters}).
+ */
+export function membershipQueries(pubkey: string, nowSeconds: number, limit = MEMBERSHIP_LIMIT, agents?: Iterable<string>): Record<string, unknown>[] {
+  const since = nowSeconds - HORIZON_SECONDS
+  const agentsSince = Math.max(since, nowSeconds - AGENT_FILES_HORIZON_SECONDS)
+  return membershipFilters(pubkey, since, agents, agentsSince).map((filter) => ({ ...filter, limit }))
 }
 
 /** What the relay says the viewer is a member of, within the horizon. */
@@ -130,8 +143,11 @@ export function authorOfAddress(address: string): string | undefined {
  * and a leave of theirs among the changes still takes them off. Membership the
  * horizon hides lapses for this reader and comes back with the next event
  * naming the viewer (§11.8 *The fold*).
+ *
+ * A file one of the viewer's own `agents` created is theirs the same way: its
+ * author works for them, so they join with its creation (THEJ-2).
  */
-export function foldMemberships(pubkey: string, events: readonly SignedEvent[], nowSeconds: number): MembershipRead {
+export function foldMemberships(pubkey: string, events: readonly SignedEvent[], nowSeconds: number, agents?: ReadonlySet<string>): MembershipRead {
   const floor = nowSeconds - HORIZON_SECONDS
   const byFile = new Map<string, SignedEvent[]>()
   const mentioned = new Set<string>()
@@ -148,12 +164,17 @@ export function foldMemberships(pubkey: string, events: readonly SignedEvent[], 
     // The id is everything after the second colon: a `d` may hold colons of its own (NIP-01).
     const [kind, , ...rest] = file.split(':')
     const d = rest.join(':')
-    const own = authorOfAddress(file) === pubkey
-    // The root the viewer created, when they did — ordered before everything else for the file.
-    const root = own ? [{ id: '', pubkey, kind: Number(kind), created_at: floor, tags: [['d', d]], content: '', sig: '' }] : []
-    files.set(file, membershipOf(file, pubkey, [...root, ...held]))
+    const author = authorOfAddress(file)
+    // The root the viewer or their agent created, when they did — ordered before everything else for the file.
+    const root = author && isOwn(author, pubkey, agents) ? [{ id: '', pubkey: author, kind: Number(kind), created_at: floor, tags: [['d', d]], content: '', sig: '' }] : []
+    files.set(file, membershipOf(file, pubkey, [...root, ...held], ownerOfAgents(pubkey, agents)))
   }
   return { files, mentioned, floor }
+}
+
+/** Whether a file by `author` is the viewer's own: they wrote it, or one of their own agents did. */
+function isOwn(author: string | undefined, me: string | undefined, agents: ReadonlySet<string> | undefined): boolean {
+  return !!me && !!author && (author === me || !!agents?.has(author))
 }
 
 /**
@@ -163,19 +184,21 @@ export function foldMemberships(pubkey: string, events: readonly SignedEvent[], 
  * created is theirs unless a leave of theirs says otherwise, and a leave is
  * among the files read). Anything that is not a file address — a Folder's
  * general stream — has nothing to read (Miky, 2026-10-01): nobody is a member
- * of it, so it lights only for a message that names the viewer.
+ * of it, so it lights only for a message that names the viewer. A file one
+ * of the viewer's own `agents` created counts as theirs (THEJ-2).
  */
 export function streamTermsOf(
   key: string,
   read: Pick<MembershipRead, 'files' | 'floor'>,
   me: string | undefined,
   muted: ReadonlySet<string>,
+  agents?: ReadonlySet<string>,
 ): StreamTerms {
   const isMuted = muted.has(key)
   if (fileContext(key) === undefined) return { member: false, muted: isMuted }
   const folded = read.files.get(key)
   if (folded) return { member: folded.member, since: folded.since, muted: isMuted }
-  if (me && authorOfAddress(key) === me) return { member: true, since: read.floor, muted: isMuted }
+  if (isOwn(authorOfAddress(key), me, agents)) return { member: true, since: read.floor, muted: isMuted }
   return { member: false, muted: isMuted }
 }
 
@@ -183,8 +206,9 @@ export function streamTermsOf(
  * Whether the horizon's read has a word on the viewer in this file: an event
  * naming them within it, or the file is theirs. Without one, "not a member"
  * may only mean they joined before the horizon; a list that must say whose a
- * file is reads those over all history.
+ * file is reads those over all history. A file one of their own `agents`
+ * created is theirs too (THEJ-2).
  */
-export function membershipJudges(key: string, read: Pick<MembershipRead, 'files'>, me: string | undefined): boolean {
-  return read.files.has(key) || (!!me && authorOfAddress(key) === me)
+export function membershipJudges(key: string, read: Pick<MembershipRead, 'files'>, me: string | undefined, agents?: ReadonlySet<string>): boolean {
+  return read.files.has(key) || isOwn(authorOfAddress(key), me, agents)
 }

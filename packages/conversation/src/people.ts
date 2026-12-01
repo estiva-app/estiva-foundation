@@ -46,6 +46,27 @@ export function ownAgentsOf(profiles: Iterable<{ pubkey: string; owner?: string 
   for (const p of profiles) if (p.owner === me && p.pubkey !== me) out.add(p.pubkey)
   return out
 }
+
+/**
+ * Who a key works for: the owner its profile names by its verified NIP-OA tag
+ * (§6.5), or undefined. A file or place an agent creates has that person in it
+ * from the same second, as its author (§11.8, THEJ-2).
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
+ */
+export type OwnerOf = (author: string) => string | undefined
+
+/** {@link OwnerOf} from profiles as {@link namedProfilesOf} or protocol's `parseProfile` read them: every agent's owner. */
+export function ownersOf(profiles: Iterable<{ pubkey: string; owner?: string }>): OwnerOf {
+  const owners = new Map<string, string>()
+  for (const p of profiles) if (p.owner && p.owner !== p.pubkey) owners.set(p.pubkey, p.owner)
+  return (author) => owners.get(author)
+}
+
+/** {@link OwnerOf} for one viewer: `me` owns each of `agents` ({@link ownAgentsOf}), and nobody else is known. */
+export function ownerOfAgents(me: string | null | undefined, agents: ReadonlySet<string> | undefined): OwnerOf {
+  return (author) => (me && author !== me && agents?.has(author) ? me : undefined)
+}
 type RosterEvent = { kind: number; created_at: number; tags: string[][]; id?: string }
 
 /** Newer first; on the same second, the lowest id (NIP-01), so every app picks the same one whatever order its events came in. */
