@@ -89,6 +89,7 @@ export {
   MEMBERSHIP_KINDS,
   QUERY_ONLY,
   QUICK_MARGIN_SECS,
+  answerFromCopy,
   byRelayOrder,
   createCopyCatchUp,
   isList,
@@ -100,6 +101,15 @@ export {
   type CopyCatchUpAnswer,
   type CopyCatchUpSetup,
 } from './copy-catch-up.js'
+export {
+  TIMES_HELD_CHARS,
+  TIMES_HELD_MOST,
+  createTimesCopy,
+  type TimesCopy,
+  type TimesCopyOptions,
+  type TimesReads,
+  type TimesStorage,
+} from './times-copy.js'
 export {
   CAUGHT_UP_MOST,
   CAUGHT_UP_WRITE_AFTER_MS,

@@ -627,3 +627,34 @@ async function catchUpInFull(session: Session, copy: EventSnapshot, filters: Rec
 export function byRelayOrder(a: SignedEvent, b: SignedEvent): number {
   return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
+
+/**
+ * What the copy says for these filters, or `null` when it cannot say for one of them. Moved from Peek's
+ * `src/nostr/deviceCopy.ts` (SPD-3).
+ *
+ * A list read (SPEC §6.13, `fields`) is answered by its last answer, as a catch-up that finds nothing changed answers
+ * it ({@link catchUp}): which files it lists is the relay's call, and the copy draws the relay's last call until the
+ * relay is asked again. The snapshot's own `answer` refuses list reads, so without this a reopen's Folder listing,
+ * whose files are list reads, waited for the relay, and every team with it (THE-13: Open work's icons at 5 s, not 2).
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-list-catches-up-with-nip-77-too.md
+ */
+export function answerFromCopy(
+  snapshot: Pick<EventSnapshot, 'answer' | 'held'>,
+  filters: readonly Record<string, unknown>[],
+): SignedEvent[] | null {
+  const lists = filters.filter(isList)
+  if (lists.length === 0) return snapshot.answer(filters as SnapshotFilter[])
+  const rest = filters.filter((filter) => !isList(filter))
+  const answered = rest.length ? snapshot.answer(rest as SnapshotFilter[]) : []
+  if (!answered) return null
+  const events = new Map(answered.map((event) => [event.id, event]))
+  for (const list of lists) {
+    // An open read or a search says what no held event does.
+    if (QUERY_ONLY.some((key) => key in list)) return null
+    const held = snapshot.held(list as SnapshotFilter)
+    if (!held) return null
+    for (const event of held) events.set(event.id, event)
+  }
+  return [...events.values()].sort(byRelayOrder)
+}
