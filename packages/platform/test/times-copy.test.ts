@@ -238,6 +238,16 @@ describe('the times read on a reopen (THE-21)', () => {
     assert.equal(again.whole.mock.callCount(), 1)
   })
 
+  it('keeps rows again on the page load after a sign-out, and a fresh device starts with none', async () => {
+    file(30851, 'i1', T0 - 500)
+    copy.clear({ signOut: true })
+    copy.reload()
+    await copy.read(RELAY, ME, [UNDER], reads())
+    assert.ok(device.getItem('peek.timesCopy')?.includes(`30851:${ME}:i1`))
+    copy.reload({ device: true })
+    assert.equal(device.getItem('peek.timesCopy'), null)
+  })
+
   it('keeps nothing from a read still on its way when the copy is cleared for another person', async () => {
     file(30851, 'i1', T0 - 500)
     const first = reads()
