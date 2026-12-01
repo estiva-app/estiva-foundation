@@ -576,7 +576,7 @@ export interface PlaceJudge {
   stream: string
   /** The person reading. */
   me: string
-  /** Keys whose messages count as `me`'s own: the agents `me` owns (`ownAgentsOf`, PEE-79). */
+  /** Keys whose messages count as `me`'s own unless they name `me`: the agents `me` owns (`ownAgentsOf`, PEE-79). */
   mine?: ReadonlySet<string>
   /** {@link followingOf} for `me` on the place. */
   following: Following
@@ -654,9 +654,11 @@ function startedOn(message: Pick<Message, 'created_at'>, following: Following): 
  * and at All every message since All. Unread is this and newer than its marker.
  */
 function lightsOnPlace(message: Message, root: string | undefined, judge: PlaceJudge, inConversationSince: number | undefined): boolean {
-  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
-  if (message.pubkey === judge.me || judge.mine?.has(message.pubkey)) return false
+  if (message.pubkey === judge.me) return false
   if (peopleNamedInBody(message.content).has(judge.me)) return true
+  // Your own agent's message is your own, unless it names you (above).
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
+  if (judge.mine?.has(message.pubkey)) return false
   const { following } = judge
   const levelLights =
     (following.level === 'all' && message.created_at >= (following.allSince ?? following.since ?? 0)) ||
@@ -686,7 +688,7 @@ function newerThanItsMarker(message: Message, root: string | undefined, merged: 
  * on a file the place lists directly, every message since `P` chose All lights too. `under` is a file one level under
  * a listed one (a listed project's issue, a listed document's page): only what names `P` lights there, at either level.
  * A new conversation that does not name `P` never lights at Important. Nothing lights when `P` is not in the place,
- * and nothing from before `P`'s start on it. A message by `P`'s own agent (`judge.mine`) lights nothing, like `P`'s own;
+ * and nothing from before `P`'s start on it. A message by `P`'s own agent (`judge.mine`) lights nothing, like `P`'s own, unless it names `P`;
  * a reply to it does not yet count as one in a conversation `P` is in — whether the owner joins what their agent
  * writes in someone else's file is open (record an-agents-owner-is-a-member-of-the-files-their-agent-writes).
  *
@@ -707,11 +709,13 @@ export function unreadOnListedFile<E extends Message>(
 /** Whether one message on a listed file lights the place for `me` at all, read or not ({@link unreadOnListedFile} without the marker). */
 function lightsOnListedFile(message: Message, root: string | undefined, judge: PlaceJudge & { under?: boolean }, inSince: number | undefined): boolean {
   const { following, me } = judge
-  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
-  if (!following.in || message.pubkey === me || judge.mine?.has(message.pubkey)) return false
+  if (!following.in || message.pubkey === me) return false
   if (following.since !== undefined && message.created_at < following.since) return false
-  const allFrom = following.level === 'all' && !judge.under && !judge.muted ? (following.allSince ?? following.since ?? 0) : undefined
   const mentioned = peopleNamedInBody(message.content).has(me)
+  // Your own agent's message is your own, unless it names you.
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
+  if (!mentioned && judge.mine?.has(message.pubkey)) return false
+  const allFrom = following.level === 'all' && !judge.under && !judge.muted ? (following.allSince ?? following.since ?? 0) : undefined
   const inYours = !judge.muted && root !== undefined && inSince !== undefined && message.created_at >= inSince
   const atAll = allFrom !== undefined && message.created_at >= allFrom
   return mentioned || inYours || atAll

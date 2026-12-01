@@ -6,6 +6,16 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.51.0 — 2026-12-01
+
+**SPEC §11.8: your own agent still reaches you when it names you** (PEE-79,
+record your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm). A
+message by a key in `mine` that names `me` lights as any mention does, in
+`lightsIn` (so `unreadIn` and `streamHasUnread`), `unreadOnPlace` and
+`unreadOnListedFile`; only one that does not name `me` counts as `me`'s own.
+`mine` is not for a DM judge: an app leaves it out there, so your direct
+messages with your agent light as any DM does. No signature changed.
+
 ## 0.50.0 — 2026-11-30
 
 **SPEC §11.8: a message by an agent you own is your own** (PEE-79). `StreamJudge`,

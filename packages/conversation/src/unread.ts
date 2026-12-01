@@ -31,7 +31,10 @@ export interface StreamJudge {
   stream: string
   /** The person reading. */
   me: string
-  /** Keys whose messages count as `me`'s own: the agents `me` owns (`ownAgentsOf`, PEE-79). */
+  /**
+   * Keys whose messages count as `me`'s own unless they name `me`: the agents `me` owns (`ownAgentsOf`, PEE-79).
+   * Not for a DM: your direct messages with your agent are a conversation with it.
+   */
   mine?: ReadonlySet<string>
   /** Whether `me` is a member — {@link membershipOf} for a file, the roster for a channel. */
   member: boolean
@@ -84,9 +87,11 @@ export function isUnread(message: Message, root: string | undefined, merged: Rea
  * lit a stream, new and seen*).
  */
 export function lightsIn(message: Pick<Message, 'pubkey' | 'content' | 'created_at'>, judge: StreamJudge): boolean {
-  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-profile-says-whose-it-is.md
-  if (message.pubkey === judge.me || judge.mine?.has(message.pubkey)) return false
+  if (message.pubkey === judge.me) return false
   const mentioned = peopleNamedInBody(message.content).has(judge.me)
+  // Your own agent's message is your own, unless it names you.
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
+  if (!mentioned && judge.mine?.has(message.pubkey)) return false
   if (!mentioned && (!judge.member || judge.muted)) return false
   return judge.since === undefined || message.created_at >= judge.since
 }
