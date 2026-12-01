@@ -1,5 +1,11 @@
 # @estiva-app/platform
 
+## 0.17.1
+
+`TimesCopy.reload({ device })`: a new page load, as `CaughtUpAt.reload` makes
+one, so an app's tests can sign out in one test and keep rows in the next
+(SPD-3, Peek's sign-out test of its times copy).
+
 ## 0.17.0
 
 The last two pieces of Peek's copy that were Peek's own, moved here so Ship
