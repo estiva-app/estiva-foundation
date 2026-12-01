@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.16.1
+
+`failureReasonOf` no longer files the relay's own 401s as `signed-out`. A
+relay refusal in its `NIP-98: …` words is about one request's authorization,
+never the sign-in: a refused replay (a request resent after its connection
+dropped) is `not-reached`, any other is `other`. Estiva ID's 401 and
+`SignerTokenExpired` stay `signed-out`. Sentry filed SHIP-M, 23 Nov, as "the
+sign-in had ended" when the relay had refused three resent reads.
+
 ## 0.16.0
 
 Peek's reopen order and its socket reader, moved here so Ship and Leaf can

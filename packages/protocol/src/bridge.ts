@@ -405,6 +405,19 @@ export function isRelayBusyResponse(status: number, text: string): boolean {
 }
 
 /**
+ * Whether the relay refused a request because it had already seen its signed
+ * authorization: `401 {"error":"NIP-98: replay detected"}` (buzz bridge.rs).
+ * Every request is signed afresh with its own nonce (nip98.ts), so a refused
+ * replay is a copy resent below the app, typically by the browser after a
+ * dropped connection, never the sign-in ending. Signed again, it goes through
+ * (Ship, 23 Nov: three reads refused this way made a topic page say "Could not
+ * load").
+ */
+export function isReplayRefusal(status: number, text: string): boolean {
+  return status === 401 && /nip-98: replay detected/i.test(text)
+}
+
+/**
  * A `Retry-After` header in milliseconds, when it is a number of seconds (the
  * form the relay sends with a busy `503`); `undefined` for none or a date.
  */
@@ -454,6 +467,10 @@ export interface RelayAnswer {
  * than the whole budget is still asked once more at the budget's end, rather
  * than given up on at once.
  *
+ * A request the relay refuses as a replay ({@link isReplayRefusal}) is sent
+ * again at once, and only once in all: a copy resent below the app, not a
+ * refusal of the request itself.
+ *
  * Takes the request as a function rather than a URL, so an app with its own
  * transport (Peek signs through Estiva ID, not a {@link Signer}) gets the same
  * quiet retries as {@link Relay}. `send` is called afresh each time, so a
@@ -465,8 +482,16 @@ export async function retryWhileBusy<A extends RelayAnswer>(
 ): Promise<A> {
   const budget = delaysMs.reduce((sum, delay) => sum + delay, 0)
   let waited = 0
-  for (const delay of delaysMs) {
+  // A refused replay is asked again at once, and only once: the new ask signs a new authorization.
+  let resent = false
+  const ask = async (): Promise<A> => {
     const answer = await send()
+    if (resent || !isReplayRefusal(answer.status, answer.text)) return answer
+    resent = true
+    return send()
+  }
+  for (const delay of delaysMs) {
+    const answer = await ask()
     if (!isRelayBusyResponse(answer.status, answer.text)) return answer
     const floor = answer.retryAfterMs ?? delay / 2
     const room = budget - waited - delay / 2
@@ -475,7 +500,7 @@ export async function retryWhileBusy<A extends RelayAnswer>(
     waited += wait
     await new Promise<void>((resolve) => setTimeout(resolve, wait))
   }
-  return send()
+  return ask()
 }
 
 /**

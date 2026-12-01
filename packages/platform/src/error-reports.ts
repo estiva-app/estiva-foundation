@@ -70,8 +70,9 @@ export type Failure = (typeof FAILURES)[number]
  * - `told-to-wait`: the relay's per-minute limit (`rate-limited: quota exceeded`);
  * - `id-told-to-wait`: Estiva ID's own limit on signing or decrypting (429);
  * - `relay-busy`: the relay too busy to answer, through protocol's quiet retries;
- * - `signed-out`: the sign-in had lapsed (a 401, or no token to sign with);
- * - `not-reached`: the request never got an answer (offline, cut, timed out);
+ * - `signed-out`: the sign-in had lapsed (Estiva ID's 401, or no token to sign with);
+ * - `not-reached`: the request never got an answer (offline, cut, timed out, or
+ *   resent after a cut and refused by the relay as a replay);
  * - `no-access`: the relay refused the read as not this person's to make;
  * - `other`: a failed request that is none of these.
  * A failure nothing was heard for carries no reason.
@@ -101,10 +102,13 @@ export function failureReasonOf(error: unknown, status?: number, from: 'relay' |
   const name = error instanceof Error ? error.name : ''
   const text = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').toLowerCase()
   const code = status ?? (error as { status?: unknown; httpStatus?: unknown } | null)?.status ?? (error as { httpStatus?: unknown } | null)?.httpStatus
-  // Estiva ID's refusals first: its limit is not the relay's, and its 401 is a lapsed sign-in.
-  if (name === 'SignerTokenExpired' || code === 401 || text.includes('not signed in')) return 'signed-out'
   const notReached =
     name === 'AbortError' || name === 'TimeoutError' || (name === 'TypeError' && /fetch|network|load failed/.test(text))
+  // The relay's own 401s ("NIP-98: …") are about one request's authorization, never the sign-in. A replay is a
+  // request resent below the app after its connection dropped (SHIP-M, 23 Nov), so it was cut, not refused.
+  if (/\bnip-98: /.test(text)) return text.includes('replay detected') ? 'not-reached' : 'other'
+  // Estiva ID's refusals first: its limit is not the relay's, and its 401 is a lapsed sign-in.
+  if (name === 'SignerTokenExpired' || code === 401 || text.includes('not signed in')) return 'signed-out'
   if (name === 'SignRefused' || from === 'id') return code === 429 ? 'id-told-to-wait' : notReached ? 'not-reached' : 'other'
   if (text.includes('rate-limited') || text.includes('quota exceeded')) return 'told-to-wait'
   if (name === 'RelayBusyError' || code === 502 || code === 503 || text.includes('the relay is busy')) return 'relay-busy'
