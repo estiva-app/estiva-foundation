@@ -467,6 +467,10 @@ export interface RelayAnswer {
  * than the whole budget is still asked once more at the budget's end, rather
  * than given up on at once.
  *
+ * A request the relay refuses as a replay ({@link isReplayRefusal}) is sent
+ * again at once, and only once in all: a copy resent below the app, not a
+ * refusal of the request itself.
+ *
  * Takes the request as a function rather than a URL, so an app with its own
  * transport (Peek signs through Estiva ID, not a {@link Signer}) gets the same
  * quiet retries as {@link Relay}. `send` is called afresh each time, so a
