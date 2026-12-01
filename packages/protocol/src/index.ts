@@ -47,7 +47,7 @@
 /** Bumped by hand with the version in package.json — `test/version.test.ts`
  * pins the two together. It exists so "the upgrade reached the app" can be
  * checked by grepping a built bundle rather than by trusting a lockfile. */
-export const PROTOCOL_VERSION = '0.72.1'
+export const PROTOCOL_VERSION = '0.73.0'
 
 export {
   // types
@@ -178,6 +178,9 @@ export {
   RelayBusyError,
   isRelayBusyResponse,
   isReplayRefusal,
+  isRateLimitedRefusal,
+  rateLimitHintMs,
+  RATE_LIMITED_WRITE_WAIT_MS,
   refusalCodeOf,
   retryAfterMsOf,
   retryWhileBusy,

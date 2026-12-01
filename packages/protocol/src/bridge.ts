@@ -405,6 +405,16 @@ export function isRelayBusyResponse(status: number, text: string): boolean {
 }
 
 /**
+ * Whether a publish was refused for the relay's rate limit: its NIP-01
+ * `rate-limited:` prefix, whether the relay said it before taking the event
+ * (`429`, the per-minute quota) or in its `OK` (SHI-69). Decided on the prefix,
+ * never on prose.
+ */
+export function isRateLimitedRefusal(result: PublishResult): boolean {
+  return !result.ok && (result.reason ?? '').trim().startsWith('rate-limited:')
+}
+
+/**
  * Whether the relay refused a request because it had already seen its signed
  * authorization: `401 {"error":"NIP-98: replay detected"}` (buzz bridge.rs).
  * Every request is signed afresh with its own nonce (nip98.ts), so a refused
@@ -559,7 +569,44 @@ export interface RelayOptions {
    * wait on it for ever. An app passes {@link MERGE_READS_MS}.
    */
   mergeReadsMs?: number
+  /**
+   * How long, in all, a publish the relay refuses as `rate-limited:` waits for
+   * the relay's minute to turn and is sent again (SHI-69). Off (`0`) unless an
+   * app asks: an app that already tells the person "try again" would otherwise
+   * keep them waiting with no sign of it. An app passes
+   * {@link RATE_LIMITED_WRITE_WAIT_MS}, and says something while it waits
+   * ({@link RelayOptions.onWriteWaiting}).
+   *
+   * A refusal for the rate limit is given before the relay takes the event, so
+   * sending the same signed event again is the same write, not a second one; a
+   * copy that did land comes back `duplicate:`, which is saved.
+   */
+  writeWaitMs?: number
+  /**
+   * Told when a publish starts waiting out the rate limit
+   * ({@link RelayOptions.writeWaitMs}), with the event and a promise that
+   * settles when the wait is over, sent or given up. An app uses it to keep a
+   * person from leaving while their change is still on its way. A throw here
+   * never reaches the publish.
+   */
+  onWriteWaiting?: (event: SignedEvent, done: Promise<unknown>) => void
 }
+
+/**
+ * The longest a publish an app makes for a person waits out the relay's rate
+ * limit: the relay counts requests in a fixed minute, so a little over one
+ * minute always reaches the next one (SHI-69).
+ */
+export const RATE_LIMITED_WRITE_WAIT_MS = 70_000
+
+/** The wait a `rate-limited:` refusal names ("retry in 12s"), in milliseconds; `undefined` when it names none. */
+export function rateLimitHintMs(reason: string): number | undefined {
+  const named = /retry in (\d+)\s*s/i.exec(reason)
+  return named ? Number(named[1]) * 1_000 : undefined
+}
+
+/** How long a publish refused for the rate limit with no wait named waits before it is sent again. */
+const RATE_LIMITED_WRITE_STEP_MS = 5_000
 
 /**
  * How long a plain read waits for others asked beside it, in milliseconds:
@@ -884,6 +931,45 @@ export class Relay {
     this.busyRetryDelaysMs = opts.busyRetryDelaysMs ?? BUSY_RETRY_DELAYS_MS
     this.onRefused = opts.onRefused
     this.mergeReadsMs = opts.mergeReadsMs ?? 0
+    this.writeWaitMs = opts.writeWaitMs ?? 0
+    this.onWriteWaiting = opts.onWriteWaiting
+  }
+
+  private readonly writeWaitMs: number
+  private readonly onWriteWaiting: RelayOptions['onWriteWaiting']
+
+  /** One publish, busy retries included, as the relay last answered it. */
+  private async publishOnce(event: SignedEvent): Promise<PublishResult> {
+    const { status, text } = await this.post('/events', event)
+    return isRelayBusyResponse(status, text) ? { ok: false, reason: RELAY_BUSY_MESSAGE, httpStatus: status } : parsePublishResponse(status, text)
+  }
+
+  /**
+   * A publish refused for the rate limit, sent again after the wait the relay
+   * names (else {@link RATE_LIMITED_WRITE_STEP_MS}), jittered, until it is
+   * taken, refused for another reason, or {@link RelayOptions.writeWaitMs} has
+   * passed (SHI-69). The last answer is returned as it came.
+   */
+  private waitedOut(event: SignedEvent, refused: PublishResult): Promise<PublishResult> {
+    const done = (async () => {
+      let result = refused
+      let waited = 0
+      while (isRateLimitedRefusal(result)) {
+        const room = this.writeWaitMs - waited
+        if (room <= 0) break
+        const wait = Math.min((rateLimitHintMs(result.reason ?? '') ?? RATE_LIMITED_WRITE_STEP_MS) + Math.random() * 1_000, room)
+        waited += wait
+        await new Promise<void>((resolve) => setTimeout(resolve, wait))
+        result = await this.publishOnce(event)
+      }
+      return result
+    })()
+    try {
+      this.onWriteWaiting?.(event, done)
+    } catch {
+      // Being told of a wait never changes the publish.
+    }
+    return done
   }
 
   private readonly busyRetryDelaysMs: readonly number[]
@@ -925,10 +1011,8 @@ export class Relay {
   }
 
   async publish(event: SignedEvent): Promise<PublishResult> {
-    const { status, text } = await this.post('/events', event)
-    const result = isRelayBusyResponse(status, text)
-      ? { ok: false, reason: RELAY_BUSY_MESSAGE, httpStatus: status }
-      : parsePublishResponse(status, text)
+    const first = await this.publishOnce(event)
+    const result = isRateLimitedRefusal(first) && this.writeWaitMs > 0 ? await this.waitedOut(event, first) : first
     if (!result.ok && this.onRefused) {
       try {
         this.onRefused(refusalCodeOf(result))
