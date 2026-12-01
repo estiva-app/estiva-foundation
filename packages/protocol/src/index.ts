@@ -177,6 +177,7 @@ export {
   RELAY_BUSY_MESSAGE,
   RelayBusyError,
   isRelayBusyResponse,
+  isReplayRefusal,
   refusalCodeOf,
   retryAfterMsOf,
   retryWhileBusy,

@@ -343,6 +343,51 @@ test('a 502 page from the proxy while the relay restarts is busy, and a send say
   assert.equal(asked.length, 4)
 })
 
+// ── a signed request the relay has already seen ────────────────────────────
+// Ship, 23 Nov: three reads resent below the app were refused as replays, and the topic page said "Could not load".
+
+const REPLAY = { status: 401, body: JSON.stringify({ error: 'NIP-98: replay detected' }) }
+
+/** Like `scriptedRelay`, keeping each ask's authorization header. */
+function signedScriptedRelay(answers) {
+  const auths = []
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    fetch: async (_url, init) => {
+      const answer = answers[Math.min(auths.length, answers.length - 1)]
+      auths.push(init.headers.authorization)
+      return { status: answer.status, text: async () => answer.body, headers: { get: () => null } }
+    },
+  })
+  return { relay, auths }
+}
+
+test('a read the relay refuses as a replay is signed again and asked once more, and returns what the relay then sends', async () => {
+  const event = { id: 'e1', kind: 9 }
+  const { relay, auths } = signedScriptedRelay([REPLAY, { status: 200, body: JSON.stringify([event]) }])
+  assert.deepEqual(await relay.query([{ kinds: [9] }]), [event])
+  assert.equal(auths.length, 2)
+  assert.notEqual(auths[1], auths[0])
+})
+
+test('a read refused as a replay twice is not asked a third time, and fails', async () => {
+  const { relay, auths } = signedScriptedRelay([REPLAY])
+  await assert.rejects(relay.query([{ kinds: [9] }]))
+  assert.equal(auths.length, 2)
+})
+
+test('a 401 that is not a replay is asked once, as before', async () => {
+  const { relay, auths } = signedScriptedRelay([{ status: 401, body: JSON.stringify({ error: 'missing Nostr auth' }) }])
+  await assert.rejects(relay.query([{ kinds: [9] }]))
+  assert.equal(auths.length, 1)
+})
+
+test('an app with its own transport gets a refused replay asked again too', async () => {
+  const answers = [{ status: REPLAY.status, text: REPLAY.body }, { status: 200, text: '[]' }]
+  let asks = 0
+  assert.deepEqual(await protocol.retryWhileBusy(async () => answers[asks++]), { status: 200, text: '[]' })
+  assert.equal(asks, 2)
+})
+
 test('an app with its own transport gets the same quiet retries, each ask sent afresh', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())

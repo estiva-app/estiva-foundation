@@ -4,6 +4,16 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.72.1 — 2026-12-01
+
+**Wire behaviour: unchanged.** A request the relay refuses as a replay (`401
+{"error":"NIP-98: replay detected"}`) is signed again and sent once more,
+quietly, through `retryWhileBusy`, so `Relay` and an app with its own transport
+(Peek) both get it. Every request already carries its own nonce, so a refused
+replay is a copy resent below the app after a dropped connection; on 23 Nov
+three of them made a Ship topic page say "Could not load" (SHIP-M). A second
+refusal is returned as it came. `isReplayRefusal(status, text)` names the case.
+
 ## 0.72.0 — 2026-11-30
 
 **Wire: nothing written; a tag is now read** (PEE-79; SPEC §6.5). `parseProfile`

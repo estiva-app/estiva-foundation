@@ -318,6 +318,10 @@ test('the reason of a failed request is read from what it threw or answered', ()
     [undefined, 502, 'relay-busy'],
     [named('SignerTokenExpired', 'The signing token has expired'), undefined, 'signed-out'],
     [undefined, 401, 'signed-out'],
+    // The relay's own 401s are about one request's authorization, never the sign-in (SHIP-M, 23 Nov).
+    ['{"error":"NIP-98: replay detected"}', 401, 'not-reached'],
+    [new Error('query failed: NIP-98: replay detected'), undefined, 'not-reached'],
+    ['{"error":"NIP-98: auth event timestamp outside ±60s window"}', 401, 'other'],
     [named('SignRefused', 'Estiva ID refused to sign kind:27235 — rate_limited', { status: 429 }), undefined, 'id-told-to-wait'],
     [named('SignRefused', 'Estiva ID refused to sign kind:1 — not allowed', { status: 422 }), undefined, 'other'],
     [named('TypeError', 'Failed to fetch'), undefined, 'not-reached'],
