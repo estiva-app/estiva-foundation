@@ -5,22 +5,12 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SignedEvent } from '@estiva-app/protocol'
-import {
-  buildMembershipChange,
-  foldMemberships,
-  followingOf,
-  membersOf,
-  membershipJudges,
-  membershipOf,
-  membershipQueries,
-  namedProfilesOf,
-  ownerOfAgents,
-  ownersOf,
-  placeListing,
-  streamTermsOf,
-  AGENT_FILES_HORIZON_SECONDS,
-  HORIZON_SECONDS,
-} from '../dist/index.js'
+// A namespace import, so the cases that only pass an owner to functions that existed before fail on
+// their assertions against the code before THEJ-2, not on a missing export.
+import * as conv from '../dist/index.js'
+
+const { buildMembershipChange, foldMemberships, followingOf, membersOf, membershipJudges, membershipOf, membershipQueries, namedProfilesOf, placeListing, streamTermsOf, HORIZON_SECONDS } = conv
+const AGENT_FILES_HORIZON_SECONDS = 30 * 24 * 60 * 60
 
 const MIKY = 'a'.repeat(64)
 const CLAUDE = 'c'.repeat(64)
@@ -52,7 +42,11 @@ const comment = (by: string, at: number, on = ENTRY) => {
 const leave = (person: string, at: number, file = ENTRY) =>
   ({ ...event({ kind: 1851 }), ...buildMembershipChange(person, at * 1000, { file, folder: FOLDER, person, member: false }) }) as SignedEvent
 
-const claudeIsMikys = ownersOf([{ pubkey: CLAUDE, owner: MIKY }])
+// What `ownersOf` returns for Claude's profile naming Miky; written out so the fold cases need no new export.
+const claudeIsMikys = (author: string) => (author === CLAUDE ? MIKY : undefined)
+const noOwner = () => undefined
+const ownersOf = (profiles: Iterable<{ pubkey: string; owner?: string }>) => conv.ownersOf(profiles)
+const ownerOfAgents = (me: string | undefined, agents: ReadonlySet<string>) => conv.ownerOfAgents(me, agents)
 
 describe('THEJ-2 — an agent\'s file has its owner in it', () => {
   it('the owner joins at the creation\'s second, as its author does', () => {
@@ -62,7 +56,7 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
   })
 
   it('an agent with no owner on its profile adds nobody', () => {
-    const nobody = ownersOf([{ pubkey: CLAUDE }])
+    const nobody = noOwner
     const events = [root(), comment(KATERINA, T0 + 60)]
     assert.equal(membershipOf(ENTRY, MIKY, events, nobody).member, false)
     assert.deepEqual([...membersOf(ENTRY, events, nobody).keys()].sort(), [CLAUDE, KATERINA].sort())
@@ -81,6 +75,13 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
     assert.equal(membershipOf(ENTRY, MIKY, [root()], owners).member, false)
   })
 
+  it('ownersOf names each agent\'s owner from its profile, and nobody for a profile without one', () => {
+    const owners = ownersOf([{ pubkey: CLAUDE, owner: MIKY }, { pubkey: STRAY }])
+    assert.equal(owners(CLAUDE), MIKY)
+    assert.equal(owners(STRAY), undefined)
+  })
+
+  // Not decided by the record ("asked when it comes up"); this pins today's reading, not a rule.
   it('a file someone else wrote gains no owner from the agent commenting on it', () => {
     const katerinas = `30851:${KATERINA}:${D}`
     const events = [root(katerinas, KATERINA), comment(CLAUDE, T0 + 60, katerinas)]
@@ -160,7 +161,7 @@ describe('THEJ-2 — a topic or space the agent created has its owner in it', ()
 
   it('without an owner, the agent\'s topic holds nobody else', () => {
     assert.equal(followingOf(place, MIKY, { events: [root(TOPIC)] }).in, false)
-    assert.equal(followingOf(place, MIKY, { events: [root(TOPIC)], ownerOf: ownersOf([{ pubkey: CLAUDE }]) }).in, false)
+    assert.equal(followingOf(place, MIKY, { events: [root(TOPIC)], ownerOf: noOwner }).in, false)
   })
 
   it('the owner who left it is out', () => {

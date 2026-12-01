@@ -19,7 +19,12 @@ before: `membershipOf`/`membersOf(…, ownerOf)`, `PlaceFacts.ownerOf`
 (`followingOf`, `placeListing`), `membershipFilters(…, agents, agentsSince)`,
 `membershipQueries(…, limit, agents)` (a fourth filter, `#P` on the agents,
 30 days), `foldMemberships(…, agents)`, `streamTermsOf(…, agents)`,
-`membershipJudges(…, agents)`. An app passes the `mine` it already holds.
+`membershipJudges(…, agents)`. The viewer's own read (`membershipQueries`,
+`foldMemberships`, `streamTermsOf`, `membershipJudges`) takes the `mine` an
+app already holds; who is in a file or place (`membersOf`, `placeListing`,
+`followingOf` for someone else) takes `ownersOf(profiles)`, so every reader
+lists the same people. Whether an agent writing in a file someone else made
+puts its owner in it is not decided (the record leaves it open); today it does not.
 
 ## 0.51.0 — 2026-12-01
 
