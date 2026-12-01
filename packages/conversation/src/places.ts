@@ -28,6 +28,7 @@ import { changeTypeTags, fileIdOf, KIND, type SignedEvent, type UnsignedEvent } 
 import { FILE_ADDRESS, FOLDER_ID, KIND_APP_DATA, KIND_CHANGE, KIND_COMMENT, KIND_MESSAGE } from './kinds.js'
 import { APPDATA_TAG, FOLLOW_FIELD_PREFIX, buildMembershipChange, memberOfField } from './membership.js'
 import { byOrder } from './order.js'
+import type { OwnerOf } from './people.js'
 import { REACTIONS_TO_ME_FROM, type ReactionToMe } from './reactions.js'
 import {
   REPLY_FLOOR_CONTEXT,
@@ -98,6 +99,12 @@ export interface PlaceFacts {
   teams?: TeamsList
   /** Whether the team is archived (§3.2): its places then hold nobody. */
   archived?: boolean
+  /**
+   * Who an agent works for ({@link ownersOf}, {@link ownerOfAgents}): a topic or space an agent
+   * created has its owner in it as its author is, at Important (THEJ-2; Miky, 1 Dec 2026).
+   * Without it, an agent's place has no owner in it.
+   */
+  ownerOf?: OwnerOf
 }
 
 /** How `P` is in a place: way 1 to 4 of §11.8. */
@@ -126,11 +133,13 @@ export interface Following {
 type Act = { event: Event; act: 'creation' | 'level' | 'clear' | 'join' | 'leave'; level?: Level }
 
 /** The person's own acts on the place, in §6.3's order: the first record first, a leave before a join in a tie. */
-function actsOf(place: Place, person: string, events: readonly Event[]): Act[] {
+function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?: OwnerOf): Act[] {
   const id = fileIdOf(place.address) ?? dOf(place.address)
   const acts: Act[] = []
   const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : events.filter((e) => addressOf(e) === place.address).sort(byOrder)
-  if (versions[0]?.pubkey === person) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
+  // Its author, and the person its author works for: both are in it from its creation (THEJ-2).
+  const creator = versions[0]?.pubkey
+  if (creator !== undefined && (creator === person || ownerOf?.(creator) === person)) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
   // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`.
   const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? place.team) : place.team
   for (const change of events) {
@@ -286,7 +295,7 @@ export function followingOf(place: Place, person: string, facts: PlaceFacts): Fo
   if (facts.archived) return out
 
   const starts: number[] = []
-  const acts = actsOf(place, person, facts.events)
+  const acts = actsOf(place, person, facts.events, facts.ownerOf)
   const lastLeave = acts.map((a) => a.act).lastIndexOf('leave')
   // An Add after a leave names it with `prev`, so the relay's order holds whatever the two clocks said (§11.8).
   const leaveId = acts[lastLeave]?.event.id
@@ -369,7 +378,11 @@ export interface Listed {
 export function placeListing(place: Place, facts: Omit<PlaceFacts, 'teams'>, viewer?: { pubkey: string; teams?: TeamsList }): Listed[] {
   const people = new Set<string>()
   const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : facts.events.filter((e) => addressOf(e) === place.address)
-  for (const v of versions) people.add(v.pubkey)
+  for (const v of versions) {
+    people.add(v.pubkey)
+    const owner = facts.ownerOf?.(v.pubkey)
+    if (owner) people.add(owner)
+  }
   for (const change of facts.events) {
     if (change.kind !== KIND_CHANGE || tag(change, 'a') !== place.address) continue
     const field = tag(change, 'field')

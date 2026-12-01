@@ -6,6 +6,26 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.52.0 — 2026-12-01
+
+**SPEC §11.8, §6.5: what your agent creates is yours too** (THEJ-2, record
+an-agents-owner-is-a-member-of-the-files-their-agent-writes). The person an
+agent's profile names as owner joins each file the agent created with its
+creation, and is in each topic or space it opened at Important; only as the
+creation, so nothing the agent writes later brings back an owner who left.
+New: `OwnerOf`, `ownersOf(profiles)`, `ownerOfAgents(me, agents)`,
+`AGENT_FILES_HORIZON_SECONDS`. Optional, so every call without them reads as
+before: `membershipOf`/`membersOf(…, ownerOf)`, `PlaceFacts.ownerOf`
+(`followingOf`, `placeListing`), `membershipFilters(…, agents, agentsSince)`,
+`membershipQueries(…, limit, agents)` (a fourth filter, `#P` on the agents,
+30 days), `foldMemberships(…, agents)`, `streamTermsOf(…, agents)`,
+`membershipJudges(…, agents)`. The viewer's own read (`membershipQueries`,
+`foldMemberships`, `streamTermsOf`, `membershipJudges`) takes the `mine` an
+app already holds; who is in a file or place (`membersOf`, `placeListing`,
+`followingOf` for someone else) takes `ownersOf(profiles)`, so every reader
+lists the same people. Whether an agent writing in a file someone else made
+puts its owner in it is not decided (the record leaves it open); today it does not.
+
 ## 0.51.0 — 2026-12-01
 
 **SPEC §11.8: your own agent still reaches you when it names you** (PEE-79,
