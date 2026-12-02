@@ -3964,6 +3964,13 @@ export interface ForeignObject {
   meta: ResolvedSlot[]
   comments: { id: string; author: string; body: string; createdAt: number }[]
   /**
+   * Every form the file has had, its current one (`address`) first, when it converted (§6.15): what was said on any
+   * of them is its conversation, so a reader that keeps a comment by its address keeps one on any of these. Absent
+   * for a file that never converted. Who wrote the file is the "Written by" meta (its first form's author), never
+   * `forms[0]`, which is the form it is now.
+   */
+  forms?: string[]
+  /**
    * The Folder this object lives in: the root's `h`, or `buzz-channel` on a
    * record that names its Folder that way, as Ship's projects do
    * ({@link folderOf}, SPEC §7.3).
@@ -5963,6 +5970,7 @@ function assembleObject(
   if (firstForm && firstForm.pubkey !== root.pubkey) {
     object.meta = object.meta.map((m) => (m.label === 'Written by' ? { ...m, value: firstForm.pubkey } : m))
   }
+  if (plan.forms) object.forms = [...plan.forms]
   /*
     The `list` slot — PRO-7.
 
