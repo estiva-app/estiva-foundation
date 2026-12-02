@@ -6,6 +6,19 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.54.0 — 2026-12-02
+
+**SPEC §6.15, §11.6: a file read under any form it has had is read** (ATO-4;
+records a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back,
+a-files-unread-state-is-keyed-file-and-its-id). `streamMarkerOf` on a file's
+address whose `d` is a file id now reads it as `file:<d>` does: its own key,
+`file:<d>`, and the address key of every other form with that id. A To-do read
+before it became an issue counts for the issue, in every app that judges the
+issue by its address. Writes are unchanged. Only the kinds a file takes
+(`FILE_KINDS`) count, so an event of another kind reusing the id never marks
+the file read, and the forms' markers are indexed once per merged map, so
+judging a list is a lookup per message rather than a walk over every marker.
+
 ## 0.53.0 — 2026-12-02
 
 **SPEC §6.15: a comment on any form of a file is about that file** (ATO-4;

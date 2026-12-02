@@ -24,7 +24,7 @@
  */
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
 import { FILE_ADDRESS as ADDRESS_RE, FOLDER_ID as UUID_RE, KIND_APP_DATA } from './kinds.js'
-import { fileIdFormOf, fileIdOf, isFileId } from '@estiva-app/protocol'
+import { FILE_KINDS, fileIdFormOf, fileIdOf, isFileId } from '@estiva-app/protocol'
 import type { QueryFn } from './decorations.js'
 
 /** NIP-RS's own `t` tag. */
@@ -241,14 +241,34 @@ export function fileReadMarkers(address: string, at: number): Record<string, num
 export function streamMarkerOf(merged: Readonly<Record<string, number>>, stream: string): number | undefined {
   const own = merged[stream]
   if (ADDRESS_RE.test(stream)) {
+    // Read by its id, a file's read under any form it has had counts (§6.15, ATO-4): the To-do it was before it became
+    // this issue, read under the To-do's address, is the issue read.
     const byId = fileIdContext(fileIdOf(stream))
-    return byId === undefined ? own : later(own, merged[byId])
+    return byId === undefined ? own : later(own, streamMarkerOf(merged, byId))
   }
   if (!stream.startsWith(FILE_ID_PREFIX)) return own
-  const id = stream.slice(FILE_ID_PREFIX.length)
-  let out: number | undefined = own
-  for (const [key, at] of Object.entries(merged)) if (ADDRESS_RE.test(key) && fileIdOf(key) === id) out = later(out, at)
-  return out
+  return later(own, formMarkersById(merged).get(stream.slice(FILE_ID_PREFIX.length)))
+}
+
+const formIndexes = new WeakMap<object, Map<string, number>>()
+
+/**
+ * The latest marker held under any file form's address, by the file's id. Only the kinds a file takes
+ * ({@link FILE_KINDS}) count, so an addressable event of another kind reusing an id never marks the file
+ * read. Built once per merged map, which every caller treats as immutable (a new read is a new object),
+ * so judging a list is a lookup per message, not a walk over every marker held.
+ */
+function formMarkersById(merged: Readonly<Record<string, number>>): Map<string, number> {
+  let index = formIndexes.get(merged)
+  if (index !== undefined) return index
+  index = new Map()
+  for (const key in merged) {
+    if (!ADDRESS_RE.test(key) || !FILE_KINDS.includes(Number(key.slice(0, key.indexOf(':'))))) continue
+    const id = fileIdOf(key)
+    if (id !== undefined) index.set(id, later(index.get(id), merged[key]) as number)
+  }
+  formIndexes.set(merged, index)
+  return index
 }
 
 /**
