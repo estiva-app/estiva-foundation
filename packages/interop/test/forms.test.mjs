@@ -269,6 +269,25 @@ describe('projectEvents over a converted file', () => {
     assert.equal(objects.find((o) => o.address === PROJECT).forms, undefined)
   })
 
+  test('a To-do with the issue\'s id that no convert names is no form: the issue is drawn, with no forms', async () => {
+    const issueOnly = asIssue.filter((e) => e.kind !== 1851 && e.kind !== 30852)
+    const stray = event({ kind: 30852, pubkey: ME, created_at: 1, tags: [['d', X], ['h', TEAM], ['k', 'osnova.highlight'], ['word', 'todo']] })
+    const events = [project, stray, ...issueOnly]
+    const resolved = await resolvedOver(events)
+    const objects = projectEvents(events, () => resolved)
+    const issue = objects.find((o) => o.address === ISSUE)
+    assert.ok(issue, 'the issue is still an object')
+    assert.equal(issue.forms, undefined)
+  })
+
+  test('read again with the To-do it came from, a remembered issue knows its forms', async () => {
+    const issueAlone = asIssue.filter((e) => e.kind !== 30852)
+    const resolved = await resolvedOver([project, ...asIssue])
+    projectEvents([project, ...issueAlone], () => resolved, { remember: true })
+    const again = projectEvents([project, ...asIssue], () => resolved, { remember: true })
+    assert.deepEqual(again.find((o) => o.address === ISSUE).forms, [ISSUE, TODO])
+  })
+
   test('turned back, it is no issue', async () => {
     const events = [project, ...turnedBack]
     const resolved = await resolvedOver(events)

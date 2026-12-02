@@ -4728,9 +4728,17 @@ export function projectEvents(
   // A file's other forms, of a kind no manifest here projects (a To-do beside the issue it became): never an
   // object, but grouped with it so the object knows every form it has had (§6.15).
   const otherForms = new Map<string, SignedEvent>()
+  // A form counts once a `form` change names it or leaves it; a first record none names is ignored (§6.15), as
+  // the open read has it.
+  const named = new Set<string>()
   for (const event of events) {
     const one = sayOf(event, COMMON_RULE.targetTag, COMMON_RULE.fieldTag, COMMON_RULE.valueTag)
     if (one.target !== undefined) about.push(one)
+    const form = event.kind === KIND_FILE_CHANGE ? event.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
+    if (form) {
+      named.add(form)
+      if (one.target) named.add(one.target)
+    }
     const identifier = one.d
     if (identifier === undefined) continue
     const pointer: AddressPointer = { kind: event.kind, pubkey: event.pubkey, identifier, relays: [] }
@@ -4738,7 +4746,8 @@ export function projectEvents(
     const address = `${event.kind}:${event.pubkey}:${identifier}`
     if (!resolved?.manifest.projections?.[String(event.kind)]) {
       const other = otherForms.get(address)
-      if (FORM_KINDS_OF_FILES.includes(event.kind) && isFileId(identifier) && (!other || event.created_at > other.created_at)) otherForms.set(address, event)
+      const newer = !other || event.created_at > other.created_at || (event.created_at === other.created_at && event.id < other.id)
+      if (FORM_KINDS_OF_FILES.includes(event.kind) && isFileId(identifier) && newer) otherForms.set(address, event)
       continue
     }
     const held = roots.get(address)?.root
@@ -4748,7 +4757,17 @@ export function projectEvents(
   }
   // One object per file, drawn as its current form, and every form's changes
   // counted toward it (SPEC §6.15). A file that never converted is its address.
-  const forms = formsIn(new Map([...otherForms, ...[...roots].map(([address, { root }]) => [address, root] as const)]), events)
+  const namedOthers = [...otherForms].filter(([address]) => named.has(address))
+  const forms = formsIn(new Map([...namedOthers, ...[...roots].map(([address, { root }]) => [address, root] as const)]), events)
+  /** Every form the file at `address` has had, its current one first, when it converted; else `undefined`. */
+  const formsOfObject = (address: string): string[] | undefined => {
+    const id = address.split(':').slice(2).join(':')
+    const others = forms
+      .formsOf(address)
+      .map((form) => `${form.kind}:${form.pubkey}:${id}`)
+      .filter((form) => form !== address && named.has(form))
+    return others.length > 0 ? [address, ...others] : undefined
+  }
   for (const address of [...roots.keys()]) if (forms.fileOf(address) !== address) roots.delete(address)
   const targetOf = (event: SignedEvent, target: string) => (roots.has(target) ? target : forms.targetOf(event, target))
   for (const one of about) {
@@ -4807,8 +4826,11 @@ export function projectEvents(
     // object last built: a live update changes one file, and the rest of the
     // workspace is not folded and resolved again for it.
     const held = options.remember ? builtFrom.get(root) : undefined
+    // Every form a converted file has had, its current one first, as the open read gives it (§6.15).
+    const objectForms = formsOfObject(address)
     if (
       held &&
+      held.forms === (objectForms?.join(' ') ?? '') &&
       held.manifest === manifest &&
       held.viaRecommendation === resolved.viaRecommendation &&
       held.webTemplate === resolved.webTemplate &&
@@ -4837,12 +4859,7 @@ export function projectEvents(
       address,
       changes: lines,
     })
-    // Every form a converted file has had, its current one first, as the open read gives it (§6.15).
-    const all = forms.formsOf(address)
-    if (all.length > 1) {
-      const id = address.split(':').slice(2).join(':')
-      object.forms = [address, ...all.map((form) => `${form.kind}:${form.pubkey}:${id}`).filter((form) => form !== address)]
-    }
+    if (objectForms) object.forms = objectForms
     if (!options.remember) return object
     // Handed out again on the next read, so it must not be written to.
     Object.freeze(object)
@@ -4857,6 +4874,7 @@ export function projectEvents(
       said: mine.map((one) => one.event),
       changes,
       archiveChanges,
+      forms: objectForms?.join(' ') ?? '',
       object,
     })
     return object
@@ -4886,6 +4904,8 @@ const builtFrom = new WeakMap<
     said: readonly SignedEvent[]
     changes: readonly SignedEvent[]
     archiveChanges: readonly SignedEvent[]
+    /** The forms it was built with, joined: a form arriving later builds it again. */
+    forms: string
     object: ForeignObject
   }
 >()

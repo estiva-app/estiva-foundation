@@ -238,8 +238,8 @@ export function fileReadMarkers(address: string, at: number): Record<string, num
  * comments moved to its id, or that changed type, keeps what was read. A
  * `file:<d>` stream reads the same: its own key and every form's address key.
  * Only the kinds a file takes ({@link FILE_KINDS}) count, as stream or as
- * key. Any other stream reads its own key and, for an address, its
- * `file:<d>` key.
+ * key. Any other stream, an address of another kind included, reads its own
+ * key alone.
  *
  * `merged` is read as immutable: a new read is a new object, as
  * {@link mergeSlots} and every app's frontier give it.
@@ -252,7 +252,7 @@ export function streamMarkerOf(merged: Readonly<Record<string, number>>, stream:
     if (byId === undefined) return own
     // Read by its id, a file's read under any form it has had counts (§6.15, ATO-4): the To-do it was before it became
     // this issue, read under the To-do's address, is the issue read. A stream of another kind reusing the id is no form.
-    if (!FILE_KINDS.includes(Number(stream.slice(0, stream.indexOf(':'))))) return later(own, merged[byId])
+    if (!FILE_KINDS.includes(Number(stream.slice(0, stream.indexOf(':'))))) return own
     return later(own, streamMarkerOf(merged, byId))
   }
   if (!stream.startsWith(FILE_ID_PREFIX)) return own

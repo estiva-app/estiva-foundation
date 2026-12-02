@@ -106,10 +106,11 @@ describe('a file’s marker in two keys (§11.1, §11.8, C45)', () => {
       }
     })
 
-    it('a stream of a kind no file takes that reuses the id is not read by the file\'s forms', () => {
+    it('a stream of a kind no file takes that reuses the id is not marked read by a read of the file, under its address or its id', () => {
       for (const kind of [30023, 39000]) {
         const asOther = { ...judge, stream: `${kind}:${'b'.repeat(64)}:${ID}` }
         assert.equal(isUnread(comment(150), undefined, { [TODO]: 200 }, asOther), true)
+        assert.equal(isUnread(comment(150), undefined, { [BY_ID]: 200 }, asOther), true)
       }
     })
   })
