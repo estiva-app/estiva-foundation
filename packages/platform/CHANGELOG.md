@@ -13,8 +13,14 @@ The copy on the device reads back several times faster: Miky's Ship copy,
 - A copy kept in the old layout (`name`, one row per event) is moved into
   blocks on its first load and that database deleted: nobody's copy is
   dropped and nothing is downloaded again. A sign-out in any tab since the
-  load began wins, and the old copy is not written back. `clear()` deletes the
-  old database too, for a tab still on an older build.
+  load began wins, and the old copy is not written back. A tab that finds the
+  copy already moved by another reads that. `clear()` deletes the old database
+  too, for a tab still on an older build. Reaching the old database is given
+  up after a second, or as soon as it is blocked (a tab on an older build holds
+  it open): the load goes on without it, never waits.
+- Not covered here: a sign-out made in a tab still on a build before 0.19
+  clears only the old database. Each app wipes its copy when it next opens
+  with that person signed out (Ship already does; Peek from its 0.19 bump).
 - `IdbFactoryLike.deleteDatabase` (optional), `snapshotRecordFromRows(meta,
   blocks)` for an app that reads the rows itself before its code has loaded
   (Ship's `index.html`), and the row types `StoredSnapshotMeta` and

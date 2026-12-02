@@ -317,6 +317,23 @@ describe('the copy kept in blocks (0.19)', () => {
     }
   })
 
+  it('a load is never held up by an older build’s tab keeping the old database open: it goes on without it', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
+    // The old database's open waits behind that tab, and says so.
+    const blocked = {
+      ...device,
+      open(name: string, version: number) {
+        if (name !== 'estiva-snapshot') return device.open(name, version)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a request that only ever reports blocked
+        const req: any = { onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null }
+        queueMicrotask(() => req.onblocked?.())
+        return req
+      },
+    }
+
+    assert.deepEqual(await indexedDbSnapshotStorage(blocked).load(SCOPE), { epoch: 0, record: null })
+  })
+
   it('a sign-out leaves nothing of a copy an older build kept, in either layout', async () => {
     await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
     await indexedDbSnapshotStorage(device).clear()

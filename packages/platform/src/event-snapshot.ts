@@ -1044,6 +1044,14 @@ const SIGN_OUTS = '\u0000sign-outs'
  */
 export const SNAPSHOT_BLOCKS = 16
 
+/** How long a load waits to read a copy in the layout before 0.19 before going on without it. */
+const OLD_LAYOUT_WAIT_MS = 1_000
+/** The page's own timers: this package is typed without a DOM or Node. */
+const { setTimeout, clearTimeout } = globalThis as unknown as {
+  setTimeout(run: () => void, ms: number): unknown
+  clearTimeout(id: unknown): void
+}
+
 /** The database a copy is kept in since 0.19, beside the one named `name` that held the layout before it. */
 export function snapshotDatabaseName(name: string): string {
   return `${name}.2`
@@ -1147,9 +1155,27 @@ export function indexedDbSnapshotStorage(indexedDB: IdbFactoryLike, name = 'esti
   const readOldLayout = async (scope: string): Promise<SnapshotRecord | null> => {
     const old = await new Promise<IdbDatabase>((resolve, reject) => {
       // No upgrade handler: a device that never had the old layout gets an empty database, deleted below.
-      const req = indexedDB.open(name, 1)
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => reject(req.error)
+      const req = indexedDB.open(name, 1) as IdbOpenRequest & { onblocked?: (() => void) | null }
+      /*
+        A tab still on an older build holds the old database open, so a delete asked since waits for it to close, and
+        so does this open behind it. Never wait on that: given up, it is no old copy, and the load goes on without it.
+      */
+      let late = false
+      const giveUp = () => {
+        late = true
+        reject(new Error('old layout not reachable'))
+      }
+      const timer = setTimeout(giveUp, OLD_LAYOUT_WAIT_MS)
+      req.onblocked = giveUp
+      req.onsuccess = () => {
+        clearTimeout(timer)
+        if (late) req.result.close()
+        else resolve(req.result)
+      }
+      req.onerror = () => {
+        clearTimeout(timer)
+        reject(req.error)
+      }
     })
     try {
       if (!old.objectStoreNames.contains(EVENTS) || !old.objectStoreNames.contains(META)) return null
