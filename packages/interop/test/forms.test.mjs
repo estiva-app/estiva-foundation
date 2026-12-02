@@ -189,6 +189,19 @@ describe('opening a converted file', () => {
     }
   })
 
+  test('a change written before `O`, on the form it left, stays in the history after a convert', async () => {
+    const old = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f'
+    const was = event({ kind: 30851, tags: [['d', old], ['h', TEAM], ['title', 'Old issue']] })
+    const WAS = `30851:${ME}:${old}`
+    const NOW = `30852:${ME}:${old}`
+    const renamed = event({ kind: 1851, tags: [['a', WAS], ['set', 'title', 'Renamed before ids', was.id], ['h', TEAM]] })
+    const now = event({ kind: 30852, tags: [['d', old], ['k', 'osnova.highlight'], ['h', TEAM]] })
+    const toTodo = event({ kind: 1851, tags: [['a', WAS], ['O', old], ['set', 'form', NOW, was.id], ['h', TEAM]] })
+    const relay = relayOver([was, renamed, now, toTodo])
+    const lines = await readHistory(relay.query, { kind: 30852, pubkey: ME, d: old })
+    assert.deepEqual(lines.map((l) => [l.field, l.value, l.address]), [['title', 'Renamed before ids', NOW], ['form', NOW, NOW]])
+  })
+
   test('a file that never converted reads the history it always had', async () => {
     const other = '9e1c2b3a-4d5e-4f60-8a7b-0c1d2e3f4a5b'
     const plain = event({ kind: 30851, tags: [['d', other], ['h', TEAM], ['title', 'Plain']] })

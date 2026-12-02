@@ -317,14 +317,23 @@ const FORM_KINDS = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT)
 
 /**
  * A file's whole history, by its id across every form it has had (§6.15):
- * its forms (`#d`) and every change of them (`#O`), as {@link historyOf}
- * lines. `file` may name any of its forms. A file whose `d` is no file id
- * (one from before §6.1's ids) has one form and reads by its address.
+ * its forms (`#d`) and every change of them, as {@link historyOf} lines.
+ * `file` may name any of its forms. A change names its file by `O` since the
+ * file ids, and one written before carries only its form's `a`: both are
+ * read, `#a` for every form the file has, so an issue's old changes stay in
+ * its history after it converts.
  */
 export async function readHistory(query: QueryFn, file: { kind: number; pubkey: string; d: string }): Promise<FileChange[]> {
   const address = `${file.kind}:${file.pubkey}:${file.d}`
-  const changes = isFileId(file.d) && file.kind !== KIND_PROJECT ? { kinds: [KIND_CHANGE], '#O': [file.d] } : { kinds: [KIND_CHANGE], '#a': [address] }
-  const events = await query([{ kinds: kindsOfForms(file), '#d': [file.d] }, changes])
+  const byId = isFileId(file.d) && file.kind !== KIND_PROJECT
+  const first = await query([
+    { kinds: kindsOfForms(file), '#d': [file.d] },
+    { kinds: [KIND_CHANGE], '#a': [address] },
+    ...(byId ? [{ kinds: [KIND_CHANGE], '#O': [file.d] }] : []),
+  ])
+  // The other forms' changes from before `O`: a file that converted has more than one.
+  const others = [...rootsOf(first).keys()].filter((form) => form !== address && byId)
+  const events = others.length ? [...first, ...(await query([{ kinds: [KIND_CHANGE], '#a': others }]))] : first
   const current = filesOf(events).find((f) => f.forms.some((form) => addressOfRoot(form) === address))
   return current ? historyOf(events).filter((line) => line.address === current.address) : []
 }
