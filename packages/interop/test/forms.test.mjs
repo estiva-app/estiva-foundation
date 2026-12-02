@@ -317,6 +317,24 @@ describe('a link to a converted file opens what it is now, with every comment (A
     assert.equal(cards[naddrOf(`30851:${ME}:${P}`)]?.address, `30851:${ME}:${P}`)
   })
 
+  test('a form no convert ever named is ignored: the To-do opens as itself, with only its own conversation', async () => {
+    const orphan = event({ kind: 30851, tags: [['d', X], ['h', TEAM]] })
+    const onOrphan = event({ kind: 1111, content: 'On a form nobody chose.', tags: [['A', ISSUE], ['K', '30851'], ['P', ME], ['O', X], ['a', ISSUE], ['k', '30851'], ['o', X], ['h', TEAM]] })
+    const object = await open(TODO, [project, todo, about, comment, orphan, onOrphan])
+    assert.equal(object?.address, TODO)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
+  })
+
+  test('a file first written as an issue and made a To-do by someone else says who wrote it first', async () => {
+    const Y = '5e0c2b7a-1f3d-4c8e-9a6b-2d4f6a8c0e1f'
+    const first = event({ kind: 30851, tags: [['d', Y], ['h', TEAM], ['title', 'Started as an issue']] })
+    const theirs = event({ kind: 30852, pubkey: KAT, tags: [['d', Y], ['k', 'osnova.highlight'], ['h', TEAM]] })
+    const made = event({ kind: 1851, pubkey: KAT, tags: [['a', `30851:${ME}:${Y}`], ['O', Y], ['K', 'osnova.issue'], ['set', 'form', `30852:${KAT}:${Y}`, first.id], ['set', 'word', 'todo', first.id], ['h', TEAM]] })
+    const object = await open(`30851:${ME}:${Y}`, [first, theirs, made])
+    assert.equal(object?.address, `30852:${KAT}:${Y}`)
+    assert.equal(object.meta.find((m) => m.label === 'Written by')?.value, ME)
+  })
+
   test('a file that never converted opens as before, in one read of its id', async () => {
     const relay = relayOver([manifest, project, todo, about, comment])
     const object = await interop.resolveForeignObject(naddrOf(TODO), relay.query, async () => new Map())

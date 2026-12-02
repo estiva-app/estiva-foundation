@@ -5702,14 +5702,35 @@ function formsOfOpened(address: string, opened: readonly SignedEvent[]): string[
   // `fileIdFormOf` answers the four base types only, and a To-do is a `30852`.
   const id = FORM_KINDS_OF_FILES.includes(Number(address.split(':', 1)[0])) ? fileIdOf(address) : undefined
   if (!id || !isFileId(id)) return undefined
+  // A form counts once a `form` change names it, or leaves it; a first record none names is ignored by readers (§6.15).
+  const named = new Set<string>()
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
+    if (form === undefined || fileIdOf(form) !== id) continue
+    named.add(form)
+    const left = tagValue(e, 'a')
+    if (left) named.add(left)
+  }
+  if (named.size === 0) return undefined
   const roots = new Map<string, SignedEvent>()
-  for (const e of opened) if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue(e, 'd') === id) roots.set(`${e.kind}:${e.pubkey}:${id}`, e)
+  for (const e of opened) {
+    const at = `${e.kind}:${e.pubkey}:${id}`
+    if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue(e, 'd') === id && named.has(at)) roots.set(at, e)
+  }
   if (roots.size < 2 || !roots.has(address)) return undefined
   const forms = formsIn(roots, opened)
   const all = forms.formsOf(address).map((root) => `${root.kind}:${root.pubkey}:${id}`)
   const current = forms.fileOf(address)
   if (all.length < 2 || !current) return undefined
   return [current, ...all.filter((form) => form !== current)]
+}
+
+/** The first record of a converted file's earliest form: who created the file (§11.8). */
+function firstFormOf(events: readonly SignedEvent[], forms: readonly string[]): SignedEvent | undefined {
+  const wanted = new Set(forms)
+  return events
+    .filter((e) => FORM_KINDS_OF_FILES.includes(e.kind) && wanted.has(`${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}`))
+    .sort((x, y) => x.created_at - y.created_at || (x.id < y.id ? -1 : 1))[0]
 }
 
 /** Null when the owning app has no projection for the kind. */
@@ -5937,6 +5958,11 @@ function assembleObject(
     comments,
     archived: archiveOf(events, address, archiveRuleOf(manifest), root),
   })
+  // Who wrote a converted file is its first form's author (§6.15, §11.8), never whoever wrote the form it shows now.
+  const firstForm = plan.forms && firstFormOf(events, plan.forms)
+  if (firstForm && firstForm.pubkey !== root.pubkey) {
+    object.meta = object.meta.map((m) => (m.label === 'Written by' ? { ...m, value: firstForm.pubkey } : m))
+  }
   /*
     The `list` slot — PRO-7.
 
