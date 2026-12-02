@@ -146,3 +146,53 @@ describe('a read answered from the copy', () => {
     assert.equal(answerFromCopy(copy([PLAN], []), [{ ...LIST, text: true }]), null)
   })
 })
+
+/**
+ * SPD-5 — Ship lists every issue by pages of the relay's whole limit, stepping `until` back until the list ends.
+ * One such page may be cut, so the copy keeps none; the reader that walked every page says the list is whole.
+ */
+describe('a list read paged to its end', () => {
+  // A relay whose limit is 2 first records, so three projects take two pages.
+  async function smallPageLoad(): Promise<EventSnapshot> {
+    const snapshot = createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, relayMaxLimit: 2 })
+    await snapshot.ready
+    return snapshot
+  }
+  const THIRD = event(30850, [['d', 'third'], ['title', 'Third']])
+  const PAGE = { kinds: [30850], limit: 2, fields: 'newest' }
+  const EVERY = { kinds: [30850], fields: 'newest' }
+
+  it('answers the whole list on the next page load, with every page’s files and their changes', async () => {
+    const first = await smallPageLoad()
+    first.absorb([PAGE], [THIRD, ROADMAP])
+    first.absorb([{ ...PAGE, until: ROADMAP.created_at }], [PLAN, RENAMED])
+    first.keepWholeList(PAGE, [THIRD, ROADMAP, PLAN, RENAMED])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([THIRD, ROADMAP, PLAN, RENAMED]))
+  })
+
+  it('negative control: the same pages, never said to be whole, leave the list to the relay', async () => {
+    const first = await smallPageLoad()
+    first.absorb([PAGE], [THIRD, ROADMAP])
+    first.absorb([{ ...PAGE, until: ROADMAP.created_at }], [PLAN, RENAMED])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.equal(answerFromCopy(reload, [EVERY]), null)
+  })
+
+  it('a file the next whole list leaves out (deleted) is gone from the answer', async () => {
+    const first = await smallPageLoad()
+    first.keepWholeList(PAGE, [THIRD, ROADMAP, PLAN, RENAMED])
+    first.keepWholeList(PAGE, [THIRD, PLAN, RENAMED])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([THIRD, PLAN, RENAMED]))
+  })
+})
