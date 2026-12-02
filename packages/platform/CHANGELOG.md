@@ -1,5 +1,25 @@
 # @estiva-app/platform
 
+## 0.19.0
+
+The copy on the device reads back several times faster: Miky's Ship copy,
+6,900 events in 9.4 MB, took 0.2–0.3 s to read as one row per event and
+0.04–0.08 s as a few rows of text. Nothing changes on the wire.
+
+- `indexedDbSnapshotStorage` keeps a scope's events in `SNAPSHOT_BLOCKS` (16)
+  rows of JSON text, by the first hex digit of each id, and its lists as one
+  string, in the database `snapshotDatabaseName(name)` (`<name>.2`). Every tab
+  puts and removes an event in the same block, so no event is held twice.
+- A copy kept in the old layout (`name`, one row per event) is moved into
+  blocks on its first load and that database deleted: nobody's copy is
+  dropped and nothing is downloaded again. A sign-out in any tab since the
+  load began wins, and the old copy is not written back. `clear()` deletes the
+  old database too, for a tab still on an older build.
+- `IdbFactoryLike.deleteDatabase` (optional), `snapshotRecordFromRows(meta,
+  blocks)` for an app that reads the rows itself before its code has loaded
+  (Ship's `index.html`), and the row types `StoredSnapshotMeta` and
+  `StoredSnapshotBlock`.
+
 ## 0.18.0
 
 A copy that answers a list read paged to its end, so Ship can draw every
