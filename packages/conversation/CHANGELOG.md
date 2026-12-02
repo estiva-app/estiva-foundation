@@ -6,6 +6,15 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.55.0 — 2026-12-02
+
+**SPEC §11.1, §6.15: an address of a kind no file takes is no file's stream.**
+`streamMarkerOf` reads a file's `file:<d>` key and its other forms' keys only
+for a stream whose kind a file takes (`FILE_KINDS`). A stream of another kind
+that reuses a file's id (a team, a long-form post) reads its own key alone, so
+a read of the file never marks it read; before, it read `file:<d>` too. Its
+doc now says what it reads, and that `merged` is read as immutable.
+
 ## 0.54.0 — 2026-12-02
 
 **SPEC §6.15, §11.6: a file read under any form it has had is read** (ATO-4;

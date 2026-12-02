@@ -232,19 +232,28 @@ export function fileReadMarkers(address: string, at: number): Record<string, num
 }
 
 /**
- * A stream's marker. For a file, the later of its address key and its
- * `file:<d>` key (§11.1, §11.6, *added 2026-11-02*): either one is a marker,
- * so a file whose comments moved to its id keeps what was read, whichever form
- * the stream is passed in. A `file:<d>` stream reads every address key whose
- * `d` is that id. Any other stream reads its own key.
+ * A stream's marker. For a file, the latest of its address key, its
+ * `file:<d>` key (§11.1, §11.6, *added 2026-11-02*) and the address key of
+ * every other form with that id (§6.15): any one is a marker, so a file whose
+ * comments moved to its id, or that changed type, keeps what was read. A
+ * `file:<d>` stream reads the same: its own key and every form's address key.
+ * Only the kinds a file takes ({@link FILE_KINDS}) count, as stream or as
+ * key. Any other stream, an address of another kind included, reads its own
+ * key alone.
+ *
+ * `merged` is read as immutable: a new read is a new object, as
+ * {@link mergeSlots} and every app's frontier give it.
  */
 export function streamMarkerOf(merged: Readonly<Record<string, number>>, stream: string): number | undefined {
   const own = merged[stream]
   if (ADDRESS_RE.test(stream)) {
+    const id = fileIdOf(stream)
+    const byId = fileIdContext(id)
+    if (byId === undefined) return own
     // Read by its id, a file's read under any form it has had counts (§6.15, ATO-4): the To-do it was before it became
-    // this issue, read under the To-do's address, is the issue read.
-    const byId = fileIdContext(fileIdOf(stream))
-    return byId === undefined ? own : later(own, streamMarkerOf(merged, byId))
+    // this issue, read under the To-do's address, is the issue read. A stream of another kind reusing the id is no form.
+    if (!FILE_KINDS.includes(Number(stream.slice(0, stream.indexOf(':'))))) return own
+    return later(own, streamMarkerOf(merged, byId))
   }
   if (!stream.startsWith(FILE_ID_PREFIX)) return own
   return later(own, formMarkersById(merged).get(stream.slice(FILE_ID_PREFIX.length)))
