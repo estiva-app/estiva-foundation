@@ -287,6 +287,36 @@ describe('the copy kept in blocks (0.19)', () => {
     assert.equal(again.record?.events.length, 2)
   })
 
+  it('two tabs opened at once on an old-layout copy both get the whole copy (a browser restoring its tabs)', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }, { event: RENAMED, seenAt: 2 }], { list: [PLAN.id] })
+
+    // Tab B has found no copy in blocks yet; it reaches the old database only once tab A has moved and deleted it.
+    let aDone!: () => void
+    const aMoved = new Promise<void>((resolve) => (aDone = resolve))
+    const tabB = {
+      ...device,
+      open(name: string, version: number) {
+        if (name !== 'estiva-snapshot') return device.open(name, version)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a request handed on once the real one answers
+        const req: any = { onsuccess: null, onerror: null, onupgradeneeded: null }
+        void aMoved.then(() => {
+          const real = device.open(name, version)
+          real.onupgradeneeded = () => req.onupgradeneeded?.()
+          real.onsuccess = () => ((req.result = real.result), req.onsuccess?.())
+          real.onerror = () => ((req.error = real.error), req.onerror?.())
+        })
+        return req
+      },
+    }
+    const b = indexedDbSnapshotStorage(tabB).load(SCOPE)
+    const a = await indexedDbSnapshotStorage(device).load(SCOPE)
+    aDone()
+    for (const read of [a, await b]) {
+      assert.deepEqual(read.record?.events.map((s) => s.event.id).sort(), [PLAN.id, RENAMED.id].sort())
+      assert.deepEqual(read.record?.lists, { list: [PLAN.id] })
+    }
+  })
+
   it('a sign-out leaves nothing of a copy an older build kept, in either layout', async () => {
     await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
     await indexedDbSnapshotStorage(device).clear()

@@ -1192,30 +1192,47 @@ export function indexedDbSnapshotStorage(indexedDB: IdbFactoryLike, name = 'esti
     } catch {
       return null
     }
+    const database = await db()
     if (!record) {
       forgetOldLayout()
-      return null
+      // Nothing there, or another tab moved it and deleted it meanwhile: then its blocks are this load's copy.
+      const tx = database.transaction([BLOCKS, META], 'readonly')
+      const [now, meta, blocks] = await Promise.all([
+        epochOf(tx.objectStore(META)),
+        request(tx.objectStore(META).get(scope)) as Promise<StoredSnapshotMeta | undefined>,
+        request(tx.objectStore(BLOCKS).index('scope').getAll(scope)) as Promise<StoredSnapshotBlock[]>,
+      ])
+      return now === epoch && meta ? snapshotRecordFromRows(meta, blocks) : null
     }
-    const database = await db()
     const tx = database.transaction([BLOCKS, META], 'readwrite')
     const metaStore = tx.objectStore(META)
-    const [now, meta] = await Promise.all([epochOf(metaStore), request(metaStore.get(scope))])
+    const [now, meta] = await Promise.all([
+      epochOf(metaStore),
+      request(metaStore.get(scope)) as Promise<StoredSnapshotMeta | undefined>,
+    ])
     // A sign-out since this load began, in any tab, wins: the old copy is never written back after it.
-    const moved = now === epoch && !meta
-    if (moved) {
-      for (const row of blockRows(scope, record.events)) tx.objectStore(BLOCKS).put(row)
-      const row: StoredSnapshotMeta = {
-        scope,
-        version: record.version,
-        filters: record.filters,
-        whole: record.whole ?? [],
-        listsText: JSON.stringify(record.lists ?? {}),
-      }
-      metaStore.put(row)
+    if (now !== epoch) {
+      await done(tx)
+      return null
     }
+    // Another tab moved it first (a browser restoring several tabs): what it wrote is this load's copy.
+    if (meta) {
+      const blocks = (await request(tx.objectStore(BLOCKS).index('scope').getAll(scope))) as StoredSnapshotBlock[]
+      await done(tx)
+      return snapshotRecordFromRows(meta, blocks)
+    }
+    for (const row of blockRows(scope, record.events)) tx.objectStore(BLOCKS).put(row)
+    const row: StoredSnapshotMeta = {
+      scope,
+      version: record.version,
+      filters: record.filters,
+      whole: record.whole ?? [],
+      listsText: JSON.stringify(record.lists ?? {}),
+    }
+    metaStore.put(row)
     await done(tx)
-    if (moved) forgetOldLayout()
-    return moved ? record : null
+    forgetOldLayout()
+    return record
   }
 
   return {
