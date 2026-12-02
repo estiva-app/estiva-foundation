@@ -24,9 +24,10 @@ a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back).
   it is now. A convert is the line whose `field` is `form`.
 - `openFile` takes any form's address, reads `#d` across the kinds a form can
   be (a project's alone for a project), and opens the file as it is now.
-- `readHistory(query, file)`: a file's whole history by its id (`#d` for its
-  forms, `#O` for its changes), from any of its addresses. A file whose `d` is
-  no file id reads by `#a`, as before.
+- `readHistory(query, file)`: a file's whole history by its id, from any of
+  its addresses: `#d` for its forms, `#O` for its changes, and `#a` on each
+  form for a change written before changes carried `O`. A file with one form
+  costs the one read it did.
 - `formsIn`, `FORM_FIELD` and `Forms` are exported for a reader with its own fold.
 - A file that never converted reads exactly as before.
 - Not yet: conversations, link resolvers, topic lists and Folder contents still
