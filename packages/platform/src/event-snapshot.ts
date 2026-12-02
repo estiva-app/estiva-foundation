@@ -513,16 +513,6 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
   }
 
-  /**
-   * A list read asked a page of the relay's whole limit is the list itself: its answer short of the limit is the whole
-   * list (`rememberList` keeps none that is not), and asked again so it is answered by the list kept (SPD-5: a reader
-   * paging every read, as `queryAll` does, asks each list this way).
-   */
-  function pageAsWhole(filter: SnapshotFilter): SnapshotFilter {
-    if (typeof filter.limit !== 'number' || filter.limit < relayMaxLimit || filter.until !== undefined) return filter
-    const { limit: _limit, ...whole } = filter
-    return whole
-  }
 
   /** Answers taken in before the stored copy was read: applied over it, never under it. */
   const early: [SnapshotFilter[], SignedEvent[]][] = []
@@ -618,13 +608,11 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * whole page of first records may be cut, so it is not remembered.
    */
   function rememberList(filter: SnapshotFilter, answer: SignedEvent[]) {
-    const asWhole = pageAsWhole(filter)
-    const key = snapshotListKey(asWhole)
+    const key = snapshotListKey(filter)
     if (key === null) return
     const roots = answer.filter(snapshotMatcher(listRoots(filter)))
     if (roots.length >= relayMaxLimit) {
-      // A cut first page says nothing against the whole list its reader last paged to the end (`keepWholeList`).
-      if (asWhole === filter && lists.delete(key)) listsDirty = true
+      if (lists.delete(key)) listsDirty = true
       return
     }
     const ids = new Set(roots.map((event) => event.id))
@@ -901,7 +889,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     },
     held(filter) {
       if (filter.fields !== undefined) {
-        const key = snapshotListKey(pageAsWhole(filter))
+        const key = snapshotListKey(filter)
         return key === null ? null : (heldList(key) ?? heldFromNeighbours(filter, key))
       }
       if (!answerable(filter)) return null

@@ -11,9 +11,8 @@ screen from it (SPD-5). Nothing changes on the wire.
   `until`, however many first records it has; one page of the relay's whole
   limit may be cut, so the copy never takes a single page for the whole list.
   A file the next whole list leaves out (deleted) is gone from its answer.
-- A list read asked with the relay's whole limit and no `until` whose answer
-  came back short is the whole list, and answers that list asked without a
-  limit too.
+  A page that came back short is still never taken for the whole list: the
+  relay leaves deleted files out of a page.
 - An open read (a list read with `text`) is kept under its own filter, for an
   app that asks it with `snapshot.held`. `answerFromCopy` still never answers
   one: Peek writes on the text it opens.

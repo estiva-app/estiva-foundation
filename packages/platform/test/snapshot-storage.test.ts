@@ -199,15 +199,15 @@ describe('a list read paged to its end', () => {
     assert.equal(answerFromCopy(reload, [EVERY]), null)
   })
 
-  it('one page of the relay’s whole limit that came back short is the whole list, asked again either way', async () => {
+  it('one page that came back short is not the whole list: the relay leaves deleted files out of a page', async () => {
     const first = await smallPageLoad()
     first.absorb([PAGE], [PLAN, RENAMED])
     await first.flush()
     first.close()
 
     const reload = await smallPageLoad()
-    assert.deepEqual(answerFromCopy(reload, [PAGE]), newestFirst([PLAN, RENAMED]))
-    assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([PLAN, RENAMED]))
+    assert.equal(answerFromCopy(reload, [PAGE]), null)
+    assert.equal(answerFromCopy(reload, [EVERY]), null)
   })
 
   it('negative control: a page the relay filled may be cut, and is not answered', async () => {
