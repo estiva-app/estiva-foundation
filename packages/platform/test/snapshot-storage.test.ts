@@ -221,6 +221,19 @@ describe('a list read paged to its end', () => {
     assert.equal(answerFromCopy(reload, [EVERY]), null)
   })
 
+  it('keeps the whole list when the next read’s first page comes back full, before its reader has paged to the end', async () => {
+    const first = await smallPageLoad()
+    first.keepWholeList(PAGE, [THIRD, ROADMAP, PLAN, RENAMED])
+    await first.flush()
+    // The next reload's first page, cut by the relay's limit; the tab closes before the rest of the list is read.
+    first.absorb([PAGE], [THIRD, ROADMAP])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([THIRD, ROADMAP, PLAN, RENAMED]))
+  })
+
   it('a file the next whole list leaves out (deleted) is gone from the answer', async () => {
     const first = await smallPageLoad()
     first.keepWholeList(PAGE, [THIRD, ROADMAP, PLAN, RENAMED])

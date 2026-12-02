@@ -618,11 +618,13 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * whole page of first records may be cut, so it is not remembered.
    */
   function rememberList(filter: SnapshotFilter, answer: SignedEvent[]) {
-    const key = snapshotListKey(pageAsWhole(filter))
+    const asWhole = pageAsWhole(filter)
+    const key = snapshotListKey(asWhole)
     if (key === null) return
     const roots = answer.filter(snapshotMatcher(listRoots(filter)))
     if (roots.length >= relayMaxLimit) {
-      if (lists.delete(key)) listsDirty = true
+      // A cut first page says nothing against the whole list its reader last paged to the end (`keepWholeList`).
+      if (asWhole === filter && lists.delete(key)) listsDirty = true
       return
     }
     const ids = new Set(roots.map((event) => event.id))
