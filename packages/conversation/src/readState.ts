@@ -249,7 +249,9 @@ export function streamMarkerOf(merged: Readonly<Record<string, number>>, stream:
   if (!stream.startsWith(FILE_ID_PREFIX)) return own
   const id = stream.slice(FILE_ID_PREFIX.length)
   let out: number | undefined = own
-  for (const [key, at] of Object.entries(merged)) if (ADDRESS_RE.test(key) && fileIdOf(key) === id) out = later(out, at)
+  // `endsWith` first: this runs for every file a list judges, over every marker held.
+  const tail = `:${id}`
+  for (const key in merged) if (key.endsWith(tail) && ADDRESS_RE.test(key) && fileIdOf(key) === id) out = later(out, merged[key])
   return out
 }
 
