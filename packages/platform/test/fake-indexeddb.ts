@@ -100,5 +100,8 @@ export function fakeIndexedDb(): IdbFactoryLike & { databases: Map<string, Map<s
       })
       return req as never
     },
+    deleteDatabase(name: string) {
+      databases.delete(name)
+    },
   }
 }

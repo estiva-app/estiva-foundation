@@ -1024,12 +1024,77 @@ interface IdbDatabase {
 /** The part of `window.indexedDB` a snapshot uses. */
 export interface IdbFactoryLike {
   open(name: string, version: number): IdbOpenRequest
+  /** Removes the database of the layout before 0.19 once its copy is moved; without it, that database stays unread. */
+  deleteDatabase?(name: string): unknown
 }
 
+/** The layout before 0.19: one row per event. Read once, to move a copy into blocks, then deleted. */
 const EVENTS = 'events'
 const META = 'meta'
+/** The layout since 0.19: a scope's events in {@link SNAPSHOT_BLOCKS} rows of text, by the first digit of their id. */
+const BLOCKS = 'blocks'
 /** The `meta` row counting sign-outs: no scope can be named this (`snapshotScope` has a `|`). */
 const SIGN_OUTS = '\u0000sign-outs'
+
+/**
+ * How many rows a scope's events are kept in. Reading thousands of rows of objects out of IndexedDB costs far more
+ * than their bytes: Miky's Ship copy, 6,900 events in 9.4 MB, took 0.2–0.3 s as one row per event and 0.04–0.08 s as
+ * a few rows of text (2 Dec). An event's block is the first hex digit of its id, so every tab puts, replaces and
+ * removes it in the same one, and no event is ever held twice.
+ */
+export const SNAPSHOT_BLOCKS = 16
+
+/** How long a load waits to read a copy in the layout before 0.19 before going on without it. */
+const OLD_LAYOUT_WAIT_MS = 1_000
+/** The page's own timers: this package is typed without a DOM or Node. */
+const { setTimeout, clearTimeout } = globalThis as unknown as {
+  setTimeout(run: () => void, ms: number): unknown
+  clearTimeout(id: unknown): void
+}
+
+/** The database a copy is kept in since 0.19, beside the one named `name` that held the layout before it. */
+export function snapshotDatabaseName(name: string): string {
+  return `${name}.2`
+}
+
+/** A scope's row in the `meta` store of {@link snapshotDatabaseName}. */
+export interface StoredSnapshotMeta {
+  scope: string
+  version: number
+  filters: string[]
+  whole?: string[]
+  /** {@link SnapshotRecord.lists} as JSON text: one string reads back far faster than thousands of small arrays. */
+  listsText?: string
+}
+
+/** A row in the `blocks` store: some of a scope's events, as the JSON text of a `StoredSnapshotEvent[]`. */
+export interface StoredSnapshotBlock {
+  scope: string
+  n: number
+  text: string
+}
+
+/**
+ * A scope's record from its rows as {@link snapshotDatabaseName} keeps them: for an app that reads them itself before
+ * its code has loaded (Ship's `index.html`), so the layout is known in one place. `meta` absent: no copy.
+ */
+export function snapshotRecordFromRows(meta: StoredSnapshotMeta | undefined, blocks: StoredSnapshotBlock[]): SnapshotRecord | null {
+  if (!meta) return null
+  const events: StoredSnapshotEvent[] = []
+  for (const block of blocks) for (const stored of JSON.parse(block.text) as StoredSnapshotEvent[]) events.push(stored)
+  return {
+    version: meta.version,
+    filters: meta.filters,
+    whole: meta.whole ?? [],
+    lists: meta.listsText ? (JSON.parse(meta.listsText) as Record<string, string[]>) : {},
+    events,
+  }
+}
+
+function blockOf(id: string): number {
+  const digit = parseInt(id.charAt(0), 16)
+  return Number.isNaN(digit) ? 0 : digit % SNAPSHOT_BLOCKS
+}
 
 function request<T>(req: IdbRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -1047,18 +1112,23 @@ function done(tx: IdbTransaction): Promise<void> {
 }
 
 /**
- * The browser's storage for a copy: one database, `events` keyed by scope and
- * id, and a `meta` row per scope with its version and answered filters.
+ * The browser's storage for a copy: the database {@link snapshotDatabaseName}, a scope's events in
+ * {@link SNAPSHOT_BLOCKS} rows of `blocks`, and a `meta` row per scope with its version, answered filters and lists.
+ *
+ * A copy kept in the layout before 0.19 (`name` itself, one row per event) is moved into blocks the first time its
+ * scope is loaded, unless somebody signed out since the load began, and that database is then deleted: nobody's copy
+ * is dropped by the change, and nothing is downloaded again. A sign-out deletes it too, should a tab still on an
+ * older build have written to it since.
  */
 export function indexedDbSnapshotStorage(indexedDB: IdbFactoryLike, name = 'estiva-snapshot'): SnapshotStorage {
   let opened: Promise<IdbDatabase> | undefined
   const db = () => {
     opened ??= new Promise<IdbDatabase>((resolve, reject) => {
-      const req = indexedDB.open(name, 1)
+      const req = indexedDB.open(snapshotDatabaseName(name), 1)
       req.onupgradeneeded = () => {
         const database = req.result
-        if (!database.objectStoreNames.contains(EVENTS)) {
-          database.createObjectStore(EVENTS, { keyPath: ['scope', 'id'] }).createIndex('scope', 'scope')
+        if (!database.objectStoreNames.contains(BLOCKS)) {
+          database.createObjectStore(BLOCKS, { keyPath: ['scope', 'n'] }).createIndex('scope', 'scope')
         }
         if (!database.objectStoreNames.contains(META)) database.createObjectStore(META, { keyPath: 'scope' })
       }
@@ -1073,62 +1143,193 @@ export function indexedDbSnapshotStorage(indexedDB: IdbFactoryLike, name = 'esti
   const epochOf = async (meta: IdbObjectStore) =>
     ((await request(meta.get(SIGN_OUTS))) as { epoch: number } | undefined)?.epoch ?? 0
 
-  return {
-    async load(scope) {
-      const database = await db()
-      const tx = database.transaction([EVENTS, META], 'readonly')
-      const [epoch, meta, rows] = await Promise.all([
-        epochOf(tx.objectStore(META)),
+  const forgetOldLayout = () => {
+    try {
+      indexedDB.deleteDatabase?.(name)
+    } catch {
+      // Left for the next sign-out or move to delete.
+    }
+  }
+
+  /** A scope's events and meta in the layout before 0.19, or null when that database holds none. */
+  const readOldLayout = async (scope: string): Promise<SnapshotRecord | null> => {
+    const old = await new Promise<IdbDatabase>((resolve, reject) => {
+      // No upgrade handler: a device that never had the old layout gets an empty database, deleted below.
+      const req = indexedDB.open(name, 1) as IdbOpenRequest & { onblocked?: (() => void) | null }
+      /*
+        A tab still on an older build holds the old database open, so a delete asked since waits for it to close, and
+        so does this open behind it. Never wait on that: given up, it is no old copy, and the load goes on without it.
+      */
+      let late = false
+      const giveUp = () => {
+        late = true
+        reject(new Error('old layout not reachable'))
+      }
+      const timer = setTimeout(giveUp, OLD_LAYOUT_WAIT_MS)
+      req.onblocked = giveUp
+      req.onsuccess = () => {
+        clearTimeout(timer)
+        if (late) req.result.close()
+        else resolve(req.result)
+      }
+      req.onerror = () => {
+        clearTimeout(timer)
+        reject(req.error)
+      }
+    })
+    try {
+      if (!old.objectStoreNames.contains(EVENTS) || !old.objectStoreNames.contains(META)) return null
+      const tx = old.transaction([EVENTS, META], 'readonly')
+      const [meta, rows] = await Promise.all([
         request(tx.objectStore(META).get(scope)) as Promise<
           { version: number; filters: string[]; whole?: string[]; lists?: Record<string, string[]> } | undefined
         >,
         request(tx.objectStore(EVENTS).index('scope').getAll(scope)) as Promise<(StoredSnapshotEvent & { scope: string; id: string })[]>,
       ])
-      if (!meta) return { epoch, record: null }
+      if (!meta) return null
       return {
-        epoch,
-        record: {
-          version: meta.version,
-          filters: meta.filters,
-          whole: meta.whole ?? [],
-          lists: meta.lists ?? {},
-          events: rows.map(({ event, plaintext, seenAt }) => ({ event, seenAt, ...(plaintext !== undefined ? { plaintext } : {}) })),
-        },
+        version: meta.version,
+        filters: meta.filters,
+        whole: meta.whole ?? [],
+        lists: meta.lists ?? {},
+        events: rows.map(({ event, plaintext, seenAt }) => ({ event, seenAt, ...(plaintext !== undefined ? { plaintext } : {}) })),
       }
+    } finally {
+      old.close()
+    }
+  }
+
+  const blockRows = (scope: string, events: StoredSnapshotEvent[]): StoredSnapshotBlock[] => {
+    const byBlock = new Map<number, StoredSnapshotEvent[]>()
+    for (const stored of events) {
+      const n = blockOf(stored.event.id)
+      const held = byBlock.get(n)
+      if (held) held.push(stored)
+      else byBlock.set(n, [stored])
+    }
+    return [...byBlock].map(([n, held]) => ({ scope, n, text: JSON.stringify(held) }))
+  }
+
+  /** Moves a scope's copy out of the layout before 0.19 into blocks; nothing when somebody signed out since `epoch`. */
+  const moveOldLayout = async (scope: string, epoch: number): Promise<SnapshotRecord | null> => {
+    let record: SnapshotRecord | null
+    try {
+      record = await readOldLayout(scope)
+    } catch {
+      return null
+    }
+    const database = await db()
+    if (!record) {
+      forgetOldLayout()
+      // Nothing there, or another tab moved it and deleted it meanwhile: then its blocks are this load's copy.
+      const tx = database.transaction([BLOCKS, META], 'readonly')
+      const [now, meta, blocks] = await Promise.all([
+        epochOf(tx.objectStore(META)),
+        request(tx.objectStore(META).get(scope)) as Promise<StoredSnapshotMeta | undefined>,
+        request(tx.objectStore(BLOCKS).index('scope').getAll(scope)) as Promise<StoredSnapshotBlock[]>,
+      ])
+      return now === epoch && meta ? snapshotRecordFromRows(meta, blocks) : null
+    }
+    const tx = database.transaction([BLOCKS, META], 'readwrite')
+    const metaStore = tx.objectStore(META)
+    const [now, meta] = await Promise.all([
+      epochOf(metaStore),
+      request(metaStore.get(scope)) as Promise<StoredSnapshotMeta | undefined>,
+    ])
+    // A sign-out since this load began, in any tab, wins: the old copy is never written back after it.
+    if (now !== epoch) {
+      await done(tx)
+      return null
+    }
+    // Another tab moved it first (a browser restoring several tabs): what it wrote is this load's copy.
+    if (meta) {
+      const blocks = (await request(tx.objectStore(BLOCKS).index('scope').getAll(scope))) as StoredSnapshotBlock[]
+      await done(tx)
+      return snapshotRecordFromRows(meta, blocks)
+    }
+    for (const row of blockRows(scope, record.events)) tx.objectStore(BLOCKS).put(row)
+    const row: StoredSnapshotMeta = {
+      scope,
+      version: record.version,
+      filters: record.filters,
+      whole: record.whole ?? [],
+      listsText: JSON.stringify(record.lists ?? {}),
+    }
+    metaStore.put(row)
+    await done(tx)
+    forgetOldLayout()
+    return record
+  }
+
+  return {
+    async load(scope) {
+      const database = await db()
+      const tx = database.transaction([BLOCKS, META], 'readonly')
+      const [epoch, meta, blocks] = await Promise.all([
+        epochOf(tx.objectStore(META)),
+        request(tx.objectStore(META).get(scope)) as Promise<StoredSnapshotMeta | undefined>,
+        request(tx.objectStore(BLOCKS).index('scope').getAll(scope)) as Promise<StoredSnapshotBlock[]>,
+      ])
+      if (meta) return { epoch, record: snapshotRecordFromRows(meta, blocks) }
+      return { epoch, record: await moveOldLayout(scope, epoch) }
     },
     async save(scope, change) {
       const database = await db()
       // One transaction from the check to the last write: a sign-out in this tab or another
       // is either wholly before it (and refuses it) or wholly after it (and clears it).
-      const tx = database.transaction([EVENTS, META], 'readwrite')
+      const tx = database.transaction([BLOCKS, META], 'readwrite')
       const metaStore = tx.objectStore(META)
-      const events = tx.objectStore(EVENTS)
+      const blocks = tx.objectStore(BLOCKS)
       const [epoch, meta] = await Promise.all([
         epochOf(metaStore),
-        request(metaStore.get(scope)) as Promise<{ version: number; lists?: Record<string, string[]> } | undefined>,
+        request(metaStore.get(scope)) as Promise<StoredSnapshotMeta | undefined>,
       ])
       if (epoch === change.epoch) {
-        if (meta && meta.version !== change.version) {
-          const keys = await request(events.index('scope').getAllKeys(scope))
-          for (const key of keys) events.delete(key)
+        const sameVersion = !!meta && meta.version === change.version
+        if (meta && !sameVersion) {
+          const keys = await request(blocks.index('scope').getAllKeys(scope))
+          for (const key of keys) blocks.delete(key)
         }
-        for (const id of change.remove) events.delete([scope, id])
-        for (const stored of change.put) events.put({ scope, id: stored.event.id, ...stored })
+        // Only the blocks an event was put in or removed from are read and written again.
+        const touched = new Map<number, { put: StoredSnapshotEvent[]; remove: string[] }>()
+        const at = (id: string) => {
+          const n = blockOf(id)
+          let entry = touched.get(n)
+          if (!entry) touched.set(n, (entry = { put: [], remove: [] }))
+          return entry
+        }
+        for (const id of change.remove) at(id).remove.push(id)
+        for (const stored of change.put) at(stored.event.id).put.push(stored)
+        const stored = await Promise.all(
+          [...touched.keys()].map((n) =>
+            sameVersion ? (request(blocks.get([scope, n])) as Promise<StoredSnapshotBlock | undefined>) : Promise.resolve(undefined),
+          ),
+        )
+        ;[...touched].forEach(([n, { put, remove }], i) => {
+          const held = new Map<string, StoredSnapshotEvent>()
+          for (const event of stored[i] ? (JSON.parse(stored[i]!.text) as StoredSnapshotEvent[]) : []) held.set(event.event.id, event)
+          for (const id of remove) held.delete(id)
+          for (const event of put) held.set(event.event.id, event)
+          if (held.size) blocks.put({ scope, n, text: JSON.stringify([...held.values()]) } satisfies StoredSnapshotBlock)
+          else blocks.delete([scope, n])
+        })
         // The lists are written only when one changed: a save of events alone keeps those stored.
-        const lists = change.lists ?? (meta && meta.version === change.version ? meta.lists : undefined) ?? {}
-        metaStore.put({ scope, version: change.version, filters: change.filters, whole: change.whole, lists })
+        const listsText = change.lists ? JSON.stringify(change.lists) : ((sameVersion ? meta?.listsText : undefined) ?? '{}')
+        metaStore.put({ scope, version: change.version, filters: change.filters, whole: change.whole, listsText } satisfies StoredSnapshotMeta)
       }
       await done(tx)
     },
     async clear() {
       const database = await db()
-      const tx = database.transaction([EVENTS, META], 'readwrite')
+      const tx = database.transaction([BLOCKS, META], 'readwrite')
       const epoch = await epochOf(tx.objectStore(META))
-      tx.objectStore(EVENTS).clear()
+      tx.objectStore(BLOCKS).clear()
       tx.objectStore(META).clear()
       // Counted, so every copy opened before now — in any tab — writes nothing again.
       tx.objectStore(META).put({ scope: SIGN_OUTS, epoch: epoch + 1 })
       await done(tx)
+      // A tab still on a build before 0.19 may have kept something there since the move.
+      forgetOldLayout()
     },
   }
 }

@@ -245,3 +245,133 @@ describe('a list read paged to its end', () => {
     assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([THIRD, PLAN, RENAMED]))
   })
 })
+
+/** The layout before 0.19, one row per event, as a device that ran an older build holds it. */
+async function oldLayout(scope: string, stored: { event: SignedEvent; seenAt: number }[], lists: Record<string, string[]> = {}): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the fake's database, typed loosely for a raw write
+  const db = await new Promise<any>((resolve) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const req = device.open('estiva-snapshot', 1) as any
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('events', { keyPath: ['scope', 'id'] }).createIndex('scope', 'scope')
+      req.result.createObjectStore('meta', { keyPath: 'scope' })
+    }
+    req.onsuccess = () => resolve(req.result)
+  })
+  const tx = db.transaction(['events', 'meta'], 'readwrite')
+  for (const s of stored) tx.objectStore('events').put({ scope, id: s.event.id, ...s })
+  tx.objectStore('meta').put({ scope, version: 1, filters: [], whole: [], lists })
+  await new Promise((resolve) => (tx.oncomplete = resolve))
+}
+
+const change = (put: { event: SignedEvent; seenAt: number }[], remove: string[] = [], epoch = 0) => ({
+  version: 1,
+  epoch,
+  put,
+  remove,
+  filters: [],
+  whole: [],
+})
+
+describe('the copy kept in blocks (0.19)', () => {
+  it('a copy kept one row per event by an older build is there on the next page load, and its old database is gone', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }, { event: RENAMED, seenAt: 2 }], { list: [PLAN.id] })
+
+    const read = await indexedDbSnapshotStorage(device).load(SCOPE)
+    assert.deepEqual(read.record?.events.map((s) => s.event.id).sort(), [PLAN.id, RENAMED.id].sort())
+    assert.deepEqual(read.record?.lists, { list: [PLAN.id] })
+    assert.equal(device.databases.has('estiva-snapshot'), false)
+
+    // Moved, not only read: the next load reads it from the blocks.
+    const again = await indexedDbSnapshotStorage(device).load(SCOPE)
+    assert.equal(again.record?.events.length, 2)
+  })
+
+  it('two tabs opened at once on an old-layout copy both get the whole copy (a browser restoring its tabs)', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }, { event: RENAMED, seenAt: 2 }], { list: [PLAN.id] })
+
+    // Tab B has found no copy in blocks yet; it reaches the old database only once tab A has moved and deleted it.
+    let aDone!: () => void
+    const aMoved = new Promise<void>((resolve) => (aDone = resolve))
+    const tabB = {
+      ...device,
+      open(name: string, version: number) {
+        if (name !== 'estiva-snapshot') return device.open(name, version)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a request handed on once the real one answers
+        const req: any = { onsuccess: null, onerror: null, onupgradeneeded: null }
+        void aMoved.then(() => {
+          const real = device.open(name, version)
+          real.onupgradeneeded = () => req.onupgradeneeded?.()
+          real.onsuccess = () => ((req.result = real.result), req.onsuccess?.())
+          real.onerror = () => ((req.error = real.error), req.onerror?.())
+        })
+        return req
+      },
+    }
+    const b = indexedDbSnapshotStorage(tabB).load(SCOPE)
+    const a = await indexedDbSnapshotStorage(device).load(SCOPE)
+    aDone()
+    for (const read of [a, await b]) {
+      assert.deepEqual(read.record?.events.map((s) => s.event.id).sort(), [PLAN.id, RENAMED.id].sort())
+      assert.deepEqual(read.record?.lists, { list: [PLAN.id] })
+    }
+  })
+
+  it('a load is never held up by an older build’s tab keeping the old database open: it goes on without it', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
+    // The old database's open waits behind that tab, and says so.
+    const blocked = {
+      ...device,
+      open(name: string, version: number) {
+        if (name !== 'estiva-snapshot') return device.open(name, version)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a request that only ever reports blocked
+        const req: any = { onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null }
+        queueMicrotask(() => req.onblocked?.())
+        return req
+      },
+    }
+
+    assert.deepEqual(await indexedDbSnapshotStorage(blocked).load(SCOPE), { epoch: 0, record: null })
+  })
+
+  it('a sign-out leaves nothing of a copy an older build kept, in either layout', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
+    await indexedDbSnapshotStorage(device).clear()
+
+    assert.equal((await indexedDbSnapshotStorage(device).load(SCOPE)).record, null)
+    assert.equal(device.databases.has('estiva-snapshot'), false)
+  })
+
+  it('an old copy read before a sign-out in another tab is not written back after it', async () => {
+    await oldLayout(SCOPE, [{ event: PLAN, seenAt: 1 }])
+    // The load reads the sign-out count, then another tab signs out while it reads the old layout.
+    const loading = indexedDbSnapshotStorage(device).load(SCOPE)
+    await indexedDbSnapshotStorage(device).clear()
+    await loading
+
+    assert.equal((await indexedDbSnapshotStorage(device).load(SCOPE)).record, null)
+  })
+
+  it('two tabs saving events of the same block keep both, and a removal in one is not undone by the other', async () => {
+    const a = indexedDbSnapshotStorage(device)
+    const b = indexedDbSnapshotStorage(device)
+    await a.load(SCOPE)
+    await b.load(SCOPE)
+    // Every id in this file starts with 0: one block.
+    await a.save(SCOPE, change([{ event: PLAN, seenAt: 1 }]))
+    await b.save(SCOPE, change([{ event: ROADMAP, seenAt: 1 }]))
+    await a.save(SCOPE, change([], [PLAN.id]))
+
+    const read = await indexedDbSnapshotStorage(device).load(SCOPE)
+    assert.deepEqual(read.record?.events.map((s) => s.event.id), [ROADMAP.id])
+  })
+
+  it('negative control: a save after a sign-out writes nothing', async () => {
+    const storage = indexedDbSnapshotStorage(device)
+    await storage.load(SCOPE)
+    await storage.clear()
+    await storage.save(SCOPE, change([{ event: PLAN, seenAt: 1 }]))
+
+    assert.equal((await indexedDbSnapshotStorage(device).load(SCOPE)).record, null)
+  })
+})
