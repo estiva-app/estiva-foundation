@@ -14,7 +14,10 @@ a-files-unread-state-is-keyed-file-and-its-id). `streamMarkerOf` on a file's
 address whose `d` is a file id now reads it as `file:<d>` does: its own key,
 `file:<d>`, and the address key of every other form with that id. A To-do read
 before it became an issue counts for the issue, in every app that judges the
-issue by its address. Writes are unchanged.
+issue by its address. Writes are unchanged. Only the kinds a file takes
+(`FILE_KINDS`) count, so an event of another kind reusing the id never marks
+the file read, and the forms' markers are indexed once per merged map, so
+judging a list is a lookup per message rather than a walk over every marker.
 
 ## 0.53.0 — 2026-12-02
 

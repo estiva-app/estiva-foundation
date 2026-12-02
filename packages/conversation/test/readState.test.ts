@@ -96,6 +96,10 @@ describe('a file’s marker in two keys (§11.1, §11.8, C45)', () => {
     // Another file's read never counts, even one with the same kind and author.
     const OTHER = `30852:${'a'.repeat(64)}:25e9b50a-825a-4537-8b4a-df46efb9c7e4`
     assert.equal(isUnread(comment(150), undefined, { [OTHER]: 200 }, asIssue), true)
+    // Nor does an event of a kind no file takes that reuses the issue's id (a long-form post, a team).
+    for (const kind of [30023, 39000]) {
+      assert.equal(isUnread(comment(150), undefined, { [`${kind}:${'b'.repeat(64)}:${ID}`]: 200 }, asIssue), true)
+    }
   })
 
   it('keys a new read of a file by its id as file:<d>, and only for a lowercase UUID', async () => {
