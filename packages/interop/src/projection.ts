@@ -4656,7 +4656,9 @@ export async function resolveForeignObjects(
     converted.map(async ({ reference, forms, relays }) => {
       const [kind, pubkey, ...d] = forms[0].split(':')
       const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays })
-      results[reference] = await resolveForeignObject(current, query, lookupPeople, 0, cache, options, forms)
+      const object = await resolveForeignObject(current, query, lookupPeople, 0, cache, options, forms)
+      // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
+      results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
     }),
   )
   return results
@@ -5787,11 +5789,13 @@ async function openedEvents(plans: readonly ObjectPlan[], query: QueryFn, text =
   }
   const filters: Record<string, unknown>[] = []
   for (const { kind, pubkey, identifiers } of groups.values()) {
-    for (let start = 0; start < identifiers.length; start += RELAY_PAGE_CEILING) {
-      const chunk = identifiers.slice(start, start + RELAY_PAGE_CEILING)
-      // A file that changed type has a first record of each form it has had, by one id (§6.15): read them all, by
-      // `#d` alone as openFile does, so the answer says which is current. A project takes no other form.
-      const forms = kind !== KIND_PROJECT_FILE && chunk.every(isFileId) ? FORM_KINDS_OF_FILES : undefined
+    // A file that changed type has a first record of each form it has had, by one id (§6.15): read them all, by
+    // `#d` alone as openFile does, so the answer says which is current. A project takes no other form. A page
+    // holds every form of each id it asks, so it asks fewer ids, and its limit stays within the relay's page.
+    const forms = kind !== KIND_PROJECT_FILE && identifiers.every(isFileId) ? FORM_KINDS_OF_FILES : undefined
+    const page = forms ? Math.floor(RELAY_PAGE_CEILING / forms.length) : RELAY_PAGE_CEILING
+    for (let start = 0; start < identifiers.length; start += page) {
+      const chunk = identifiers.slice(start, start + page)
       filters.push(
         forms
           ? { fields: 'newest', kinds: forms, '#d': chunk, limit: chunk.length * forms.length, ...(text ? { text: true } : {}) }

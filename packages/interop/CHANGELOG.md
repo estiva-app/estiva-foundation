@@ -26,7 +26,9 @@ to a converted file opens what it is now, with every form's conversation**
   whether the file converted. A project's is unchanged.
 - Not yet: link paths whose word no manifest declares (`linkReader`),
   `addressesOfIds`, topic lists (`resolveIds`), Folder contents and
-  `conversationsOf` still drop an id held by two forms. A To-do's only link is
+  `conversationsOf` still drop an id held by two forms, and a mention of one
+  form (`mentionedInOf`, an object's mention rows) is not yet a mention of the
+  others. A To-do's only link is
   `/o/<naddr>`, which these do not read.
 
 ## 0.126.0 — 2026-12-02

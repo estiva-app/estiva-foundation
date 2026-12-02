@@ -159,8 +159,8 @@ export function isAbout(event: Tagged, address: FileAddresses): boolean {
   return anchorIdsOf(event).some((id) => namesById(id, forms[0]))
 }
 
-/** Whether a tag naming a file by its id (`O`, `o`) names the file at `address`. */
-const namesById = (id: string, address: string) => fileIdOf(address) === id
+/** Whether a tag naming a file by its id (`O`, `o`) names the file at `address`; no address names nothing. */
+const namesById = (id: string, address: string | undefined) => address !== undefined && fileIdOf(address) === id
 
 /**
  * Is the event a **comment** on the address: a root whose thread is about it
