@@ -145,6 +145,20 @@ describe('a read answered from the copy', () => {
   it('never answers an open read (`text`) from the copy', () => {
     assert.equal(answerFromCopy(copy([PLAN], []), [{ ...LIST, text: true }]), null)
   })
+
+  it('keeps an open read (`text`) for an app that asks it by `held`, on the next page load, with its text change (SPD-5)', async () => {
+    const OPEN = { kinds: [30850], '#d': ['plan'], fields: 'newest', text: true }
+    const first = await pageLoad()
+    first.absorb([OPEN], [PLAN, RENAMED])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    assert.deepEqual(newestFirst(reload.held(OPEN) ?? []), newestFirst([PLAN, RENAMED]))
+    assert.equal(answerFromCopy(reload, [OPEN]), null)
+    // negative control: the list read without its text was never asked, and is not answered by the open read's
+    assert.equal(reload.held({ kinds: [30850], '#d': ['plan'], fields: 'newest' }), null)
+  })
 })
 
 /**
@@ -182,6 +196,28 @@ describe('a list read paged to its end', () => {
     first.close()
 
     const reload = await smallPageLoad()
+    assert.equal(answerFromCopy(reload, [EVERY]), null)
+  })
+
+  it('one page of the relay’s whole limit that came back short is the whole list, asked again either way', async () => {
+    const first = await smallPageLoad()
+    first.absorb([PAGE], [PLAN, RENAMED])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.deepEqual(answerFromCopy(reload, [PAGE]), newestFirst([PLAN, RENAMED]))
+    assert.deepEqual(answerFromCopy(reload, [EVERY]), newestFirst([PLAN, RENAMED]))
+  })
+
+  it('negative control: a page the relay filled may be cut, and is not answered', async () => {
+    const first = await smallPageLoad()
+    first.absorb([PAGE], [THIRD, ROADMAP])
+    await first.flush()
+    first.close()
+
+    const reload = await smallPageLoad()
+    assert.equal(answerFromCopy(reload, [PAGE]), null)
     assert.equal(answerFromCopy(reload, [EVERY]), null)
   })
 

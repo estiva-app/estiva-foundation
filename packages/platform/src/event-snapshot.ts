@@ -277,9 +277,13 @@ function answerable(filter: SnapshotFilter): boolean {
   )
 }
 
-/** A list read's question about first records: the filter without `fields` and `limit`. */
+/**
+ * A list read's question about first records: the filter without `fields`, `limit` and `text`. An open read
+ * (`text`, §6.13) picks the same first records and brings their current text too; it is remembered under its own key,
+ * and `answerFromCopy` still never answers it: an app that draws it from the copy asks `held` (SPD-5, Ship).
+ */
 function listRoots(filter: SnapshotFilter): SnapshotFilter {
-  const { fields: _fields, limit: _limit, ...rest } = filter
+  const { fields: _fields, limit: _limit, text: _text, ...rest } = filter
   return rest
 }
 
@@ -509,6 +513,17 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
   }
 
+  /**
+   * A list read asked a page of the relay's whole limit is the list itself: its answer short of the limit is the whole
+   * list (`rememberList` keeps none that is not), and asked again so it is answered by the list kept (SPD-5: a reader
+   * paging every read, as `queryAll` does, asks each list this way).
+   */
+  function pageAsWhole(filter: SnapshotFilter): SnapshotFilter {
+    if (typeof filter.limit !== 'number' || filter.limit < relayMaxLimit || filter.until !== undefined) return filter
+    const { limit: _limit, ...whole } = filter
+    return whole
+  }
+
   /** Answers taken in before the stored copy was read: applied over it, never under it. */
   const early: [SnapshotFilter[], SignedEvent[]][] = []
   /** Whole lists taken in before the stored copy was read, as `early`. */
@@ -603,7 +618,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * whole page of first records may be cut, so it is not remembered.
    */
   function rememberList(filter: SnapshotFilter, answer: SignedEvent[]) {
-    const key = snapshotListKey(filter)
+    const key = snapshotListKey(pageAsWhole(filter))
     if (key === null) return
     const roots = answer.filter(snapshotMatcher(listRoots(filter)))
     if (roots.length >= relayMaxLimit) {
@@ -884,7 +899,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     },
     held(filter) {
       if (filter.fields !== undefined) {
-        const key = snapshotListKey(filter)
+        const key = snapshotListKey(pageAsWhole(filter))
         return key === null ? null : (heldList(key) ?? heldFromNeighbours(filter, key))
       }
       if (!answerable(filter)) return null
