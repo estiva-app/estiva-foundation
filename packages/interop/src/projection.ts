@@ -3966,7 +3966,8 @@ export interface ForeignObject {
   /**
    * Every form the file has had, its current one (`address`) first, when it converted (§6.15): what was said on any
    * of them is its conversation, so a reader that keeps a comment by its address keeps one on any of these. Absent
-   * for a file that never converted.
+   * for a file that never converted. Who wrote the file is the "Written by" meta (its first form's author), never
+   * `forms[0]`, which is the form it is now.
    */
   forms?: string[]
   /**
