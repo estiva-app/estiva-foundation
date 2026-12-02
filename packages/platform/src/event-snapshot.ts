@@ -146,6 +146,12 @@ export interface EventSnapshot {
   /** Take in the relay's answer to these filters: add what it sent, drop what it no longer has. */
   absorb(filters: SnapshotFilter[], events: SignedEvent[]): void
   /**
+   * Take in a list read (`fields`) its reader paged to the end with `until`: `events` are every page's answer
+   * together, and the copy then answers the list without `limit` or `until` with them, however long it is. Its
+   * pages are still taken in by `absorb` as they come; this only says they were the whole list.
+   */
+  keepWholeList(filter: SnapshotFilter, events: SignedEvent[]): void
+  /**
    * The held events a filter matches, `limit` aside: what a catch-up tells the
    * relay the copy holds. For a list read, its last answer's events, and `limit`
    * counts: `null` for one whose `limit` could cut it ({@link snapshotListKey}),
@@ -271,9 +277,13 @@ function answerable(filter: SnapshotFilter): boolean {
   )
 }
 
-/** A list read's question about first records: the filter without `fields` and `limit`. */
+/**
+ * A list read's question about first records: the filter without `fields`, `limit` and `text`. An open read
+ * (`text`, §6.13) picks the same first records and brings their current text too; it is remembered under its own key,
+ * and `answerFromCopy` still never answers it: an app that draws it from the copy asks `held` (SPD-5, Ship).
+ */
 function listRoots(filter: SnapshotFilter): SnapshotFilter {
-  const { fields: _fields, limit: _limit, ...rest } = filter
+  const { fields: _fields, limit: _limit, text: _text, ...rest } = filter
   return rest
 }
 
@@ -503,8 +513,11 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
   }
 
+
   /** Answers taken in before the stored copy was read: applied over it, never under it. */
   const early: [SnapshotFilter[], SignedEvent[]][] = []
+  /** Whole lists taken in before the stored copy was read, as `early`. */
+  const earlyWhole: [SnapshotFilter, SignedEvent[]][] = []
   let loaded = false
 
   const ready = (async () => {
@@ -525,7 +538,31 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
     loaded = true
     for (const [asked, answer] of early.splice(0)) take(asked, answer)
+    for (const [filter, answer] of earlyWhole.splice(0)) takeWholeList(filter, answer)
   })()
+
+  /**
+   * A list read its reader paged to the end, every page's answer together: held as the one answer to the list with
+   * no `limit` or `until`, however many first records it has. One page of the relay's whole limit may be cut, so
+   * `rememberList` keeps none that long; a reader that stepped `until` back until the list ended knows it is not.
+   */
+  function takeWholeList(filter: SnapshotFilter, answer: SignedEvent[]) {
+    if (closed) return
+    const { limit: _limit, until: _until, ...asked } = filter
+    const key = snapshotListKey(asked)
+    if (key === null) return
+    const seenAt = now()
+    for (const event of answer) hold({ event, seenAt }, true)
+    const roots = answer.filter(snapshotMatcher(listRoots(asked)))
+    const ids = new Set(roots.map((event) => event.id))
+    const addresses = new Set(roots.map(replaceableKey).filter((a): a is string => a !== null))
+    for (const event of answer) {
+      if (event.tags.some((tag) => tag[0] === 'a' && tag[1] !== undefined && addresses.has(tag[1]))) ids.add(event.id)
+    }
+    setList(key, ids)
+    trim()
+    schedule()
+  }
 
   function take(asked: SnapshotFilter[], answer: SignedEvent[]) {
     if (closed) return
@@ -844,6 +881,11 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       if (closed) return
       if (!loaded) early.push([asked, answer])
       else take(asked, answer)
+    },
+    keepWholeList(filter, answer) {
+      if (closed) return
+      if (!loaded) earlyWhole.push([filter, answer])
+      else takeWholeList(filter, answer)
     },
     held(filter) {
       if (filter.fields !== undefined) {
