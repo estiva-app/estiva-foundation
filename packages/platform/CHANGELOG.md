@@ -1,5 +1,23 @@
 # @estiva-app/platform
 
+## 0.18.0
+
+A copy that answers a list read paged to its end, so Ship can draw every
+screen from it (SPD-5). Nothing changes on the wire.
+
+- `snapshot.keepWholeList(filter, events)`: a list read (`fields`) whose
+  reader stepped `until` back until the list ended, every page's answer
+  together. It is kept as the one answer to the list with no `limit` or
+  `until`, however many first records it has; one page of the relay's whole
+  limit may be cut, so the copy never takes a single page for the whole list.
+  A file the next whole list leaves out (deleted) is gone from its answer.
+- A list read asked with the relay's whole limit and no `until` whose answer
+  came back short is the whole list, and answers that list asked without a
+  limit too.
+- An open read (a list read with `text`) is kept under its own filter, for an
+  app that asks it with `snapshot.held`. `answerFromCopy` still never answers
+  one: Peek writes on the text it opens.
+
 ## 0.17.1
 
 `TimesCopy.reload({ device })`: a new page load, as `CaughtUpAt.reload` makes
