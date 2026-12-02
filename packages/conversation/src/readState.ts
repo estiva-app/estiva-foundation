@@ -241,8 +241,10 @@ export function fileReadMarkers(address: string, at: number): Record<string, num
 export function streamMarkerOf(merged: Readonly<Record<string, number>>, stream: string): number | undefined {
   const own = merged[stream]
   if (ADDRESS_RE.test(stream)) {
+    // Read by its id, a file's read under any form it has had counts (§6.15, ATO-4): the To-do it was before it became
+    // this issue, read under the To-do's address, is the issue read.
     const byId = fileIdContext(fileIdOf(stream))
-    return byId === undefined ? own : later(own, merged[byId])
+    return byId === undefined ? own : later(own, streamMarkerOf(merged, byId))
   }
   if (!stream.startsWith(FILE_ID_PREFIX)) return own
   const id = stream.slice(FILE_ID_PREFIX.length)
