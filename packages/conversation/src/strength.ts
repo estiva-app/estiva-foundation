@@ -122,12 +122,27 @@ export function isCrossedComment(event: Tagged): boolean {
  * root and `O` disagree for this file, so under it it is nothing, not even a
  * mention (§6.4).
  */
-export function isCrossedCommentOn(event: Tagged, address: string): boolean {
+export function isCrossedCommentOn(event: Tagged, address: FileAddresses): boolean {
   if (event.kind !== KIND_COMMENT) return false
   if (crossed(event)) return true
   const roots = anchorsOf(event)
-  return roots.length > 0 && !roots.includes(address) && values(event, 'O').some((id) => namesById(id, address))
+  const forms = formsOf(address)
+  return roots.length > 0 && !roots.some((root) => forms.includes(root)) && values(event, 'O').some((id) => namesById(id, forms[0]))
 }
+
+/**
+ * A file, as the rules below take it: one address, or every form it has had
+ * (SPEC §6.15), current first. A comment, a change, a read marker or a link
+ * on the address of any form is about that file, so a comment on a To-do
+ * stays under the issue it became. The caller names the forms (interop's
+ * `formsIn`, which checks they share the file's id and team); a lone address
+ * is a file with one form, read exactly as before.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back.md
+ */
+export type FileAddresses = string | readonly string[]
+
+const formsOf = (address: FileAddresses): readonly string[] => (typeof address === 'string' ? [address] : address)
 
 /**
  * Whether a `kind:1111`'s thread is about the file at `address`: by its
@@ -136,15 +151,16 @@ export function isCrossedCommentOn(event: Tagged, address: string): boolean {
  * carries neither `A` nor `a` (§6.4). A root or a reply alike;
  * {@link isCommentOn} adds the root test.
  */
-export function isAbout(event: Tagged, address: string): boolean {
+export function isAbout(event: Tagged, address: FileAddresses): boolean {
   const roots = anchorsOf(event)
-  if (roots.length > 0) return roots.includes(address)
+  const forms = formsOf(address)
+  if (roots.length > 0) return roots.some((root) => forms.includes(root))
   // No root: neither `A` nor `a`, or an ignored comment, whose `O`s are none.
-  return anchorIdsOf(event).some((id) => namesById(id, address))
+  return anchorIdsOf(event).some((id) => namesById(id, forms[0]))
 }
 
-/** Whether a tag naming a file by its id (`O`, `o`) names the file at `address`. */
-const namesById = (id: string, address: string) => fileIdOf(address) === id
+/** Whether a tag naming a file by its id (`O`, `o`) names the file at `address`; no address names nothing. */
+const namesById = (id: string, address: string | undefined) => address !== undefined && fileIdOf(address) === id
 
 /**
  * Is the event a **comment** on the address: a root whose thread is about it
@@ -160,11 +176,12 @@ const namesById = (id: string, address: string) => fileIdOf(address) === id
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/early-shapes-are-migrated-or-deleted.md
  */
-export function isCommentOn(event: Readable, address: string, declaredKinds: readonly number[] = [KIND_COMMENT]): boolean {
+export function isCommentOn(event: Readable, address: FileAddresses, declaredKinds: readonly number[] = [KIND_COMMENT]): boolean {
   if (isReply(event)) return false
   if (event.kind === KIND_COMMENT) return isAbout(event, address)
   if (!declaredKinds.includes(event.kind)) return false
-  return event.tags.some((t) => t[0] === 'a' && t[1] === address) && !namedInBody(event.content).has(address)
+  const named = namedInBody(event.content)
+  return formsOf(address).some((form) => event.tags.some((t) => t[0] === 'a' && t[1] === form) && !named.has(form))
 }
 
 /**
@@ -173,11 +190,13 @@ export function isCommentOn(event: Readable, address: string, declaredKinds: rea
  * and `O` disagree names nothing: it is ignored under every file (§6.4), and
  * one whose `O` has this file's id under another address is about that one.
  */
-export function referencesAddress(event: Readable, address: string): boolean {
+export function referencesAddress(event: Readable, address: FileAddresses): boolean {
   if (isCrossedCommentOn(event, address)) return false
-  if (event.tags.some((t) => (t[0] === 'a' || t[0] === 'A') && t[1] === address)) return true
-  if (event.tags.some((t) => (t[0] === 'o' || t[0] === 'O') && typeof t[1] === 'string' && namesById(t[1], address))) return true
-  return namedInBody(event.content).has(address)
+  const forms = formsOf(address)
+  if (event.tags.some((t) => (t[0] === 'a' || t[0] === 'A') && forms.includes(t[1]))) return true
+  if (event.tags.some((t) => (t[0] === 'o' || t[0] === 'O') && typeof t[1] === 'string' && namesById(t[1], forms[0]))) return true
+  const named = namedInBody(event.content)
+  return forms.some((form) => named.has(form))
 }
 
 /**
@@ -188,7 +207,7 @@ export function referencesAddress(event: Readable, address: string): boolean {
  * For a whole thread — which attaches as a mention when any message in it
  * names the address — see {@link threadStrength}.
  */
-export function strengthOn(event: Readable, address: string): Strength | null {
+export function strengthOn(event: Readable, address: FileAddresses): Strength | null {
   if (isReply(event)) return null
   if (isCommentOn(event, address)) return 'comment'
   return referencesAddress(event, address) ? 'mention' : null
@@ -205,7 +224,7 @@ export function strengthOn(event: Readable, address: string): Strength | null {
  * read; the thread can then only be a mention, since only the root decides
  * the comment.
  */
-export function threadStrength(root: Readable | undefined, replies: readonly Readable[], address: string): Strength | null {
+export function threadStrength(root: Readable | undefined, replies: readonly Readable[], address: FileAddresses): Strength | null {
   if (root && isCommentOn(root, address)) return 'comment'
   const all = root ? [root, ...replies] : replies
   return all.some((event) => referencesAddress(event, address)) ? 'mention' : null

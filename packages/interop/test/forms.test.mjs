@@ -12,6 +12,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
+import { encodeNaddr } from '@estiva-app/protocol'
 
 const { filesOf, historyOf, openFile, projectEvents, resolveManifest } = interop
 // Called through the module, so a build without it fails this file's other tests on their assertions.
@@ -264,5 +265,81 @@ describe('projectEvents over a converted file', () => {
     const events = [project, ...turnedBack]
     const resolved = await resolvedOver(events)
     assert.deepEqual(projectEvents(events, () => resolved).map((o) => o.address), [PROJECT])
+  })
+})
+
+describe('a link to a converted file opens what it is now, with every comment (ATO-4)', () => {
+  // Peek's shape: one app claims issues and highlights, so a link to either form has a manifest.
+  const manifest = event({
+    kind: 31990,
+    pubkey: APP,
+    tags: [['d', 'tracker'], ['k', '30851'], ['k', '30852']],
+    content: JSON.stringify({
+      name: 'Tracker',
+      records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value', order: ['ts', 'created_at', 'id'], rule: 'last-write-wins-per-field' },
+      projections: {
+        30851: { widget: 'row', noun: 'Issue', slots: { title: { tag: 'title', fold: 'title' } } },
+        30852: { widget: 'row', noun: 'Highlight', slots: { title: { tag: 'title', fold: 'title' } } },
+      },
+      actions: [],
+    }),
+  })
+  const naddrOf = (address) => {
+    const [kind, pubkey, identifier] = address.split(':')
+    return encodeNaddr({ kind: Number(kind), pubkey, identifier, relays: [] })
+  }
+  const onIssue = event({ kind: 1111, content: 'Started on it.', tags: [['A', ISSUE], ['K', '30851'], ['P', ME], ['O', X], ['a', ISSUE], ['k', '30851'], ['o', X], ['h', TEAM]] })
+  const open = (address, events) => interop.resolveForeignObject(naddrOf(address), relayOver([manifest, ...events]).query, async () => new Map())
+
+  test("the To-do's old link opens the issue, with the comment made on the To-do under it", async () => {
+    const object = await open(TODO, [project, ...asIssue, comment])
+    assert.equal(object?.address, ISSUE)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
+  })
+
+  test("the issue's own link reads the To-do's comment too", async () => {
+    const object = await open(ISSUE, [project, ...asIssue, comment, onIssue])
+    assert.equal(object?.address, ISSUE)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.', 'Started on it.'])
+  })
+
+  test('turned back, the same link opens the To-do with what was said on the issue', async () => {
+    const object = await open(ISSUE, [project, ...turnedBack, comment, onIssue])
+    assert.equal(object?.address, TODO)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.', 'Started on it.'])
+  })
+
+  test("a card for the To-do's old link, read beside another file's, names the issue", async () => {
+    const other = event({ kind: 30851, tags: [['d', P], ['h', TEAM], ['title', 'Another issue']] })
+    const cards = await interop.resolveForeignObjects([naddrOf(TODO), naddrOf(`30851:${ME}:${P}`)], relayOver([manifest, ...asIssue, comment, other]).query, async () => new Map())
+    assert.equal(cards[naddrOf(TODO)]?.address, ISSUE)
+    assert.equal(cards[naddrOf(TODO)]?.slots.title?.value, 'Show the empty state on Issues')
+    assert.equal(cards[naddrOf(`30851:${ME}:${P}`)]?.address, `30851:${ME}:${P}`)
+  })
+
+  test('a form no convert ever named is ignored: the To-do opens as itself, with only its own conversation', async () => {
+    const orphan = event({ kind: 30851, tags: [['d', X], ['h', TEAM]] })
+    const onOrphan = event({ kind: 1111, content: 'On a form nobody chose.', tags: [['A', ISSUE], ['K', '30851'], ['P', ME], ['O', X], ['a', ISSUE], ['k', '30851'], ['o', X], ['h', TEAM]] })
+    const object = await open(TODO, [project, todo, about, comment, orphan, onOrphan])
+    assert.equal(object?.address, TODO)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
+  })
+
+  test('a file first written as an issue and made a To-do by someone else says who wrote it first', async () => {
+    const Y = '5e0c2b7a-1f3d-4c8e-9a6b-2d4f6a8c0e1f'
+    const first = event({ kind: 30851, tags: [['d', Y], ['h', TEAM], ['title', 'Started as an issue']] })
+    const theirs = event({ kind: 30852, pubkey: KAT, tags: [['d', Y], ['k', 'osnova.highlight'], ['h', TEAM]] })
+    const made = event({ kind: 1851, pubkey: KAT, tags: [['a', `30851:${ME}:${Y}`], ['O', Y], ['K', 'osnova.issue'], ['set', 'form', `30852:${KAT}:${Y}`, first.id], ['set', 'word', 'todo', first.id], ['h', TEAM]] })
+    const object = await open(`30851:${ME}:${Y}`, [first, theirs, made])
+    assert.equal(object?.address, `30852:${KAT}:${Y}`)
+    assert.equal(object.meta.find((m) => m.label === 'Written by')?.value, ME)
+  })
+
+  test('a file that never converted opens as before, in one read of its id', async () => {
+    const relay = relayOver([manifest, project, todo, about, comment])
+    const object = await interop.resolveForeignObject(naddrOf(TODO), relay.query, async () => new Map())
+    assert.equal(object?.address, TODO)
+    assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
+    assert.equal(relay.asked.filter((f) => f['#d']?.includes(X)).length, 1)
   })
 })

@@ -14,7 +14,7 @@
  */
 import { decodeNevent, encodeNaddr, encodeNevent, pointerToAddress, referenceToPointer, type AddressPointer, type EventPointer } from '@estiva-app/protocol'
 import { parseProfile, type FileTimes, type Profile, type SignedEvent } from '@estiva-app/protocol'
-import { FILE_KINDS, MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, changeTypeTags, fileIdFormOf } from '@estiva-app/protocol'
+import { FILE_KINDS, MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, changeTypeTags, fileIdFormOf, fileIdOf, isFileId } from '@estiva-app/protocol'
 import {
   attachmentsInDocument,
   BLOCK_DOCUMENT_FORMAT,
@@ -3059,11 +3059,13 @@ function settingsOf(change: SignedEvent, rule: RecordsRule): { field: string; va
  * the **first** target tag, as `archiveOf` reads it. Empty when the app declares
  * no change events — `foldRuleOf`'s substitute is never asked for.
  */
-function foldOf(events: SignedEvent[], address: string, manifest: Manifest, root: SignedEvent | undefined) {
+function foldOf(events: SignedEvent[], address: string, manifest: Manifest, root: SignedEvent | undefined, forms?: readonly string[]) {
   const records = foldRuleOf(manifest)
+  // A converted file's changes are on every form it has had (§6.15): the convert itself is on the form it left.
+  const targets = new Set(forms ?? [address])
   return foldChanges(
     manifest.records
-      ? events.filter((e) => e.kind === records.changeKind && tagValue(e, records.targetTag) === address)
+      ? events.filter((e) => e.kind === records.changeKind && targets.has(tagValue(e, records.targetTag) ?? ''))
       : [],
     records,
     root,
@@ -4423,12 +4425,14 @@ export async function resolveForeignObject(
    */
   cache?: ProjectionCache,
   options: ArchiveReadOptions = {},
+  /** The file's forms, current first, once a first read found it converted (§6.15); callers leave it out. */
+  forms?: readonly string[],
 ): Promise<ForeignObject | null> {
   const pointer = addressPointerOf(naddr)
   if (!pointer) return null
   const resolved = await resolveManifest(pointer, query, cache)
   if (!resolved) return null
-  const plan = planObject(naddr, pointer, resolved, depth)
+  const plan = planObject(naddr, pointer, resolved, depth, forms)
   if (!plan) return null
 
   // Beside the object's own read, not after it: the sweep is cached, and cold
@@ -4442,6 +4446,14 @@ export async function resolveForeignObject(
       ? folderFilesOf(pointer.identifier, query, lookupPeople, cache)
       : undefined,
   ])
+  // A file that changed type opens as what it is now, by the address of any form it has had (§6.15), with the
+  // conversation of every form: read again as its current form, naming them all. Only a converted file pays for it.
+  const converted = forms ? undefined : formsOfOpened(plan.address, opened)
+  if (converted) {
+    const [kind, pubkey, ...d] = converted[0].split(':')
+    const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays: pointer.relays ?? [] })
+    return resolveForeignObject(current, query, lookupPeople, depth, cache, options, converted)
+  }
   const answered = [...read, ...opened]
   const followUp = childChangeFilters(plan, answered)
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : []
@@ -4634,6 +4646,21 @@ export async function resolveForeignObjects(
     // Opened without its text: what it says was not read, as a list read's (APP-11).
     results[reference] = options.withoutText && plan.opened ? textUnread([object])[0]! : object
   }
+  // A file that changed type is what it is now, by the address of any form it had (§6.15): each one is read again
+  // as its current form, with every form's conversation, as resolveForeignObject reads it. Only a converted file pays.
+  const converted = plans.flatMap(({ reference, plan }) => {
+    const forms = formsOfOpened(plan.address, opened)
+    return forms ? [{ reference, forms, relays: plan.pointer.relays ?? [] }] : []
+  })
+  await Promise.all(
+    converted.map(async ({ reference, forms, relays }) => {
+      const [kind, pubkey, ...d] = forms[0].split(':')
+      const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays })
+      const object = await resolveForeignObject(current, query, lookupPeople, 0, cache, options, forms)
+      // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
+      results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
+    }),
+  )
   return results
 }
 
@@ -5658,6 +5685,52 @@ interface ObjectPlan {
   /** Its root and every change: how a kind the open read does not take is read. */
   history: Record<string, unknown>[]
   openUrl?: string
+  /** Every form the file has had, its current one first, when it converted (§6.15): its conversation is on all of them. */
+  forms?: readonly string[]
+}
+
+const KIND_PROJECT_FILE = 30850
+/** The kinds a file's form may be: every file kind but a project's, which takes no other form (§6.15). */
+const FORM_KINDS_OF_FILES = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT_FILE)
+
+/**
+ * The forms of the opened file at `address`, its current one first, when the
+ * open read's answer holds more than one (§6.15); `undefined` for a file with
+ * one form, which is every file that never converted.
+ */
+function formsOfOpened(address: string, opened: readonly SignedEvent[]): string[] | undefined {
+  // `fileIdFormOf` answers the four base types only, and a To-do is a `30852`.
+  const id = FORM_KINDS_OF_FILES.includes(Number(address.split(':', 1)[0])) ? fileIdOf(address) : undefined
+  if (!id || !isFileId(id)) return undefined
+  // A form counts once a `form` change names it, or leaves it; a first record none names is ignored by readers (§6.15).
+  const named = new Set<string>()
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
+    if (form === undefined || fileIdOf(form) !== id) continue
+    named.add(form)
+    const left = tagValue(e, 'a')
+    if (left) named.add(left)
+  }
+  if (named.size === 0) return undefined
+  const roots = new Map<string, SignedEvent>()
+  for (const e of opened) {
+    const at = `${e.kind}:${e.pubkey}:${id}`
+    if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue(e, 'd') === id && named.has(at)) roots.set(at, e)
+  }
+  if (roots.size < 2 || !roots.has(address)) return undefined
+  const forms = formsIn(roots, opened)
+  const all = forms.formsOf(address).map((root) => `${root.kind}:${root.pubkey}:${id}`)
+  const current = forms.fileOf(address)
+  if (all.length < 2 || !current) return undefined
+  return [current, ...all.filter((form) => form !== current)]
+}
+
+/** The first record of a converted file's earliest form: who created the file (§11.8). */
+function firstFormOf(events: readonly SignedEvent[], forms: readonly string[]): SignedEvent | undefined {
+  const wanted = new Set(forms)
+  return events
+    .filter((e) => FORM_KINDS_OF_FILES.includes(e.kind) && wanted.has(`${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}`))
+    .sort((x, y) => x.created_at - y.created_at || (x.id < y.id ? -1 : 1))[0]
 }
 
 /** Null when the owning app has no projection for the kind. */
@@ -5666,6 +5739,7 @@ function planObject(
   pointer: AddressPointer,
   resolved: ResolvedManifest,
   depth: number,
+  forms?: readonly string[],
 ): ObjectPlan | null {
   const { manifest } = resolved
   const address = pointerToAddress(pointer)
@@ -5706,12 +5780,13 @@ function planObject(
   const opened = FILE_KINDS.includes(pointer.kind)
   const filters = [
     ...(opened ? [] : history),
-    { kinds: commentKinds, '#a': [address], limit: CONVERSATION_LIMIT },
+    // A converted file's conversation is on every form it has had (§6.15): a comment on the To-do is the issue's.
+    { kinds: commentKinds, '#a': forms ? [...forms] : [address], limit: CONVERSATION_LIMIT },
     ...(childFilter ? [childFilter.filter] : []),
     ...(childFilter?.movedIn ? [childFilter.movedIn] : []),
   ]
   const childrenOpened = !!childFilter && FILE_KINDS.includes(childFilter.kind)
-  return { naddr, pointer, address, resolved, projection, records, commentKinds, childFilter, filters, opened, childrenOpened, history, openUrl }
+  return { naddr, pointer, address, resolved, projection, records, commentKinds, childFilter, filters, opened, childrenOpened, history, openUrl, ...(forms ? { forms } : {}) }
 }
 
 /**
@@ -5735,9 +5810,18 @@ async function openedEvents(plans: readonly ObjectPlan[], query: QueryFn, text =
   }
   const filters: Record<string, unknown>[] = []
   for (const { kind, pubkey, identifiers } of groups.values()) {
-    for (let start = 0; start < identifiers.length; start += RELAY_PAGE_CEILING) {
-      const chunk = identifiers.slice(start, start + RELAY_PAGE_CEILING)
-      filters.push({ fields: 'newest', kinds: [kind], authors: [pubkey], '#d': chunk, limit: chunk.length, ...(text ? { text: true } : {}) })
+    // A file that changed type has a first record of each form it has had, by one id (§6.15): read them all, by
+    // `#d` alone as openFile does, so the answer says which is current. A project takes no other form. A page
+    // holds every form of each id it asks, so it asks fewer ids, and its limit stays within the relay's page.
+    const forms = kind !== KIND_PROJECT_FILE && identifiers.every(isFileId) ? FORM_KINDS_OF_FILES : undefined
+    const page = forms ? Math.floor(RELAY_PAGE_CEILING / forms.length) : RELAY_PAGE_CEILING
+    for (let start = 0; start < identifiers.length; start += page) {
+      const chunk = identifiers.slice(start, start + page)
+      filters.push(
+        forms
+          ? { fields: 'newest', kinds: forms, '#d': chunk, limit: chunk.length * forms.length, ...(text ? { text: true } : {}) }
+          : { fields: 'newest', kinds: [kind], authors: [pubkey], '#d': chunk, limit: chunk.length, ...(text ? { text: true } : {}) },
+      )
     }
   }
   const answered = await queryChunked(filters, query)
@@ -5841,7 +5925,7 @@ function assembleObject(
   // A named-type file of any type but a highlight has no reading here (SPEC §6.1, THEJ-1).
   if (!readsAsItsType(root)) return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true }
 
-  const folded = foldOf(events, address, manifest, root)
+  const folded = foldOf(events, address, manifest, root, plan.forms)
 
   /*
     Matched on the comment filter's own criteria — the kind **and** the `a` tag.
@@ -5859,7 +5943,7 @@ function assembleObject(
     `isCommentOn` (`@estiva-app/conversation`) for the per-kind rule.
   */
   const comments = events
-    .filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, address, commentKinds))
+    .filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds))
     .sort(byOrder)
     .map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }))
 
@@ -5874,6 +5958,11 @@ function assembleObject(
     comments,
     archived: archiveOf(events, address, archiveRuleOf(manifest), root),
   })
+  // Who wrote a converted file is its first form's author (§6.15, §11.8), never whoever wrote the form it shows now.
+  const firstForm = plan.forms && firstFormOf(events, plan.forms)
+  if (firstForm && firstForm.pubkey !== root.pubkey) {
+    object.meta = object.meta.map((m) => (m.label === 'Written by' ? { ...m, value: firstForm.pubkey } : m))
+  }
   /*
     The `list` slot — PRO-7.
 

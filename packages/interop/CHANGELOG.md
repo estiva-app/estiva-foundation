@@ -6,6 +6,31 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.127.0 — 2026-12-02
+
+**Manifest: no change to what a manifest may declare or how it is read. A link
+to a converted file opens what it is now, with every form's conversation**
+(ATO-4; SPEC §6.15 "Reading a converted file"). Needs
+`@estiva-app/conversation` 0.53.0, whose rules take a file's forms.
+
+- `resolveForeignObject` and `resolveForeignObjects` open a file by the
+  address of any form it has had as its current form: the To-do's `/o/` link
+  draws the issue it became, and turned back, the issue's link draws the
+  To-do. Its comments are read on every form (`#a` on each) and its changes
+  folded across them, so a comment made on the To-do is under the issue and
+  the convert's own title and status show. A file that never converted reads
+  as before, in the same one read; a converted one is read a second time, as
+  its current form.
+- The open read asks for a file's id across the kinds a form can be (`#d`
+  alone, as `openFile` does), not one kind and author, so its answer says
+  whether the file converted. A project's is unchanged.
+- Not yet: link paths whose word no manifest declares (`linkReader`),
+  `addressesOfIds`, topic lists (`resolveIds`), Folder contents and
+  `conversationsOf` still drop an id held by two forms, and a mention of one
+  form (`mentionedInOf`, an object's mention rows) is not yet a mention of the
+  others. A To-do's only link is
+  `/o/<naddr>`, which these do not read.
+
 ## 0.126.0 — 2026-12-02
 
 **Manifest: no change to what a manifest may declare or how it is read. A file
