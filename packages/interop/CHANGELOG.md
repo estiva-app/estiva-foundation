@@ -6,6 +6,15 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.128.0 — 2026-12-02
+
+**Manifest: no change.** A `ForeignObject` resolved as a converted file carries
+`forms`: every form's address, its current one (`address`) first (§6.15,
+ATO-4). An app that keeps a comment by its file's address (Peek's conversation,
+Leaf's comments) passes them to `@estiva-app/conversation`'s `isCommentOn` /
+`isAbout`, which take a list since 0.53.0, and so keeps what was said on the
+To-do an issue was converted from. Absent for a file that never converted.
+
 ## 0.127.0 — 2026-12-02
 
 **Manifest: no change to what a manifest may declare or how it is read. A link

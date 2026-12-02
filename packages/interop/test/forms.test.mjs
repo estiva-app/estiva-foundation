@@ -295,6 +295,8 @@ describe('a link to a converted file opens what it is now, with every comment (A
     const object = await open(TODO, [project, ...asIssue, comment])
     assert.equal(object?.address, ISSUE)
     assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
+    // Its forms, current first: an app that keeps a comment by its address keeps the To-do's (Peek, Leaf).
+    assert.deepEqual(object.forms, [ISSUE, TODO])
   })
 
   test("the issue's own link reads the To-do's comment too", async () => {
@@ -306,6 +308,7 @@ describe('a link to a converted file opens what it is now, with every comment (A
   test('turned back, the same link opens the To-do with what was said on the issue', async () => {
     const object = await open(ISSUE, [project, ...turnedBack, comment, onIssue])
     assert.equal(object?.address, TODO)
+    assert.deepEqual(object.forms, [TODO, ISSUE])
     assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.', 'Started on it.'])
   })
 
@@ -313,6 +316,7 @@ describe('a link to a converted file opens what it is now, with every comment (A
     const other = event({ kind: 30851, tags: [['d', P], ['h', TEAM], ['title', 'Another issue']] })
     const cards = await interop.resolveForeignObjects([naddrOf(TODO), naddrOf(`30851:${ME}:${P}`)], relayOver([manifest, ...asIssue, comment, other]).query, async () => new Map())
     assert.equal(cards[naddrOf(TODO)]?.address, ISSUE)
+    assert.deepEqual(cards[naddrOf(TODO)]?.forms, [ISSUE, TODO])
     assert.equal(cards[naddrOf(TODO)]?.slots.title?.value, 'Show the empty state on Issues')
     assert.equal(cards[naddrOf(`30851:${ME}:${P}`)]?.address, `30851:${ME}:${P}`)
   })
@@ -339,6 +343,7 @@ describe('a link to a converted file opens what it is now, with every comment (A
     const relay = relayOver([manifest, project, todo, about, comment])
     const object = await interop.resolveForeignObject(naddrOf(TODO), relay.query, async () => new Map())
     assert.equal(object?.address, TODO)
+    assert.equal(object.forms, undefined)
     assert.deepEqual(object.comments.map((c) => c.body), ['Do this before the release.'])
     assert.equal(relay.asked.filter((f) => f['#d']?.includes(X)).length, 1)
   })
