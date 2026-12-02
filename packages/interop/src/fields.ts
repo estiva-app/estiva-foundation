@@ -25,12 +25,15 @@
 import {
   BASE_TYPE_OF_KIND,
   CONTENT_FORMAT_TAG,
+  FILE_KINDS,
+  isFileId,
   mergeTexts,
   type MergeAsk,
   type MergeText,
   type SignedEvent,
   type UnsignedEvent,
 } from '@estiva-app/protocol'
+import { formsIn } from './forms.js'
 import { SUMMARY_FIELD, inTargetFolder, stageTagOf, targetFolders, type QueryFn, type Stage } from './projection.js'
 
 /** The change event every Estiva app writes (SPEC §6.2). */
@@ -65,8 +68,10 @@ export interface CurrentField {
  * them, all with its id.
  */
 export interface FileChange {
-  /** The file changed, `<kind>:<pubkey>:<d>`. */
+  /** The file changed, `<kind>:<pubkey>:<d>`: its current form's address, whichever form the change was written on (§6.15). */
   address: string
+  /** The form the change was written on, its `a`: another than `address` when the file has converted since. */
+  form: string
   /** The change's id. */
   id: string
   /** Who made it. */
@@ -87,9 +92,12 @@ export interface FileChange {
 
 /** A file read by its fields. */
 export interface FileFields {
+  /** The file's current form: the first record its `form` field names, else its first (§6.15). */
   root: SignedEvent
-  /** `<kind>:<pubkey>:<d>`. */
+  /** `<kind>:<pubkey>:<d>` of the current form. */
   address: string
+  /** Every form of the file the read held, its first form first; `[root]` for a file that never converted. */
+  forms: SignedEvent[]
   /** Each field's current change. The text is here only when the file was opened with it. */
   fields: Record<string, CurrentField>
   /** The root and each current change, as signed — what a fold of every change would read the same. */
@@ -176,10 +184,14 @@ function countedSets(event: SignedEvent, root: SignedEvent): { field: string; va
  * and when one arrives twice.
  *
  * It is a history of the changes it is given: a caller that wants all of a
- * file's history reads all of its changes (`{ kinds: [1851], "#a": [address] }`),
- * which opening a file never does. Given a list read's answer it is each
- * field's current change and no more. A file's first record is not a line:
- * what it was created with is on `root`.
+ * file's history reads all of its changes, by the file's id across its forms
+ * ({@link readHistory}), which opening a file never does. Given a list read's
+ * answer it is each field's current change and no more. A file's first record
+ * is not a line: what it was created with is on `root`.
+ *
+ * A converted file is one history (§6.15): every change of every form, each
+ * line's `address` the file as it is now and its `form` the one it was written
+ * on. A convert is the line that sets `form`.
  *
  * Left out, as the fields leave them out: a change signed in another team
  * than the file's, one whose `O` names another file, a summary or a delete on
@@ -195,17 +207,19 @@ function countedSets(event: SignedEvent, root: SignedEvent): { field: string; va
  */
 export function historyOf(events: readonly SignedEvent[]): FileChange[] {
   const roots = rootsOf(events)
-  const counted = new Map<string, SignedEvent>()
+  const forms = formsIn(roots, events)
+  const counted = new Map<string, { event: SignedEvent; address: string }>()
   for (const event of events) {
     if (event.kind !== KIND_CHANGE || counted.has(event.id)) continue
-    if (roots.has(tagValue(event, 'a') ?? '')) counted.set(event.id, event)
+    const address = forms.targetOf(event)
+    if (address !== undefined && roots.has(address)) counted.set(event.id, { event, address })
   }
   return [...counted.values()]
-    .sort((a, b) => (a.id === b.id ? 0 : newer(a, b) ? 1 : -1))
-    .flatMap((event) => {
-      const address = tagValue(event, 'a')!
+    .sort((a, b) => (a.event.id === b.event.id ? 0 : newer(a.event, b.event) ? 1 : -1))
+    .flatMap(({ event, address }) => {
       return countedSets(event, roots.get(address)!).map((set) => ({
         address,
+        form: tagValue(event, 'a')!,
         id: event.id,
         pubkey: event.pubkey,
         at: changedAt(event),
@@ -228,11 +242,16 @@ export function historyOf(events: readonly SignedEvent[]): FileChange[] {
  */
 export function filesOf(events: readonly SignedEvent[], options: { withText?: boolean } = {}): FileFields[] {
   const files = new Map<string, FileFields>()
-  for (const [address, root] of rootsOf(events)) files.set(address, { root, address, fields: {}, events: [root] })
+  const roots = rootsOf(events)
+  const forms = formsIn(roots, events)
+  // One file per id, drawn as its current form; an earlier form is not a file of its own (§6.15).
+  for (const [address, root] of roots) {
+    if (forms.fileOf(address) === address) files.set(address, { root, address, forms: forms.formsOf(address), fields: {}, events: [root] })
+  }
 
   for (const event of events) {
     if (event.kind !== KIND_CHANGE) continue
-    const file = files.get(tagValue(event, 'a') ?? '')
+    const file = files.get(forms.targetOf(event) ?? '')
     if (!file) continue
     for (const set of countedSets(event, file.root)) {
       if (set.field === TEXT_FIELD && !options.withText) continue
@@ -271,18 +290,43 @@ export async function listFiles(query: QueryFn, filter: Record<string, unknown>)
  *
  * Without `text` the answer has no text field at all, which is not "the text
  * was never changed": a caller that needs it reads it the old way.
+ *
+ * `file` may name any form the file has had: it opens as what it is now
+ * (§6.15), so a link from before a convert opens the converted file. The
+ * answer's `address` says which form that is.
  */
 export async function openFile(
   query: QueryFn,
   file: { kind: number; pubkey: string; d: string },
   options: { text: boolean },
 ): Promise<FileFields | undefined> {
-  // By `#d` alone, the shape §6.13 names; the author is checked below.
-  const filter: Record<string, unknown> = { fields: 'newest', kinds: [file.kind], '#d': [file.d] }
+  // By `#d` alone, the shape §6.13 names, across the kinds a form can be; the author is checked below.
+  const filter: Record<string, unknown> = { fields: 'newest', kinds: kindsOfForms(file), '#d': [file.d] }
   if (options.text) filter.text = true
   const events = await query([filter])
   const address = `${file.kind}:${file.pubkey}:${file.d}`
-  return filesOf(events, { withText: options.text }).find((f) => f.address === address)
+  return filesOf(events, { withText: options.text }).find((f) => f.forms.some((form) => addressOfRoot(form) === address))
+}
+
+/** The kinds a form of this file may be: every file kind but a project's, which takes no other form (§6.15). */
+function kindsOfForms(file: { kind: number; d: string }): number[] {
+  return file.kind === KIND_PROJECT || !isFileId(file.d) ? [file.kind] : FORM_KINDS
+}
+const KIND_PROJECT = 30850
+const FORM_KINDS = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT)
+
+/**
+ * A file's whole history, by its id across every form it has had (§6.15):
+ * its forms (`#d`) and every change of them (`#O`), as {@link historyOf}
+ * lines. `file` may name any of its forms. A file whose `d` is no file id
+ * (one from before §6.1's ids) has one form and reads by its address.
+ */
+export async function readHistory(query: QueryFn, file: { kind: number; pubkey: string; d: string }): Promise<FileChange[]> {
+  const address = `${file.kind}:${file.pubkey}:${file.d}`
+  const changes = isFileId(file.d) && file.kind !== KIND_PROJECT ? { kinds: [KIND_CHANGE], '#O': [file.d] } : { kinds: [KIND_CHANGE], '#a': [address] }
+  const events = await query([{ kinds: kindsOfForms(file), '#d': [file.d] }, changes])
+  const current = filesOf(events).find((f) => f.forms.some((form) => addressOfRoot(form) === address))
+  return current ? historyOf(events).filter((line) => line.address === current.address) : []
 }
 
 /**

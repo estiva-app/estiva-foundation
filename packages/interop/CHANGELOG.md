@@ -6,6 +6,32 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.126.0 — 2026-12-02
+
+**Manifest: no change to what a manifest may declare or how it is read. A file
+that converted reads as one file, its current form** (ATO-3; SPEC §6.15; record
+a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back).
+
+- `filesOf`, `listFiles`, `historyOf` and `projectEvents` group a file by its
+  id and team, not its address: every form it has had is one file, drawn as the
+  form its newest `form` change names (its first form when none does), and a
+  change written on any of its forms counts toward it. The convert itself, which
+  is written on the form it leaves, sets the new form's title and status.
+- A file whose current form is not in the answer is not drawn: asked for a
+  To-do by `#d` and kind `30852`, a file that is an issue now answers nothing.
+- `FileFields.forms` lists the forms the answer held, first form first.
+  `FileChange.form` is the form a line was written on; `address` is the file as
+  it is now. A convert is the line whose `field` is `form`.
+- `openFile` takes any form's address, reads `#d` across the kinds a form can
+  be (a project's alone for a project), and opens the file as it is now.
+- `readHistory(query, file)`: a file's whole history by its id (`#d` for its
+  forms, `#O` for its changes), from any of its addresses. A file whose `d` is
+  no file id reads by `#a`, as before.
+- `formsIn`, `FORM_FIELD` and `Forms` are exported for a reader with its own fold.
+- A file that never converted reads exactly as before.
+- Not yet: conversations, link resolvers, topic lists and Folder contents still
+  name a file by its address (ATO-4).
+
 ## 0.125.0 — 2026-11-30
 
 **Manifest: no change to what a manifest may declare or how it is read. The

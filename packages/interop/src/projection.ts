@@ -22,6 +22,7 @@ import {
   imetaTag,
   parseBlockDocument,
 } from '@estiva-app/protocol'
+import { formsIn } from './forms.js'
 import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile, type FolderRef } from './folders.js'
 /*
   SPEC §6.4's comment strength and §6.3's ordering are the conversation
@@ -4704,8 +4705,14 @@ export function projectEvents(
       roots.set(address, { root: event, pointer, resolved })
     }
   }
+  // One object per file, drawn as its current form, and every form's changes
+  // counted toward it (SPEC §6.15). A file that never converted is its address.
+  const forms = formsIn(new Map([...roots].map(([address, { root }]) => [address, root])), events)
+  for (const address of [...roots.keys()]) if (forms.fileOf(address) !== address) roots.delete(address)
+  const targetOf = (event: SignedEvent, target: string) => (roots.has(target) ? target : forms.targetOf(event, target))
   for (const one of about) {
-    const file = roots.get(one.target!)
+    const target = targetOf(one.event, one.target!)
+    const file = target === undefined ? undefined : roots.get(target)
     if (file) (file.said ??= []).push(one)
   }
 
@@ -4718,7 +4725,9 @@ export function projectEvents(
     if (byAddress) return byAddress
     byAddress = new Map()
     for (const event of events) {
-      const target = tagValue(event, targetTag)
+      const named = tagValue(event, targetTag)
+      // By SPEC §7.1's `a`, a change of an earlier form counts toward the file as it is now.
+      const target = named === undefined ? undefined : targetTag === COMMON_RULE.targetTag ? targetOf(event, named) : named
       if (target === undefined || !roots.has(target)) continue
       const list = byAddress.get(target)
       if (list) list.push(event)

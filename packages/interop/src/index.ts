@@ -300,7 +300,9 @@ export {
   type SetDeletedArgs,
   type CreateFileArgs,
   type CreateFileResult,
+  readHistory,
 } from './fields.js'
+export { FORM_FIELD, formsIn, type Forms } from './forms.js'
 
 /**
  * What an app link names, and where a file is mentioned — once for every app
