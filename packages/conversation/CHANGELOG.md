@@ -6,6 +6,19 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.53.0 — 2026-12-02
+
+**SPEC §6.15: a comment on any form of a file is about that file** (ATO-4;
+record a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back).
+`isAbout`, `isCommentOn`, `isCrossedCommentOn`, `referencesAddress`,
+`strengthOn` and `threadStrength` take a file's addresses (`FileAddresses`:
+one address, or every form it has had, current first) as well as one address.
+A comment written on a To-do is a comment on the issue it became when the
+reader names both forms; one rooted on another author's file with the same id
+is still on neither. A lone address reads exactly as before, so a reader that
+names only the issue still drops the To-do's comment: the caller decides what
+the file is (interop's `formsIn`).
+
 ## 0.52.0 — 2026-12-01
 
 **SPEC §11.8, §6.5: what your agent creates is yours too** (THEJ-2, record

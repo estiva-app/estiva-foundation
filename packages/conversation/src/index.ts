@@ -12,7 +12,7 @@
  * apps: it imports no app's data layer, opens no socket, and takes every
  * environment touch — the relay read, the clock, storage — as a parameter.
  */
-export const CONVERSATION_VERSION = '0.52.0'
+export const CONVERSATION_VERSION = '0.53.0'
 
 export {
   KIND_MESSAGE,
@@ -43,6 +43,7 @@ export {
   mentionTagsFor,
   peopleNamedInBody,
   MAX_MENTIONED_PEOPLE,
+  type FileAddresses,
   type Strength,
 } from './strength.js'
 
