@@ -4725,6 +4725,9 @@ export function projectEvents(
   // Every event is walked once, here, by SPEC §7.1's tag names: the names every
   // app's changes carry today. A rule with names of its own is read as before.
   const about: Said[] = []
+  // A file's other forms, of a kind no manifest here projects (a To-do beside the issue it became): never an
+  // object, but grouped with it so the object knows every form it has had (§6.15).
+  const otherForms = new Map<string, SignedEvent>()
   for (const event of events) {
     const one = sayOf(event, COMMON_RULE.targetTag, COMMON_RULE.fieldTag, COMMON_RULE.valueTag)
     if (one.target !== undefined) about.push(one)
@@ -4732,8 +4735,12 @@ export function projectEvents(
     if (identifier === undefined) continue
     const pointer: AddressPointer = { kind: event.kind, pubkey: event.pubkey, identifier, relays: [] }
     const resolved = manifestFor(pointer)
-    if (!resolved?.manifest.projections?.[String(event.kind)]) continue
     const address = `${event.kind}:${event.pubkey}:${identifier}`
+    if (!resolved?.manifest.projections?.[String(event.kind)]) {
+      const other = otherForms.get(address)
+      if (FORM_KINDS_OF_FILES.includes(event.kind) && isFileId(identifier) && (!other || event.created_at > other.created_at)) otherForms.set(address, event)
+      continue
+    }
     const held = roots.get(address)?.root
     if (!held || event.created_at > held.created_at || (event.created_at === held.created_at && event.id < held.id)) {
       roots.set(address, { root: event, pointer, resolved })
@@ -4741,7 +4748,7 @@ export function projectEvents(
   }
   // One object per file, drawn as its current form, and every form's changes
   // counted toward it (SPEC §6.15). A file that never converted is its address.
-  const forms = formsIn(new Map([...roots].map(([address, { root }]) => [address, root])), events)
+  const forms = formsIn(new Map([...otherForms, ...[...roots].map(([address, { root }]) => [address, root] as const)]), events)
   for (const address of [...roots.keys()]) if (forms.fileOf(address) !== address) roots.delete(address)
   const targetOf = (event: SignedEvent, target: string) => (roots.has(target) ? target : forms.targetOf(event, target))
   for (const one of about) {
@@ -4830,6 +4837,12 @@ export function projectEvents(
       address,
       changes: lines,
     })
+    // Every form a converted file has had, its current one first, as the open read gives it (§6.15).
+    const all = forms.formsOf(address)
+    if (all.length > 1) {
+      const id = address.split(':').slice(2).join(':')
+      object.forms = [address, ...all.map((form) => `${form.kind}:${form.pubkey}:${id}`).filter((form) => form !== address)]
+    }
     if (!options.remember) return object
     // Handed out again on the next read, so it must not be written to.
     Object.freeze(object)

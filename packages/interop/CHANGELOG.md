@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.128.1 — 2026-12-02
+
+**Manifest: no change.** `projectEvents`, the bulk read, now sets `forms` on a
+converted file as `openFile` does: every form's address, its current one
+first (§6.15, ATO-4). Before, a converted file projected in bulk carried no
+`forms`, so a reader keeping its conversation by `forms ?? address` dropped
+what was said on the To-do it had been. A form of a kind no manifest projects
+(a To-do beside the issue it became) is grouped with the file and is still no
+object.
+
 ## 0.128.0 — 2026-12-02
 
 **Manifest: no change.** A `ForeignObject` resolved as a converted file carries

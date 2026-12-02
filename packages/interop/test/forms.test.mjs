@@ -261,6 +261,14 @@ describe('projectEvents over a converted file', () => {
     assert.equal(objects.filter((o) => o.address.endsWith(X)).length, 1)
   })
 
+  test('the converted To-do knows every form it has had, the issue first, so its To-do comments stay its conversation', async () => {
+    const events = [project, ...asIssue]
+    const resolved = await resolvedOver(events)
+    const objects = projectEvents(events, () => resolved)
+    assert.deepEqual(objects.find((o) => o.address === ISSUE).forms, [ISSUE, TODO])
+    assert.equal(objects.find((o) => o.address === PROJECT).forms, undefined)
+  })
+
   test('turned back, it is no issue', async () => {
     const events = [project, ...turnedBack]
     const resolved = await resolvedOver(events)
