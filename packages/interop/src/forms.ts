@@ -13,7 +13,7 @@
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-converts-in-place-keeps-every-form-it-has-had-and-can-be-turned-back.md
  */
-import { fileIdOf, type SignedEvent } from '@estiva-app/protocol'
+import { FILE_KINDS, fileIdOf, type SignedEvent } from '@estiva-app/protocol'
 
 /** The field whose value is the address of a file's current form (§6.15). */
 export const FORM_FIELD = 'form'
@@ -40,6 +40,11 @@ function later(a: SignedEvent, b: SignedEvent): boolean {
 /** Earlier as a first record: `created_at`, then the lower id. */
 const earlier = (a: SignedEvent, b: SignedEvent) => a.created_at < b.created_at || (a.created_at === b.created_at && a.id < b.id)
 
+/** The file's id in an address of a file kind (§6.1); any other record with that `d` is no form of it. */
+function formIdOf(address: string): string | undefined {
+  return FILE_KINDS.includes(Number(address.split(':', 1)[0])) ? fileIdOf(address) : undefined
+}
+
 /** A file's key: its id and team, since every form carries both (§6.15); a file with no team, or no id, is its address. */
 function keyOf(id: string | undefined, team: string | undefined, address: string): string {
   return id !== undefined && team ? `${id}\u0000${team}` : address
@@ -49,9 +54,8 @@ function keyOf(id: string | undefined, team: string | undefined, address: string
 export interface Forms {
   /**
    * The address a first record is drawn as: its file's current form when it
-   * is that form or an earlier one; `undefined` when its file's current form
-   * is not among the events (the file is another type now) or when it is a
-   * form no `form` change ever named.
+   * is any of its forms; `undefined` when its file's current form is not
+   * among the events (the file is another type now).
    */
   fileOf(address: string): string | undefined
   /** Every form of the file at `address` that the events hold, its first form first. */
@@ -75,7 +79,7 @@ export function formsIn(roots: ReadonlyMap<string, SignedEvent>, events: readonl
   const groups = new Map<string, { forms: SignedEvent[]; addresses: string[]; current?: string; formChange?: SignedEvent }>()
   const keyOfRoot = new Map<string, string>()
   for (const [address, root] of roots) {
-    const key = keyOf(fileIdOf(address), tagValue(root, 'h'), address)
+    const key = keyOf(formIdOf(address), tagValue(root, 'h'), address)
     keyOfRoot.set(address, key)
     const group = groups.get(key)
     if (group) {
@@ -89,7 +93,7 @@ export function formsIn(roots: ReadonlyMap<string, SignedEvent>, events: readonl
     const form = event.tags.find((t) => t[0] === 'set' && t[1] === FORM_FIELD)
     if (!form || typeof form[2] !== 'string') continue
     const a = tagValue(event, 'a') ?? ''
-    const id = fileIdOf(a)
+    const id = formIdOf(a)
     const O = tagValue(event, 'O')
     if (id === undefined || (O !== undefined && O !== id)) continue
     const group = groups.get(keyOf(id, tagValue(event, 'h'), a))
@@ -118,7 +122,7 @@ export function formsIn(roots: ReadonlyMap<string, SignedEvent>, events: readonl
       if (a === undefined) return undefined
       const held = groupOfAddress(a)
       if (held) return held.current
-      const id = fileIdOf(a)
+      const id = formIdOf(a)
       if (id === undefined) return undefined
       // The relay takes a change only on a first record it holds (§6.2), so an
       // `a` with the file's id names one of its forms, here or not.

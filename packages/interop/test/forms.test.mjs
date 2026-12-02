@@ -119,6 +119,26 @@ describe('a converted file read by its fields', () => {
     // An issue list that misses the issue (paged out) holds the To-do's changes alone: nothing to draw.
     assert.deepEqual(filesOf(heads(changesOf(asIssue))), [])
   })
+
+  test('a record of no file kind that shares the id is no form: the To-do is still drawn', () => {
+    // An app's own record keyed by the file's id, in its team, written before it.
+    const appData = event({ kind: 30078, created_at: todo.created_at - 5, tags: [['d', X], ['h', TEAM]] })
+    const todoFile = filesOf([appData, todo, about, retitled]).find((f) => f.address === TODO)
+    assert.equal(todoFile && field(todoFile, 'title'), 'Show the empty state on Issues')
+    assert.deepEqual(todoFile.forms, [todo])
+  })
+
+  test('another team\'s file with the same id is another file: its convert changes nothing here', () => {
+    const OTHER = '5e6f7a8b-1c2d-4e3f-9a0b-c1d2e3f4a5b6'
+    const theirs = event({ kind: 30852, pubkey: KAT, tags: [['d', X], ['h', OTHER], ['set', 'title', 'Their To-do']] })
+    const theirIssue = event({ kind: 30851, pubkey: KAT, tags: [['d', X], ['h', OTHER]] })
+    const theirConvert = event({ kind: 1851, pubkey: KAT, tags: [['a', `30852:${KAT}:${X}`], ['O', X], ['set', 'form', `30851:${KAT}:${X}`], ['h', OTHER]] })
+    const files = filesOf([todo, retitled, theirs, theirIssue, theirConvert])
+    const mine = files.find((f) => f.forms.includes(todo))
+    assert.equal(mine?.address, TODO)
+    assert.deepEqual(mine.forms, [todo])
+    assert.equal(field(mine, 'title'), 'Show the empty state on Issues')
+  })
 })
 
 describe('a converted file\'s history', () => {
