@@ -476,6 +476,23 @@ describe('a reopen asks first what is new, and compares in full after (THE-22)',
     assert.ok(later.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [asked])))
   })
 
+  it('asks a question the copy answered with nothing in full, so an old issue in a team joined while away shows at once (SPD-6)', async () => {
+    // Asked before and answered empty: the issue's team did not let them read it then.
+    const issue = [{ kinds: [30851], '#d': [`${room}-issue`] }]
+    const copy = await copyHolding(issue, [])
+    // Added to the team while away: the issue is older than the last whole answer less the margin.
+    const old = event(30851, [['d', `${room}-issue`], ['h', room]], 1_000)
+    const relay = fakeRelay([old, roster(ME)])
+    const later = mock.fn()
+
+    const answer = await catchUpFromCopy(copy, issue, { ...options(relay), ...quick(later) })
+
+    // Left to be asked as before (`null`), whole: never asked only for what is newer, which leaves the issue out.
+    assert.equal(answer, null)
+    assert.deepEqual(relay.asked(), [])
+    assert.equal(later.mock.callCount(), 0)
+  })
+
   it('shows nothing more of a team the person was removed from while Peek was closed', async () => {
     const before = Array.from({ length: 20 }, (_, i) => event(9, [['h', room]], 1_000 + i))
     const copy = await copyHolding([...asked, rosterQ], [...before, roster(ME)])
