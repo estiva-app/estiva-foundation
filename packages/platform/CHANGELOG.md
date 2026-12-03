@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.19.1
+
+A question the copy on the device answered with nothing is asked whole on a
+reopen, never only for what is newer. An empty answer names no team, so no
+roster was compared for it, and what it lacked may be old: an issue in a team
+the person joined while the app was closed stayed "not available" until the
+comparison after, about 20 s later (SPD-6 kickoff). Such a question costs what
+it answers. Nothing changes on the wire.
+
 ## 0.19.0
 
 The copy on the device reads back several times faster: Miky's Ship copy,

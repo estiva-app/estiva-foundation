@@ -384,7 +384,12 @@ async function catchUpFromCopy(
   for (const filter of filters) {
     // Only a question this copy answered before: a copy emptied or rebuilt since holds none of what came before.
     const held = quickable(filter) && copy.answer([filter as SnapshotFilter]) !== null ? heldFor(copy, filter) : null
-    const at = held && options.member ? options.quickSince(filter) : undefined
+    /*
+      And only one it answered with something. An empty answer names no team, so no roster is compared for it, and what
+      it lacked may be old: an issue in a team the person joined while away, older than the margin (SPD-6 kickoff). Asked
+      whole, such a question costs what it answers.
+    */
+    const at = held?.length && options.member ? options.quickSince(filter) : undefined
     if (at === undefined) rest.push(filter)
     else candidates.push({ filter, at, teams: teamsOf(filter, held!) })
   }
