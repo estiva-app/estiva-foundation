@@ -107,6 +107,8 @@ export function createPacer(options: PacerOptions): Pacer {
   let pumpTimer: unknown = null
   // When the relay's window starts again, from its last quota refusal: frames sent before it stop counting then.
   let rollsOverAt: number | null = null
+  // The last such moment once reached: frames sent before it, the app's own outside the pacer too, do not count.
+  let rolledOverAt: number | null = null
 
   function grant(waiter: Waiter) {
     if (waiter.spillTimer !== null) timers.clearTimeout(waiter.spillTimer)
@@ -122,9 +124,11 @@ export function createPacer(options: PacerOptions): Pacer {
     while (sent.length > 0 && sent[0] <= floor) sent.shift()
     if (rollsOverAt !== null && rollsOverAt <= now()) {
       while (sent.length > 0 && sent[0] < rollsOverAt) sent.shift()
+      rolledOverAt = rollsOverAt
       rollsOverAt = null
     }
-    const outside = others(floor)
+    // The app's own frames outside the pacer (Peek's live watches) stop counting at the same moment.
+    const outside = others(rolledOverAt !== null && rolledOverAt > floor ? rolledOverAt : floor)
     const used = () => sent.length + outside.length
     while (clicks.length > 0) {
       const starved = clicks.findIndex((w) => now() - w.at >= STARVED_AFTER_MS)

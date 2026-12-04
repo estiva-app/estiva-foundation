@@ -254,8 +254,11 @@ test("after a quota refusal, a catch-up goes out when the relay's window starts 
   refused.outcome({ ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 3s' })
   await Promise.all(first)
 
+  // The relay said 3 s, in whole seconds: the window is new by 4 s at the latest, and not before the relay's pause.
   const again = read.reconcile!(RELAY, { kinds: [9], '#h': ['t0'] }, [], ME)
-  await clock.advance(3_000)
+  await clock.advance(3_999)
+  assert.equal(reconciles.length, 0, 'nothing goes out into what may still be the old window')
+  await clock.advance(1)
   assert.equal(reconciles.length, 1, 'the comparison is on the wire once the relay said its window starts again')
   reconciles[0].outcome({ ok: true, need: [], have: [] })
   assert.equal((await again).ok, true)

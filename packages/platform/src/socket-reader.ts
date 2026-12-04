@@ -73,6 +73,8 @@ export const RECONCILE_WAIT_MS = 5_000
  * reopens met 0–3 s on 26 Nov. Asking whole cost such a reopen 7–11 MB; waiting costs the seconds of the pause.
  */
 export const RECONCILE_QUOTA_WAIT_MS = 5_000
+/** How far a relay's "retry in Ns" may be under the real wait: buzz states whole seconds. */
+const RELAY_WAIT_ROUNDING_MS = 1_000
 /** Buzz parses a REQ with more and answers a bare NOTICE — no CLOSED, so the read would only time out. */
 export const MAX_FILTERS_PER_REQ = 10
 /**
@@ -255,8 +257,9 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
     options.budget.noteRateLimited(reason)
     const resetMs = retryHintMs(reason) ?? options.budget.pausedForMs()
     options.relayFull?.(resetMs)
-    // The relay's window starts again then: what this tab sent before it stops counting (SPD-7).
-    pacer.relayRollsOver(now() + resetMs)
+    // The relay's window starts again then: what this tab sent before it stops counting (SPD-7). Its wait is in whole
+    // seconds and may be rounded down, so a second more: a burst into the old window's last moments is refused again.
+    pacer.relayRollsOver(now() + resetMs + RELAY_WAIT_ROUNDING_MS)
   }
   const spilled: number[] = []
   const spill = {
