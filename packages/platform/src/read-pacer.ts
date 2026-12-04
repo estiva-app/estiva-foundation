@@ -184,6 +184,9 @@ export function createPacer(options: PacerOptions): Pacer {
       pump()
     },
     relayRollsOver(at) {
+      // Past this tab's own window it changes nothing (every frame has aged out by then), and kept, an absurd wait
+      // would hold every later reset back for the life of the tab.
+      if (at > now() + windowMs) return
       // The latest refusal names the window that matters: a later reset replaces an earlier one, never the reverse.
       if (rollsOverAt === null || at > rollsOverAt) rollsOverAt = at
       pump()
