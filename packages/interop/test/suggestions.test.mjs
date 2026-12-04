@@ -9,7 +9,8 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
 
-const { buildSuggestion, suggestionOf, suggestionState, suggestionsFor, answering, buildDecline, todoAnswer, todoPlaceOf } = interop
+const { buildSuggestion, suggestionOf, suggestionState, suggestionsFor, answering, buildDecline, buildWithdrawal, suggestionRefusal, todoAnswer, todoPlaceOf } =
+  interop
 
 const CLAUDE = 'c'.repeat(64)
 const MIKY = 'a'.repeat(64)
@@ -58,6 +59,8 @@ describe('a suggestion on the wire', () => {
       ['ts', String(T0)],
       ['form', 'osnova.issue', ''],
       ['A', PROJECT],
+      // It rests on the status too: answered another way, it lapses.
+      ['based', 'status', ''],
     ])
     // No `set form <address>`: the address holds the accepting signer's key.
     assert.ok(!event.tags.some((t) => t[0] === 'set'))
@@ -74,6 +77,7 @@ describe('a suggestion on the wire', () => {
     assert.deepEqual(event.tags.slice(5), [
       ['set', 'status', 'rejected', 'ab'.repeat(32)],
       ['stage', 'status', 'dropped'],
+      ['based', 'form', ''],
     ])
   })
 
@@ -82,6 +86,7 @@ describe('a suggestion on the wire', () => {
     assert.deepEqual(event.tags.slice(5), [
       ['form', 'osnova.issue', ''],
       ['new', 'osnova.project', 'Later carried'],
+      ['based', 'status', ''],
     ])
     assert.deepEqual(todoPlaceOf(suggestionOf(event).answer), { to: 'new-project', title: 'Later carried' })
   })
@@ -183,9 +188,88 @@ describe('what a suggestion reads as', () => {
     const listed = suggestionsFor({ id: X, team: TEAM }, { events, heads: new Map() })
     assert.deepEqual(listed.map((l) => [l.suggestion.by, l.state.state]), [[LOOP, 'waiting'], [CLAUDE, 'waiting']])
 
-    const withdrawal = signed({ pubkey: LOOP, created_at: T0 / 1000 + 3, kind: 5, content: '', tags: [['e', loops.id]] })
-    const notTheirs = signed({ pubkey: MIKY, created_at: T0 / 1000 + 3, kind: 5, content: '', tags: [['e', second.id]] })
-    const after = suggestionsFor({ id: X, team: TEAM }, { events: [...events, withdrawal, notTheirs], heads: new Map() })
+    const withdrawal = signed(buildWithdrawal({ pubkey: LOOP, suggestion: suggestionOf(loops), createdAtMs: T0 + 3000 }))
+    // A deletion says nothing about a suggestion: the relay refuses one, and a reader ignores one.
+    const deletion = signed({ pubkey: CLAUDE, created_at: T0 / 1000 + 3, kind: 5, content: '', tags: [['e', second.id]] })
+    const after = suggestionsFor({ id: X, team: TEAM }, { events: [...events, withdrawal, deletion], heads: new Map() })
     assert.deepEqual(after.map((l) => l.suggestion.by), [CLAUDE])
+  })
+})
+
+describe('who answered, and what still stands', () => {
+  test('a marker on a change that does not make the suggested change accepts nothing', () => {
+    const s = suggest({ to: 'turn-down' })
+    const reworded = signed(answering(change(MIKY, T0 + 5000, [['summary', 'One word', '']]), s.id, 'accepts'))
+    assert.deepEqual(read(s, [s, reworded], { summary: reworded.id }), { state: 'waiting' })
+    // Nor does one that sets the field to another value: that is another answer, and the suggestion lapses.
+    const kept = signed(answering(change(MIKY, T0 + 6000, [['status', 'open', '']]), s.id, 'accepts'))
+    assert.deepEqual(read(s, [s, kept], { status: kept.id }), { state: 'lapsed' })
+    // A convert is accepted by the change that sets the form.
+    const toIssue = suggest({ to: 'issue', project: PROJECT })
+    const converted = signed(answering(change(MIKY, T0 + 7000, [['form', `30851:${MIKY}:${X}`, '']]), toIssue.id, 'accepts'))
+    assert.equal(read(toIssue, [toIssue, converted], { form: converted.id }).state, 'accepted')
+  })
+
+  test("an answer from someone the company's rule does not let answer says nothing", () => {
+    const s = suggest({ to: 'turn-down' }, { by: MIKY })
+    const onlyPeople = (pubkey) => pubkey !== CLAUDE && pubkey !== LOOP
+    const agentNo = signed(buildDecline({ pubkey: LOOP, suggestion: suggestionOf(s), createdAtMs: T0 + 2000 }))
+    const agentYes = signed(answering(change(CLAUDE, T0 + 3000, [['status', 'rejected', '']]), s.id, 'accepts'))
+    const weighed = (events, heads = {}) =>
+      suggestionState(suggestionOf(s), { events, heads: new Map(Object.entries(heads)), mayAnswer: onlyPeople })
+    assert.deepEqual(weighed([s, agentNo]), { state: 'waiting' })
+    // The agent's change still moved the status, so the suggestion lapses; it is not "accepted by Claude".
+    assert.deepEqual(weighed([s, agentNo, agentYes], { status: agentYes.id }), { state: 'lapsed' })
+    // Without a rule, every signer's answer counts.
+    assert.equal(read(s, [s, agentNo]).state, 'declined')
+  })
+
+  test('its signer takes a waiting suggestion back with a signed statement; an answered one stays answered', () => {
+    const s = suggest({ to: 'keep' })
+    const back = signed(buildWithdrawal({ pubkey: CLAUDE, suggestion: suggestionOf(s), createdAtMs: T0 + 4000 }))
+    assert.equal(back.kind, 9101)
+    assert.deepEqual(back.tags, [['h', TEAM], ['e', s.id], ['t', 'suggestion'], ['action', 'withdrawn'], ['ts', String(T0 + 4000)]])
+    assert.deepEqual(read(s, [s, back]), { state: 'withdrawn' })
+    assert.deepEqual(suggestionsFor({ id: X, team: TEAM }, { events: [s, back], heads: new Map() }), [])
+    // Nobody else takes it back.
+    assert.equal(typeof buildWithdrawal({ pubkey: MIKY, suggestion: suggestionOf(s), createdAtMs: T0 }), 'string')
+    const notTheirs = signed({ ...back, pubkey: MIKY })
+    assert.deepEqual(read(s, [s, notTheirs]), { state: 'waiting' })
+    // Miky said no first: it still reads turned down, by him.
+    const no = signed(buildDecline({ pubkey: MIKY, suggestion: suggestionOf(s), createdAtMs: T0 + 3000 }))
+    assert.deepEqual(read(s, [s, no, back]), { state: 'declined', by: MIKY, at: T0 + 3000 })
+  })
+
+  test('a different answer through the other field lapses it, with no marker from the app that wrote it', () => {
+    const toIssue = suggest({ to: 'issue', project: PROJECT })
+    const notDoing = signed(change(MIKY, T0 + 3000, [['status', 'rejected', '']]))
+    assert.deepEqual(read(toIssue, [toIssue, notDoing], { status: notDoing.id }), { state: 'lapsed' })
+    const turnDown = suggest({ to: 'turn-down' })
+    assert.deepEqual(read(turnDown, [turnDown], { form: 'ee'.repeat(32) }), { state: 'lapsed' })
+  })
+
+  test("a field no change has set reads the same whether its base is written '' or as the first record", () => {
+    const FIRST = '1f'.repeat(32)
+    const written = suggest({ to: 'turn-down' })
+    const at = (heads) => suggestionState(suggestionOf(written), { events: [written], heads: new Map(Object.entries(heads)), first: FIRST })
+    assert.deepEqual(at({ status: FIRST, title: FIRST }), { state: 'waiting' })
+    const fromFieldRead = suggest({ to: 'turn-down' }, { heads: { statusHead: FIRST, formHead: FIRST } })
+    assert.deepEqual(suggestionState(suggestionOf(fromFieldRead), { events: [fromFieldRead], heads: new Map(), first: FIRST }), { state: 'waiting' })
+  })
+
+  test('a deleted file shows no suggestion, and a reader shows nothing the writer refuses to build', () => {
+    const s = suggest({ to: 'keep' })
+    assert.deepEqual(suggestionsFor({ id: X, team: TEAM }, { events: [s], heads: new Map(), deleted: true }), [])
+    const toIssue = suggest({ to: 'issue', project: PROJECT })
+    assert.equal(suggestionOf({ ...toIssue, tags: [...toIssue.tags, ['new', 'osnova.project', 'Later carried']] }), undefined)
+    assert.equal(suggestionOf({ ...s, tags: [...s.tags, ['set', 'status', 'rejected', '']] }), undefined)
+    assert.equal(suggestionOf({ ...s, tags: [...s.tags, ['set', 'form', `30851:${MIKY}:${X}`, '']] }), undefined)
+  })
+
+  test("the relay's refusal reaches a person in plain words", () => {
+    assert.equal(suggestionRefusal(`conflict: form follows ${'ab'.repeat(32)}`), 'It was made into something else since, so nothing was suggested.')
+    assert.equal(suggestionRefusal('invalid: the file is deleted; nothing is suggested about it'), 'It was deleted, so nothing was suggested.')
+    assert.equal(suggestionRefusal("invalid: the file's first record is not on this relay"), "It can't be found, or you can't see it any more.")
+    assert.equal(suggestionRefusal('rate-limited: slow down'), 'rate-limited: slow down')
   })
 })

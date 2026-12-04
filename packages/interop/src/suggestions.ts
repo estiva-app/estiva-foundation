@@ -23,7 +23,6 @@ export const KIND_SUGGESTION = 1853
 const KIND_CHANGE = 1851
 /** A statement about another event (SPEC §6.4); with `t` = `suggestion` it turns one down. */
 const KIND_ASSERTION = 9101
-const KIND_DELETION = 5
 /** The field whose value is a file's current form (§6.15). */
 const FORM_FIELD = 'form'
 
@@ -53,6 +52,13 @@ export interface SuggestedForm {
 export interface SuggestedAnswer {
   sets?: readonly SuggestedSet[]
   form?: SuggestedForm
+  /**
+   * Fields the answer does not set but rests on: the suggestion lapses when
+   * one has changed since. A To-do's place rests on both its status and its
+   * form, so an answer through the other one retires the suggestion even when
+   * the app that wrote it added no marker.
+   */
+  alsoBasedOn?: readonly { field: string; basedOn: string }[]
 }
 
 /** The file a suggestion is about, named as a change names it (§6.2). */
@@ -115,6 +121,10 @@ export function buildSuggestion(input: {
   const form = answer.form
   if (form?.parent && form.newParent) return 'A convert goes under one parent.'
   if (form?.newParent && !form.newParent.title.trim()) return 'A new parent has a title.'
+  const also = answer.alsoBasedOn ?? []
+  const named = new Set([...sets.map((s) => s.field), ...(form ? [FORM_FIELD] : [])])
+  if (also.some((b) => named.has(b.field)) || new Set(also.map((b) => b.field)).size !== also.length)
+    return 'A field the answer rests on is named once, and is not one it sets.'
   const tags: string[][] = [
     ['a', file.address],
     ['O', file.id],
@@ -129,6 +139,7 @@ export function buildSuggestion(input: {
     if (form.newParent) tags.push(['new', form.newParent.type, form.newParent.title.trim()])
   }
   for (const set of sets) if (set.stage) tags.push(['stage', set.field, set.stage])
+  for (const b of also) tags.push(['based', b.field, b.basedOn])
   return { pubkey: input.pubkey, created_at: Math.floor(input.createdAtMs / 1000), kind: KIND_SUGGESTION, tags, content: reason }
 }
 
@@ -144,17 +155,24 @@ export function suggestionOf(event: SignedEvent): Suggestion | undefined {
   const stages = new Map(tagsNamed(event, 'stage').map((t) => [t[1], t[2]] as const))
   const sets: SuggestedSet[] = []
   for (const t of tagsNamed(event, 'set')) {
-    if (!t[1] || t.length < 3) return undefined
+    // What the writer refuses to build, a reader does not show: a field named
+    // twice, or a convert spelled as a `form` address.
+    if (!t[1] || t.length < 3 || t[1] === FORM_FIELD || sets.some((s) => s.field === t[1])) return undefined
     const stage = stages.get(t[1])
     sets.push({ field: t[1], value: t[2], basedOn: t[3] ?? '', ...(stage ? { stage } : {}) })
   }
   const forms = tagsNamed(event, 'form')
   if (forms.length > 1 || (forms.length === 0 && sets.length === 0)) return undefined
+  const alsoBasedOn = tagsNamed(event, 'based')
+    .filter((t) => t[1])
+    .map((t) => ({ field: t[1], basedOn: t[2] ?? '' }))
   let form: SuggestedForm | undefined
   if (forms.length === 1) {
     if (!forms[0][1]) return undefined
     const made = tagsNamed(event, 'new')[0]
     const parent = tagValue(event, 'A')
+    // One parent: an existing one or a new one, never both.
+    if (made && parent) return undefined
     form = {
       type: forms[0][1],
       basedOn: forms[0][2] ?? '',
@@ -166,7 +184,7 @@ export function suggestionOf(event: SignedEvent): Suggestion | undefined {
     by: event.pubkey,
     at: msOf(event),
     file: { address, id, type, team },
-    answer: { ...(sets.length ? { sets } : {}), ...(form ? { form } : {}) },
+    answer: { ...(sets.length ? { sets } : {}), ...(form ? { form } : {}), ...(alsoBasedOn.length ? { alsoBasedOn } : {}) },
     reason,
   }
 }
@@ -199,10 +217,43 @@ export function buildDecline(input: { pubkey: string; suggestion: Suggestion; no
   }
 }
 
+/**
+ * The unsigned `kind:9101` by which a suggestion's own signer takes it back
+ * (§6.16). A suggestion is never deleted: the relay refuses a `kind:5` naming
+ * one, so what a person answered still names something.
+ */
+export function buildWithdrawal(input: { pubkey: string; suggestion: Suggestion; createdAtMs: number }): UnsignedEvent | string {
+  if (input.pubkey !== input.suggestion.by) return 'Only whoever suggested it takes a suggestion back.'
+  return {
+    pubkey: input.pubkey,
+    created_at: Math.floor(input.createdAtMs / 1000),
+    kind: KIND_ASSERTION,
+    tags: [
+      ['h', input.suggestion.file.team],
+      ['e', input.suggestion.id],
+      ['t', 'suggestion'],
+      ['action', 'withdrawn'],
+      ['ts', String(input.createdAtMs)],
+    ],
+    content: '',
+  }
+}
+
+/**
+ * The relay's refusal of a suggestion in words a person reads, for `ship` and
+ * an app's own message. A reason it does not know is returned as it came.
+ */
+export function suggestionRefusal(reason: string): string {
+  if (/^conflict: form follows\b/.test(reason)) return 'It was made into something else since, so nothing was suggested.'
+  if (/the file is deleted/.test(reason)) return 'It was deleted, so nothing was suggested.'
+  if (/first record is not on this relay/.test(reason)) return "It can't be found, or you can't see it any more."
+  return reason
+}
+
 export type SuggestionState =
-  | { state: 'withdrawn' }
   | { state: 'accepted'; by: string; at: number; change: string }
   | { state: 'declined'; by: string; at: number }
+  | { state: 'withdrawn' }
   | { state: 'replaced'; by: string }
   | { state: 'lapsed' }
   | { state: 'waiting' }
@@ -215,23 +266,48 @@ export interface SuggestionContext {
    * Events that say nothing about a suggestion are ignored.
    */
   events: readonly SignedEvent[]
-  /** Each field's current change id on the file, `''` or absent for a field no change has set. */
+  /**
+   * Each field's current change id on the file. A field no change has set is
+   * absent, `''`, or at the file's first record (`first`): all three read as
+   * "none", as a suggestion's `based on` of `''` does.
+   */
   heads: ReadonlyMap<string, string>
-  /** Whether the parent a convert names can no longer take it: deleted or archived. */
+  /** The id of the file's first record, which a field read names for a field no change has set. */
+  first?: string
+  /** The file is deleted: none of its suggestions is shown. */
+  deleted?: boolean
+  /**
+   * Whether the parent a convert names cannot take it: deleted, archived, or
+   * not in the suggestion's team (a convert never changes the team).
+   */
   parentGone?: (address: string) => boolean
+  /**
+   * The company's rule for who may answer a suggestion, by accepting or by
+   * saying no (TYPES.md): an answer signed by anyone else says nothing. Left
+   * out, every signer's answer counts. In Osnova's workspace only a person
+   * answers; an agent takes back only its own.
+   */
+  mayAnswer?: (pubkey: string) => boolean
+}
+
+/** The fields a change sets, each with its value: one `field` and `value`, or `set`s (§6.2). */
+function fieldsSetIn(change: SignedEvent): Map<string, string> {
+  const out = new Map<string, string>()
+  const field = tagValue(change, 'field')
+  if (field) out.set(field, tagValue(change, 'value') ?? '')
+  for (const t of tagsNamed(change, 'set')) if (t[1]) out.set(t[1], t[2] ?? '')
+  return out
 }
 
 /**
- * What a suggestion reads as: the first of withdrawn, accepted, declined,
+ * What a suggestion reads as: the first of accepted, declined, withdrawn,
  * replaced, lapsed, waiting that holds (§6.16). Only a waiting one is offered
- * for accept. An accepted one stays accepted whatever came after.
+ * for accept. An accepted one stays accepted whatever came after, and an
+ * answered one stays answered when its signer takes it back.
  */
 export function suggestionState(suggestion: Suggestion, context: SuggestionContext): SuggestionState {
   const { events } = context
-  const withdrawn = events.some(
-    (e) => e.kind === KIND_DELETION && e.pubkey === suggestion.by && e.tags.some((t) => t[0] === 'e' && t[1] === suggestion.id),
-  )
-  if (withdrawn) return { state: 'withdrawn' }
+  const mayAnswer = (e: SignedEvent) => context.mayAnswer?.(e.pubkey) ?? true
 
   const marked = (marker: SuggestionMarker) =>
     events.filter(
@@ -239,26 +315,36 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
         e.kind === KIND_CHANGE &&
         tagValue(e, 'O') === suggestion.file.id &&
         tagValue(e, 'h') === suggestion.file.team &&
+        mayAnswer(e) &&
         e.tags.some((t) => t[0] === 'e' && t[1] === suggestion.id && t[3] === marker),
     )
-  const earliest = (list: SignedEvent[]) => list.reduce<SignedEvent | undefined>((first, e) => (!first || later(first, e) ? e : first), undefined)
-
-  const accept = earliest(marked('accepts'))
-  if (accept) return { state: 'accepted', by: accept.pubkey, at: msOf(accept), change: accept.id }
-
-  const declines = [
-    ...marked('declines'),
-    ...events.filter(
+  /** A `9101` about this suggestion, filed in its team, with that action. */
+  const stated = (action: string) =>
+    events.filter(
       (e) =>
         e.kind === KIND_ASSERTION &&
         tagValue(e, 'h') === suggestion.file.team &&
         tagValue(e, 't') === 'suggestion' &&
-        tagValue(e, 'action') === 'declined' &&
+        tagValue(e, 'action') === action &&
         e.tags.find((t) => t[0] === 'e' && !t[3])?.[1] === suggestion.id,
-    ),
-  ]
-  const decline = earliest(declines)
+    )
+  const earliest = (list: SignedEvent[]) => list.reduce<SignedEvent | undefined>((first, e) => (!first || later(first, e) ? e : first), undefined)
+
+  // An accept is the change itself: a marker on a change that does not make
+  // the suggested change says nothing, so nothing reads accepted while the
+  // file never moved.
+  const { sets = [], form, alsoBasedOn = [] } = suggestion.answer
+  const makesIt = (change: SignedEvent) => {
+    const set = fieldsSetIn(change)
+    return sets.every((s) => set.get(s.field) === s.value) && (!form || set.has(FORM_FIELD))
+  }
+  const accept = earliest(marked('accepts').filter(makesIt))
+  if (accept) return { state: 'accepted', by: accept.pubkey, at: msOf(accept), change: accept.id }
+
+  const decline = earliest([...marked('declines'), ...stated('declined').filter(mayAnswer)])
   if (decline) return { state: 'declined', by: decline.pubkey, at: msOf(decline) }
+
+  if (stated('withdrawn').some((e) => e.pubkey === suggestion.by)) return { state: 'withdrawn' }
 
   const self = events.find((e) => e.id === suggestion.id)
   const newer = events.find(
@@ -273,10 +359,10 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   )
   if (newer) return { state: 'replaced', by: newer.id }
 
-  const head = (field: string) => context.heads.get(field) ?? ''
-  const moved = (suggestion.answer.sets ?? []).some((s) => head(s.field) !== s.basedOn)
-  const form = suggestion.answer.form
-  const converted = form !== undefined && head(FORM_FIELD) !== form.basedOn
+  const none = (id: string) => (id === context.first ? '' : id)
+  const head = (field: string) => none(context.heads.get(field) ?? '')
+  const moved = [...sets, ...alsoBasedOn].some((s) => head(s.field) !== none(s.basedOn))
+  const converted = form !== undefined && head(FORM_FIELD) !== none(form.basedOn)
   const nowhere = form?.parent !== undefined && context.parentGone?.(form.parent) === true
   if (moved || converted || nowhere) return { state: 'lapsed' }
   return { state: 'waiting' }
@@ -288,6 +374,7 @@ export function suggestionsFor(
   context: SuggestionContext,
 ): { suggestion: Suggestion; state: Exclude<SuggestionState, { state: 'withdrawn' | 'replaced' }> }[] {
   const out: { suggestion: Suggestion; state: Exclude<SuggestionState, { state: 'withdrawn' | 'replaced' }> }[] = []
+  if (context.deleted) return out
   for (const event of context.events) {
     const suggestion = suggestionOf(event)
     if (!suggestion || suggestion.file.id !== file.id || suggestion.file.team !== file.team) continue
@@ -313,14 +400,25 @@ export type TodoPlace =
 /** The answer for a To-do's place. `statusHead` and `formHead` are the To-do's current `status` and `form` changes, `''` for none. */
 export function todoAnswer(place: TodoPlace, heads: { statusHead: string; formHead: string }): SuggestedAnswer {
   switch (place.to) {
+    // Each place rests on both the status and the form, so whichever a person
+    // answers through, the suggestion they passed over lapses.
     case 'issue':
-      return { form: { type: ISSUE_TYPE, basedOn: heads.formHead, parent: place.project } }
+      return { form: { type: ISSUE_TYPE, basedOn: heads.formHead, parent: place.project }, alsoBasedOn: [{ field: 'status', basedOn: heads.statusHead }] }
     case 'new-project':
-      return { form: { type: ISSUE_TYPE, basedOn: heads.formHead, newParent: { type: PROJECT_TYPE, title: place.title } } }
+      return {
+        form: { type: ISSUE_TYPE, basedOn: heads.formHead, newParent: { type: PROJECT_TYPE, title: place.title } },
+        alsoBasedOn: [{ field: 'status', basedOn: heads.statusHead }],
+      }
     case 'keep':
-      return { sets: [{ field: 'status', value: 'open', basedOn: heads.statusHead, stage: 'accepted' }] }
+      return {
+        sets: [{ field: 'status', value: 'open', basedOn: heads.statusHead, stage: 'accepted' }],
+        alsoBasedOn: [{ field: FORM_FIELD, basedOn: heads.formHead }],
+      }
     case 'turn-down':
-      return { sets: [{ field: 'status', value: 'rejected', basedOn: heads.statusHead, stage: 'dropped' }] }
+      return {
+        sets: [{ field: 'status', value: 'rejected', basedOn: heads.statusHead, stage: 'dropped' }],
+        alsoBasedOn: [{ field: FORM_FIELD, basedOn: heads.formHead }],
+      }
   }
 }
 
