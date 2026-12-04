@@ -1,5 +1,16 @@
 # @estiva-app/platform
 
+## 0.19.2
+
+After the relay refuses a read for the person's quota, the socket reader sends
+again as soon as the relay's window starts again (`Pacer.relayRollsOver`). It
+used to wait out the relay's pause and then a second wait, until the frames it
+sent before the refusal aged out of its own window. Buzz meters a fixed window,
+so those frames no longer count once it resets. With Peek's quota spent beside
+it, Miky's Ship Topics reopen was whole at 11.0 s, about 3 s of it this wait
+(SPD-7). The app's share of the window is unchanged. Nothing changes on the
+wire except when a retry goes out.
+
 ## 0.19.1
 
 A question the copy on the device answered with nothing is asked whole on a
