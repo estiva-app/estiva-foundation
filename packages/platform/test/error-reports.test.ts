@@ -456,6 +456,59 @@ test("the window's unhandled errors and rejections are reported until it stops l
   assert.equal(listeners.size, 0)
 })
 
+/** A window that can be told to leave, stay or be replaced, with the reporter listening to it on a clock the test moves. */
+function leavingWindow() {
+  let clock = 1_700_000_000_000
+  const { reporter, requests } = harness({ now: () => clock })
+  const listeners = new Map<string, (event: { error?: unknown; reason?: unknown }) => void>()
+  reporter.listen({
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type) => listeners.delete(type),
+  })
+  const fire = (type: string) => listeners.get(type)?.({})
+  const sentNames = () => requests.map((r) => `${JSON.parse(r.body).how} ${JSON.parse(r.body).named ?? JSON.parse(r.body).error.type}`)
+  return { reporter, fire, sentNames, advance: (ms: number) => (clock += ms) }
+}
+
+test('a page that is reloading or going elsewhere sends no failure for the reads it cut itself', async () => {
+  for (const leaves of ['beforeunload', 'pagehide']) {
+    const { reporter, fire, sentNames, advance } = leavingWindow()
+    fire(leaves)
+    advance(1)
+    reporter.failure('not-loaded', 'not-reached')
+    await flush()
+    assert.deepEqual(sentNames(), [], `after ${leaves}`)
+  }
+})
+
+test('a page that leaves still reports a crash and a refused write', async () => {
+  const { reporter, fire, sentNames } = leavingWindow()
+  fire('beforeunload')
+  reporter.report(chromeCrash('a is not a function'))
+  reporter.refused('rate-limited')
+  await flush()
+  assert.deepEqual(sentNames(), ['error SyntaxError', 'refused rate-limited'])
+})
+
+test('a page that stayed after all, or is still there ten seconds on, reports a real failure again', async () => {
+  const back = leavingWindow()
+  back.fire('pagehide')
+  back.fire('pageshow')
+  back.reporter.failure('not-loaded', 'not-reached')
+  await flush()
+  assert.deepEqual(back.sentNames(), ['failure not-loaded'], 'brought back by Back')
+
+  // A mail link or a download says the page is leaving and never that it stayed.
+  const download = leavingWindow()
+  download.fire('beforeunload')
+  download.advance(9_999)
+  download.reporter.failure('not-loaded', 'not-reached')
+  download.advance(1)
+  download.reporter.failure('not-loaded', 'told-to-wait')
+  await flush()
+  assert.deepEqual(download.sentNames(), ['failure not-loaded'], 'the second, ten seconds after the leave that never came')
+})
+
 test('the trail keeps the last ten steps, and a screen opened twice in a row once', async () => {
   const { reporter, requests } = harness()
   reporter.step({ screen: '/app/desk' })
