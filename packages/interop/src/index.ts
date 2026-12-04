@@ -303,6 +303,27 @@ export {
   readHistory,
 } from './fields.js'
 export { FORM_FIELD, formsIn, type Forms } from './forms.js'
+export {
+  KIND_SUGGESTION,
+  answering,
+  buildDecline,
+  buildSuggestion,
+  suggestionMarker,
+  suggestionOf,
+  suggestionState,
+  suggestionsFor,
+  todoAnswer,
+  todoPlaceOf,
+  type SuggestedAnswer,
+  type SuggestedFile,
+  type SuggestedForm,
+  type SuggestedSet,
+  type Suggestion,
+  type SuggestionContext,
+  type SuggestionMarker,
+  type SuggestionState,
+  type TodoPlace,
+} from './suggestions.js'
 
 /**
  * What an app link names, and where a file is mentioned — once for every app
