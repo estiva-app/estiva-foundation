@@ -162,6 +162,70 @@ describe('a read answered from the copy', () => {
 })
 
 /**
+ * Peek's Open work and Screener read a set of files by `#d` alone, every form a file may have had (§6.15), with a
+ * `limit` of ids × forms. No such list was remembered, so on every reopen those rows waited for the relay — 7–9 s
+ * into Miky's Desk on 4 Dec, once the socket's first window was spent.
+ */
+describe('a set of files read by their ids alone, every form each may have had', () => {
+  const OTHER = 'b'.repeat(64)
+  const NOTE = event(30840, [['d', 'note'], ['title', 'Note']])
+  const ISSUE = { ...event(30851, [['d', 'issue'], ['title', 'Issue']]), pubkey: OTHER }
+  const FORMS = [30840, 30842, 30851, 30852]
+  const SET = { fields: 'newest', kinds: FORMS, '#d': ['issue', 'note'], limit: 8 }
+
+  it('answers the set on the next page load, and each file of it alone, as the relay answered them', async () => {
+    const first = await pageLoad()
+    first.absorb([SET], [NOTE, ISSUE])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    assert.deepEqual(answerFromCopy(reload, [SET]), newestFirst([NOTE, ISSUE]))
+    assert.deepEqual(answerFromCopy(reload, [{ ...SET, '#d': ['note'], limit: 4 }]), [NOTE])
+  })
+
+  it('negative control: an answer that filled its limit may be cut, and the file is left to the relay', async () => {
+    // Four first records for one id, one of them someone else's under the same id: the relay may have left one out.
+    const SAME = { ...event(30840, [['d', 'note'], ['title', 'Same id, someone else']]), pubkey: OTHER }
+    const NOTE_AS_PAGE = event(30842, [['d', 'note']])
+    const NOTE_AS_ISSUE = event(30851, [['d', 'note']])
+    const ONE = { ...SET, '#d': ['note'], limit: 4 }
+    const first = await pageLoad()
+    first.absorb([ONE], [NOTE, SAME, NOTE_AS_PAGE, NOTE_AS_ISSUE])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    assert.equal(answerFromCopy(reload, [ONE]), null)
+  })
+
+  it('a set a reopen’s catch-up filled to its limit is left to the relay, which would cut it', async () => {
+    const SAME = { ...event(30840, [['d', 'note'], ['title', 'Same id, someone else']]), pubkey: OTHER }
+    const ONE = { ...SET, '#d': ['note'], limit: 4 }
+    const first = await pageLoad()
+    first.absorb([ONE], [NOTE])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    // The catch-up finds three more first records under the id; the list now holds as many as the read's limit.
+    const { limit: _limit, ...reconciled } = ONE
+    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [])
+    assert.equal(answerFromCopy(reload, [ONE]), null)
+  })
+
+  it('negative control: a limit below one first record per form and file is not remembered', async () => {
+    const first = await pageLoad()
+    first.absorb([{ ...SET, limit: 3 }], [NOTE, ISSUE])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    assert.equal(answerFromCopy(reload, [{ ...SET, limit: 3 }]), null)
+  })
+})
+
+/**
  * SPD-5 — Ship lists every issue by pages of the relay's whole limit, stepping `until` back until the list ends.
  * One such page may be cut, so the copy keeps none; the reader that walked every page says the list is whole.
  */
