@@ -349,6 +349,11 @@ function mostListRoots(roots: SnapshotFilter): number {
   return mostMatches(roots)
 }
 
+/** A list read whose `limit` only {@link mostListRoots} bounds, and these first records fill it: it may be cut. */
+function filledLimit(filter: SnapshotFilter, roots: number): boolean {
+  return typeof filter.limit === 'number' && filter.limit < mostMatches(listRoots(filter)) && roots >= filter.limit
+}
+
 /** Where a filter's `field` list sits among answered lists: the filter without that field or its `limit`. */
 function coverShape(filter: SnapshotFilter, field: string): string {
   const rest: SnapshotFilter = {}
@@ -629,8 +634,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     const key = snapshotListKey(filter)
     if (key === null) return
     const roots = answer.filter(snapshotMatcher(listRoots(filter)))
-    const filled = typeof filter.limit === 'number' && filter.limit < mostMatches(listRoots(filter)) && roots.length >= filter.limit
-    if (roots.length >= relayMaxLimit || filled) {
+    if (roots.length >= relayMaxLimit || filledLimit(filter, roots.length)) {
       if (lists.delete(key)) listsDirty = true
       return
     }
@@ -909,7 +913,9 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     held(filter) {
       if (filter.fields !== undefined) {
         const key = snapshotListKey(filter)
-        return key === null ? null : (heldList(key) ?? heldFromNeighbours(filter, key))
+        const list = key === null ? null : (heldList(key) ?? heldFromNeighbours(filter, key))
+        // A list a catch-up grew to its limit (two people's files under one id) the relay would cut: not answered.
+        return list && filledLimit(filter, list.filter(snapshotMatcher(listRoots(filter))).length) ? null : list
       }
       if (!answerable(filter)) return null
       return candidates(filter).filter(snapshotMatcher(filter))

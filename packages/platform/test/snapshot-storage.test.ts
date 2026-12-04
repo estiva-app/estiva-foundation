@@ -199,6 +199,21 @@ describe('a set of files read by their ids alone, every form each may have had',
     assert.equal(answerFromCopy(reload, [ONE]), null)
   })
 
+  it('a set a reopen’s catch-up filled to its limit is left to the relay, which would cut it', async () => {
+    const SAME = { ...event(30840, [['d', 'note'], ['title', 'Same id, someone else']]), pubkey: OTHER }
+    const ONE = { ...SET, '#d': ['note'], limit: 4 }
+    const first = await pageLoad()
+    first.absorb([ONE], [NOTE])
+    await first.flush()
+    first.close()
+
+    const reload = await pageLoad()
+    // The catch-up finds three more first records under the id; the list now holds as many as the read's limit.
+    const { limit: _limit, ...reconciled } = ONE
+    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [])
+    assert.equal(answerFromCopy(reload, [ONE]), null)
+  })
+
   it('negative control: a limit below one first record per form and file is not remembered', async () => {
     const first = await pageLoad()
     first.absorb([{ ...SET, limit: 3 }], [NOTE, ISSUE])
