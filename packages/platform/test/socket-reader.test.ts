@@ -227,6 +227,40 @@ test("a catch-up sends one NEG-OPEN, waits out a short quota pause first, and re
   )
 })
 
+test("after a quota refusal, a catch-up goes out when the relay's window starts again, not when this tab's own window has room", async () => {
+  // SPD-7: another app of the person's filled the relay's fixed 5 s window. The frames this tab sent before the relay
+  // said "retry in 3s" are in that old window; counted on, they held the retry until they aged out of this tab's 6 s.
+  const clock = fakeClock()
+  const { client, reconciles } = fakeClient()
+  let pausedUntil = 0
+  const { read } = readerOn(clock, client, {
+    budget: {
+      noteRateLimited: () => ((pausedUntil = clock.now() + 3_000), 3_000),
+      pausedForMs: () => Math.max(0, pausedUntil - clock.now()),
+    },
+  })
+  const first = Array.from({ length: PACING.perWindow }, (_, i) => read.reconcile!(RELAY, { kinds: [9], '#h': [`t${i}`] }, [], ME))
+  await clock.settle()
+  // Every one on the wire at t=0, the in-flight limit allowing; the first is refused for quota, the rest answered.
+  const refused = reconciles.shift()!
+  let sent = 1
+  while (sent < PACING.perWindow) {
+    const batch = reconciles.splice(0)
+    assert.ok(batch.length > 0, `only ${sent} of ${PACING.perWindow} comparisons went out at t=0`)
+    sent += batch.length
+    for (const r of batch) r.outcome({ ok: true, need: [], have: [] })
+    await clock.settle()
+  }
+  refused.outcome({ ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 3s' })
+  await Promise.all(first)
+
+  const again = read.reconcile!(RELAY, { kinds: [9], '#h': ['t0'] }, [], ME)
+  await clock.advance(3_000)
+  assert.equal(reconciles.length, 1, 'the comparison is on the wire once the relay said its window starts again')
+  reconciles[0].outcome({ ok: true, need: [], have: [] })
+  assert.equal((await again).ok, true)
+})
+
 test('a catch-up does not wait out a quota pause longer than the relay window: it says to ask plainly', async () => {
   const clock = fakeClock()
   const { client, reconciles } = fakeClient()

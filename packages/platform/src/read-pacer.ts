@@ -76,6 +76,13 @@ export interface Pacer {
    * its own `spill`; reads asked after this wait in their own lane as before.
    */
   promote(): void
+  /**
+   * The relay refused for its quota and said its window starts again at `at` (SPD-7). Buzz meters a fixed window, so
+   * from `at` on the frames this tab sent before it no longer count against the relay: they stop counting here too.
+   * Without it, a reopen refused while another app had the window full waited out the relay's pause and then a second
+   * wait for its own refused frames to age out of this window, about 3 s more on Miky's Topics (11 s in all).
+   */
+  relayRollsOver(at: number): void
 }
 
 const host = globalThis as unknown as PacerTimers
@@ -98,6 +105,8 @@ export function createPacer(options: PacerOptions): Pacer {
   const clicks: Waiter[] = []
   const ahead: Waiter[] = []
   let pumpTimer: unknown = null
+  // When the relay's window starts again, from its last quota refusal: frames sent before it stop counting then.
+  let rollsOverAt: number | null = null
 
   function grant(waiter: Waiter) {
     if (waiter.spillTimer !== null) timers.clearTimeout(waiter.spillTimer)
@@ -111,6 +120,10 @@ export function createPacer(options: PacerOptions): Pacer {
     pumpTimer = null
     const floor = now() - windowMs
     while (sent.length > 0 && sent[0] <= floor) sent.shift()
+    if (rollsOverAt !== null && rollsOverAt <= now()) {
+      while (sent.length > 0 && sent[0] < rollsOverAt) sent.shift()
+      rollsOverAt = null
+    }
     const outside = others(floor)
     const used = () => sent.length + outside.length
     while (clicks.length > 0) {
@@ -122,10 +135,11 @@ export function createPacer(options: PacerOptions): Pacer {
     while (clicks.length === 0 && ahead.length > 0 && used() + ahead[0].n <= perWindow - reserve) {
       grant(ahead.shift()!)
     }
-    // Wake when the oldest counted frame leaves the window.
+    // Wake when the oldest counted frame leaves the window, or the relay's window starts again if that is sooner.
     const oldest = Math.min(sent[0] ?? Infinity, outside[0] ?? Infinity)
     if (clicks.length + ahead.length > 0 && oldest !== Infinity) {
-      pumpTimer = timers.setTimeout(pump, Math.max(0, oldest + windowMs - now()))
+      const wake = Math.min(oldest + windowMs, rollsOverAt ?? Infinity)
+      pumpTimer = timers.setTimeout(pump, Math.max(0, wake - now()))
     }
   }
 
@@ -163,6 +177,11 @@ export function createPacer(options: PacerOptions): Pacer {
       // now — counted from when they were asked, every one would be starved and go before the click's own.
       for (const waiter of ahead) waiter.at = at
       clicks.unshift(...ahead.splice(0))
+      pump()
+    },
+    relayRollsOver(at) {
+      // The latest refusal names the window that matters: a later reset replaces an earlier one, never the reverse.
+      if (rollsOverAt === null || at > rollsOverAt) rollsOverAt = at
       pump()
     },
   }

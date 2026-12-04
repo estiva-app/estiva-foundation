@@ -253,7 +253,10 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
   // filled it unseen. The relay's stated wait, or the pause the budget took when it named none.
   const quotaRefused = (reason: string) => {
     options.budget.noteRateLimited(reason)
-    options.relayFull?.(retryHintMs(reason) ?? options.budget.pausedForMs())
+    const resetMs = retryHintMs(reason) ?? options.budget.pausedForMs()
+    options.relayFull?.(resetMs)
+    // The relay's window starts again then: what this tab sent before it stops counting (SPD-7).
+    pacer.relayRollsOver(now() + resetMs)
   }
   const spilled: number[] = []
   const spill = {
