@@ -6,6 +6,25 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.130.0 — 2026-12-04
+
+**Manifest: no change.** A suggested change (SPEC §6.16): `buildSuggestion`
+builds the `kind:1853` one side writes about a file, with the answer it
+proposes and the reason; `suggestionOf` reads one back; `answering` adds the
+`accepts` or `declines` marker to a person's own change; `buildDecline` is the
+`kind:9101` that turns one down when the file does not change;
+`buildWithdrawal` is the `kind:9101` by which its own signer takes one back (a
+suggestion is never deleted); `suggestionState` and `suggestionsFor` say what
+each reads as (accepted, declined, lapsed, waiting; withdrawn and replaced
+ones are left out). An accept counts only on a change that makes the
+suggested change, and an answer only from a signer the caller's `mayAnswer`
+lets answer: who may accept or say no is each company's rule. `todoAnswer` and
+`todoPlaceOf` are the answers a To-do's suggestion may propose (TYPES.md);
+each rests on both the To-do's status and its form, so a different answer
+lapses it with no marker. `suggestionRefusal` puts the relay's refusal in
+words a person reads. Nothing here signs or reads the relay. No app writes a
+suggestion until the relay takes the kind.
+
 ## 0.129.0 — 2026-12-02
 
 **Manifest: no change.** `projectEvents`, the bulk read, now sets `forms` on a
