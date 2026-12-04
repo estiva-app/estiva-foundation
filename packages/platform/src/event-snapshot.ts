@@ -299,7 +299,7 @@ export function snapshotListKey(filter: SnapshotFilter): string | null {
   if (filter.fields !== 'newest') return null
   const roots = listRoots(filter)
   if (!answerable(roots)) return null
-  if (filter.limit !== undefined && !(typeof filter.limit === 'number' && filter.limit >= mostMatches(roots))) return null
+  if (filter.limit !== undefined && !(typeof filter.limit === 'number' && filter.limit >= mostListRoots(roots))) return null
   const keys = Object.keys(filter)
     .filter((k) => k !== 'limit')
     .sort()
@@ -331,6 +331,22 @@ function mostMatches(filter: SnapshotFilter): number {
     if (d !== undefined && kinds.every(isAddressableKind)) most = Math.min(most, kinds.length * authors * d)
   }
   return most
+}
+
+/**
+ * The most first records a list read can match: {@link mostMatches}, or for files read by `#d` alone, one first record
+ * of each kind for each file. That is how interop reads a set of files whose type may have changed (§6.15): every form
+ * by its one id, with no `authors`, as a file that changed type may have a first record by someone else, and its
+ * `limit` is ids × forms, this same bound. Without it no such list was remembered, and on every reopen Peek's Open
+ * work and Screener files waited for the relay, about 7 s once the socket's first window was spent (4 Dec).
+ */
+function mostListRoots(roots: SnapshotFilter): number {
+  const kinds = roots.kinds as number[] | undefined
+  const d = Array.isArray(roots['#d']) ? (roots['#d'] as unknown[]).length : undefined
+  if (roots.authors === undefined && kinds?.length && d !== undefined && kinds.every(isAddressableKind)) {
+    return Math.min(mostMatches(roots), kinds.length * d)
+  }
+  return mostMatches(roots)
 }
 
 /** Where a filter's `field` list sits among answered lists: the filter without that field or its `limit`. */
@@ -605,13 +621,16 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * Remember a list read's share of a plain answer, which may answer several
    * filters at once: a first record belongs to each list it matches, a change
    * to the lists of the first record its `a` names. An answer of the relay's
-   * whole page of first records may be cut, so it is not remembered.
+   * whole page of first records may be cut, so it is not remembered; nor one
+   * that filled a limit set by one first record per kind and file, which only
+   * two people's files sharing an id can fill.
    */
   function rememberList(filter: SnapshotFilter, answer: SignedEvent[]) {
     const key = snapshotListKey(filter)
     if (key === null) return
     const roots = answer.filter(snapshotMatcher(listRoots(filter)))
-    if (roots.length >= relayMaxLimit) {
+    const filled = typeof filter.limit === 'number' && filter.limit < mostMatches(listRoots(filter)) && roots.length >= filter.limit
+    if (roots.length >= relayMaxLimit || filled) {
       if (lists.delete(key)) listsDirty = true
       return
     }

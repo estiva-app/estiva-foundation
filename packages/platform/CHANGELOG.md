@@ -1,5 +1,18 @@
 # @estiva-app/platform
 
+## 0.20.1
+
+The copy remembers a set of files read by their ids alone. Interop reads every
+form a file may have had (§6.15) by `#d` with no `authors`, and a `limit` of
+ids × forms; the copy judged that `limit` able to cut the answer and kept no
+list for it, so the read was never answered from the copy, the whole set or
+one file of it. Peek's Open work and Screener files waited for the relay on
+every reopen: 7–9 s into Miky's Desk on 4 Dec, once the socket's first window
+was spent (was 1.9 s on 3 Dec only while the relay answered within it). Such a
+read is now bounded at one first record per kind and file. An answer that
+fills that limit, which only two people's files under one id can do, is still
+not remembered.
+
 ## 0.20.0
 
 The error reporter sends no failure from a page that is leaving. `listen(window)`
