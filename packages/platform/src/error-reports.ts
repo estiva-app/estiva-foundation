@@ -208,10 +208,13 @@ export type FetchLike = (
   init: { method: 'POST'; keepalive: boolean; headers: Record<string, string>; body: string },
 ) => Promise<unknown>
 
-/** A window, as far as listening for its errors goes. */
+/** What a window tells the reporter: its errors, and the page leaving or staying after all. */
+export type ErrorEventType = 'error' | 'unhandledrejection' | 'beforeunload' | 'pagehide' | 'pageshow'
+
+/** A window, as far as listening for its errors and its leaving goes. */
 export interface ErrorEventTarget {
-  addEventListener(type: 'error' | 'unhandledrejection', listener: (event: { error?: unknown; reason?: unknown }) => void): void
-  removeEventListener(type: 'error' | 'unhandledrejection', listener: (event: { error?: unknown; reason?: unknown }) => void): void
+  addEventListener(type: ErrorEventType, listener: (event: { error?: unknown; reason?: unknown }) => void): void
+  removeEventListener(type: ErrorEventType, listener: (event: { error?: unknown; reason?: unknown }) => void): void
 }
 
 export interface ErrorReporter {
@@ -222,6 +225,10 @@ export interface ErrorReporter {
    * (a name outside {@link FAILURES} is sent as `unnamed`), and why when that
    * is known: `reason`, or else what the `reason` option answers. Once per
    * name and reason per screen per tab. Never throws.
+   *
+   * Not sent while the page is leaving (see {@link ErrorReporter.listen}):
+   * a page that reloads or goes elsewhere has its own requests cancelled,
+   * and draws "didn't load" for them in a moment nobody sees (PEE-86).
    */
   failure(what: Failure, reason?: FailureReason): void
   /**
@@ -233,7 +240,11 @@ export interface ErrorReporter {
   refused(code: string): void
   /** Record a step for the trail: a screen opened or one of our named actions. */
   step(step: ReportStep): void
-  /** Report the window's unhandled errors and rejections; returns the way to stop. */
+  /**
+   * Report the window's unhandled errors and rejections, and watch for the
+   * page leaving, so a failure it draws on its way out is not reported;
+   * returns the way to stop.
+   */
   listen(target: ErrorEventTarget): () => void
   /** The bodies sent so far, newest last (for a probe). */
   readonly sent: readonly ErrorReportBody[]
@@ -244,6 +255,17 @@ const MAX_MESSAGE = 200
 const SIGNED_OUT_RETRY_MS = 10_000
 const MAX_FRAMES = 50
 const MAX_TRAIL = 10
+/**
+ * How long after the page says it is leaving a failure goes unreported (Ship's SHI-68 rule, shared since PEE-86).
+ * Traced on production, 23 Nov: Ship opened a second time 0.9 s after the first, four reads cancelled, and a
+ * "Could not load" report 1 ms later; Peek's and Leaf's reloads filed the same (Sentry PEEK-9, LEAF-3).
+ *
+ * `beforeunload` comes before the requests are cancelled, `pagehide` as the page goes; `pageshow` says it stayed
+ * (Back brought it again). A link the browser gave up on (a mail address, a download) says it is leaving and never
+ * that it stayed, so the hold ends by the clock: longer than a page takes to be replaced, short enough that a real
+ * failure soon after is still reported.
+ */
+const LEAVE_HOLDS_MS = 10_000
 
 const QUOTES = /["'`‘’“”«»]/
 
@@ -387,6 +409,7 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
     typeof screen === 'string' && options.screens.includes(screen) ? screen : '<unknown>'
 
   let signedOutAt = Number.NEGATIVE_INFINITY
+  let leavingUntil = Number.NEGATIVE_INFINITY
 
   async function deliver(body: ErrorReportBody, kind: string, kinds: Set<string>): Promise<void> {
     const token = await options.token()
@@ -484,6 +507,7 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
   return {
     report,
     failure(what, reason) {
+      if (now() < leavingUntil) return
       reportHandled('failure', (FAILURES as readonly string[]).includes(what) ? what : 'unnamed', reason)
     },
     refused(code) {
@@ -494,11 +518,23 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
     listen(target) {
       const onError = (event: { error?: unknown }) => report(event.error, 'error')
       const onRejection = (event: { reason?: unknown }) => report(event.reason, 'unhandled-rejection')
+      const onLeave = () => {
+        leavingUntil = now() + LEAVE_HOLDS_MS
+      }
+      const onStay = () => {
+        leavingUntil = Number.NEGATIVE_INFINITY
+      }
       target.addEventListener('error', onError)
       target.addEventListener('unhandledrejection', onRejection)
+      target.addEventListener('beforeunload', onLeave)
+      target.addEventListener('pagehide', onLeave)
+      target.addEventListener('pageshow', onStay)
       return () => {
         target.removeEventListener('error', onError)
         target.removeEventListener('unhandledrejection', onRejection)
+        target.removeEventListener('beforeunload', onLeave)
+        target.removeEventListener('pagehide', onLeave)
+        target.removeEventListener('pageshow', onStay)
       }
     },
     sent,

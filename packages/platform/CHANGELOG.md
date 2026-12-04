@@ -1,5 +1,17 @@
 # @estiva-app/platform
 
+## 0.20.0
+
+The error reporter sends no failure from a page that is leaving. `listen(window)`
+now also watches `beforeunload` and `pagehide`; for ten seconds after either,
+or until `pageshow` says the page stayed, `failure()` sends nothing. A reload or
+a second open mid-load cancels the page's own reads, and it drew "Could not
+load" for them in a moment nobody saw: Ship's own guard (SHI-68) stopped that
+there on 23 Nov, and Peek and Leaf kept filing it (Sentry PEEK-9, LEAF-3;
+PEE-86). The rule now lives here, for all three. Crashes and refused writes
+are reported as before. `ErrorEventTarget` takes the three new event types; a
+window already fits it.
+
 ## 0.19.2
 
 After the relay refuses a read for the person's quota, the socket reader sends
