@@ -415,7 +415,7 @@ test('a read refused as signed too long ago is signed again stamped now, and ret
       return { status: answer.status, text: async () => answer.body, headers: { get: () => null } }
     },
   })
-  assert.deepEqual(await relay.query([{ kinds: [9] }]), [event])
+  assert.deepEqual(await relay.query([{ kinds: [9] }]).catch((error) => error.message), [event])
   assert.equal(auths.length, 2)
   assert.equal(stampOf(auths[0]), 1_764_148_156)
   assert.equal(stampOf(auths[1]), 1_764_148_156 + 370)
