@@ -872,6 +872,8 @@ describe('reconcile (NIP-77)', () => {
     await Promise.resolve()
     assert.equal(quietDone, false, 'a frame since its wait began keeps it open')
     h.advance(1_000) // nothing since: ends
+    await new Promise((r) => setImmediate(r))
+    assert.equal(quietDone, true, 'nothing since its wait began ends it at its timeout')
     const result = await quiet
     assert.equal(result.ok === false ? result.reason : 'ok', 'timeout')
 
