@@ -440,7 +440,10 @@ export function isReplayRefusal(status: number, text: string): boolean {
  * relay's time is not readable from a browser.
  */
 export function isStaleSignatureRefusal(status: number, text: string): boolean {
-  return status === 401 && /nip-98:.*timestamp outside/i.test(text)
+  if (status !== 401) return false
+  // Two plain finds, not one pattern with `.*`: the relay's body is not ours, and `.*` is slow on a long one (CodeQL).
+  const said = text.toLowerCase()
+  return said.includes('nip-98:') && said.includes('timestamp outside')
 }
 
 /**
