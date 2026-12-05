@@ -353,6 +353,22 @@ test('a cut answer covers nothing beyond its own key', async () => {
   assert.equal(snap.answer([{ kinds: [1851], '#a': [all[0]], limit: 2 }]), null)
 })
 
+test("queryAll's last page (`until` its oldest second) leaves a whole answer whole; a cut one does not (fe9323ae)", async () => {
+  const { snap } = await fresh()
+  const relay = 'c'.repeat(64)
+  const rosters = [0, 1, 2].map((i) => ev(39000, 100 + i, [['d', `team-${i}`]], relay))
+  // A team list asks the rosters a page at a time (4 here); a smaller limit is answered by that whole answer.
+  snap.absorb([{ kinds: [39000], limit: 4 }], rosters)
+  assert.equal(snap.answer([{ kinds: [39000], limit: 2 }])?.length, 2)
+  // `queryAll` then asks one more page, at the oldest second it read, to confirm the end: nothing older.
+  snap.absorb([{ kinds: [39000], limit: 4, until: 100 }], [rosters[0]!])
+  assert.equal(snap.answer([{ kinds: [39000], limit: 2 }])?.length, 2, 'the next Teams read is still answered by the copy')
+  // The same question from `since` on, cut by its limit, may have left events out: the copy no longer says it has them all.
+  const newer = [3, 4, 5, 6].map((i) => ev(39000, 200 + i, [['d', `team-${i}`]], relay))
+  snap.absorb([{ kinds: [39000], limit: 4, since: 150 }], newer)
+  assert.equal(snap.answer([{ kinds: [39000], limit: 2 }]), null)
+})
+
 test('a limit past the most a filter can match never cuts it: a set of roots, a set of profiles', async () => {
   const { snap } = await fresh()
   const alice = ev(0, 10, [], '1'.repeat(64))
