@@ -6,6 +6,15 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.130.1 — 2026-12-05
+
+**Manifest: no change.** A To-do (a highlight whose `word` is `todo`) is named
+by its word, as the other words are: its noun is `to-do`, so a row reads
+"To-do: …" where it read "Highlight: …" (SCO-4). Its statuses already read
+through the type's vocabulary: a kept one is Open, a kept one done is
+Resolved (TYPES `osnova.highlight`). No answers are offered on a To-do here:
+answering one is the app's own (Ship's Scope to decide).
+
 ## 0.130.0 — 2026-12-04
 
 **Manifest: no change.** A suggested change (SPEC §6.16): `buildSuggestion`
