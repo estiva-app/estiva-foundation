@@ -452,10 +452,15 @@ describe('a refused read leaves no rejection unhandled (c8260d1f)', () => {
       new Promise((resolve, reject) => waiting.push({ release: () => base.query(filters).then(resolve), refuse: () => reject(new TypeError('Failed to fetch')) }))
     return { ...base, query, waiting }
   }
-  /** Every rejection nobody handled while `run` ran, once the queue has drained (Leaf's Home, Sentry LEAF-H). */
+  /**
+   * Every rejection nobody handled while `run` ran, once the queue has drained (Leaf's Home, Sentry LEAF-H). The
+   * runner's own listeners stand aside meanwhile, so one is counted here and asserted, not reported as a throw.
+   */
   async function unhandledDuring(run) {
     const seen = []
     const note = (reason) => seen.push(reason)
+    const runner = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
     process.on('unhandledRejection', note)
     try {
       await run()
@@ -463,6 +468,7 @@ describe('a refused read leaves no rejection unhandled (c8260d1f)', () => {
       await new Promise((resolve) => setImmediate(resolve))
     } finally {
       process.off('unhandledRejection', note)
+      for (const listener of runner) process.on('unhandledRejection', listener)
     }
     return seen
   }
