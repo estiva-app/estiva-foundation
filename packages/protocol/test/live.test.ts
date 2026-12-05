@@ -19,7 +19,7 @@ import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND } from '../dist/index.js'
 import type { ReconcileOutcome, SignedEvent, UnsignedEvent } from '../dist/index.js'
-import { createLiveRelay, Negentropy, NegentropySet, parseFrame, toWebSocketUrl, type SocketLike } from '../dist/index.js'
+import { createLiveRelay, Negentropy, NegentropySet, parseFrame, RECONCILE_SLOW_MS, toWebSocketUrl, type SocketLike } from '../dist/index.js'
 
 /*
   Two helpers vitest provided and `node:test` does not, written out rather than
@@ -124,6 +124,8 @@ function fakeSigner() {
 interface HarnessOptions {
   credential?: () => { accessToken: string; pubkey: string } | null
   backoff?: { baseMs: number; maxMs: number; jitter: () => number }
+  /** The client's own clock on the fake one too (it stamps AUTH with the real time otherwise). */
+  fakeNow?: boolean
 }
 
 function harness(opts: HarnessOptions = {}) {
@@ -149,6 +151,7 @@ function harness(opts: HarnessOptions = {}) {
       ;(handle as Timer).cleared = true
     },
     backoff: opts.backoff ?? { baseMs: 1, maxMs: 2, jitter: () => 0 },
+    ...(opts.fakeNow ? { now: () => clock } : {}),
   })
   return {
     relay,
@@ -834,6 +837,51 @@ describe('reconcile (NIP-77)', () => {
     const result = await outcome
     assert.equal(result.ok === false ? result.reason : 'ok', 'timeout')
     assert.equal(s.sentOf('NEG-CLOSE').length, 1)
+  })
+
+  it('a relay slow to compare while it answers other questions is waited for, not given up on', async () => {
+    const h = harness({ fakeNow: true })
+    const s = await reachLive(h)
+    let settled = false
+    const outcome = h.relay.reconcile({ kinds: [9] }, held, { timeoutMs: 1_000 })
+    void outcome.then(() => (settled = true))
+    // Building a big set: another question is answered meanwhile, this one only after three timeouts' worth.
+    h.advance(600)
+    s.deliver(['EOSE', 'another-read'])
+    h.advance(900)
+    s.deliver(['NOTICE', 'something else'])
+    h.advance(900)
+    await Promise.resolve()
+    assert.equal(settled, false, 'still waiting while the relay answers on the socket')
+    assert.equal(s.sentOf('NEG-CLOSE').length, 0)
+    const step = serve(s, relaySet)
+    step()
+    step()
+    assert.deepEqual(await outcome, { ok: true, need: [id(5)], have: [id(1)] })
+  })
+
+  it('a slow comparison still ends once the relay goes quiet, and at most a bounded wait after its timeout', async () => {
+    const h = harness({ fakeNow: true })
+    const s = await reachLive(h)
+    const quiet = h.relay.reconcile({ kinds: [9] }, held, { timeoutMs: 1_000 })
+    h.advance(500)
+    s.deliver(['EOSE', 'another-read'])
+    h.advance(500) // the first wait ends with a frame since: waits on
+    h.advance(1_000) // nothing since: ends
+    const result = await quiet
+    assert.equal(result.ok === false ? result.reason : 'ok', 'timeout')
+
+    const chatty = h.relay.reconcile({ kinds: [1] }, held, { timeoutMs: 1_000 })
+    let settled = false
+    void chatty.then(() => (settled = true))
+    for (let waited = 0; waited < 1_000 + RECONCILE_SLOW_MS - 500 && !settled; waited += 500) {
+      s.deliver(['NOTICE', 'keeps talking'])
+      h.advance(500)
+      await Promise.resolve()
+    }
+    h.advance(1_000)
+    const capped = await chatty
+    assert.equal(capped.ok === false ? capped.reason : 'ok', 'timeout', 'ends after its timeout and the slow bound')
   })
 
   it('a relay that never lets the socket in ends the reconciliation as timed out', async () => {

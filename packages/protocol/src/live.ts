@@ -220,6 +220,12 @@ export type ReconcileOutcome =
 export const RECONCILE_TIMEOUT_MS = 15_000
 
 /**
+ * How much longer than its timeout a reconciliation waits while the relay keeps answering other questions on the
+ * socket: it is building a big set, not gone. Bounded, so one it never answers still ends.
+ */
+export const RECONCILE_SLOW_MS = 20_000
+
+/**
  * Each outgoing NIP-77 message, in bytes before hex. Hex doubles it, and the
  * relay takes frames up to its NIP-11 `max_message_length` (512 KiB on ours).
  */
@@ -243,6 +249,10 @@ interface LiveReconciliation {
   retryTimer: unknown
   timeout: unknown
   timeoutMs: number
+  /** When it was last sent to the relay (`NEG-OPEN`), `null` before; a reconnect opens it afresh. */
+  openedAt: number | null
+  /** When its current wait began. */
+  armedAt: number
   resolve: (outcome: ReconcileOutcome) => void
 }
 
@@ -400,6 +410,8 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
   /** The id of the AUTH event in flight, so its `OK` is distinguishable. */
   let pendingAuthEventId: string | null = null
   let nextSubId = 0
+  /** When the socket last brought any frame: a relay answering other questions is slow, not silent. */
+  let lastFrameAt = -Infinity
 
   function setState(next: RelayState) {
     if (state === next) return
@@ -477,8 +489,18 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
 
   function armReconcileTimeout(rec: LiveReconciliation) {
     if (rec.timeout !== null) clearTimer(rec.timeout)
+    rec.armedAt = now()
     rec.timeout = setTimer(() => {
       rec.timeout = null
+      // Slow, not silent: the relay is building a big set (a person's whole issue list took 1–5 s on 5 Dec) while it
+      // answers other questions on this socket. Waiting on costs seconds; giving up makes the caller ask the whole
+      // question instead, 6 MB for Miky's issues. A relay that sent nothing since still ends it now.
+      const opened = rec.openedAt
+      if (state === 'live' && opened !== null && lastFrameAt > rec.armedAt && now() - opened < rec.timeoutMs + RECONCILE_SLOW_MS) {
+        log('reconciliation slow; waiting on', { subId: rec.id })
+        armReconcileTimeout(rec)
+        return
+      }
       log('reconciliation timed out', { subId: rec.id })
       finishReconciliation(rec, { ok: false, reason: 'timeout', message: 'the relay did not answer in time' }, true)
     }, rec.timeoutMs)
@@ -495,6 +517,7 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
     rec.need.clear()
     rec.have.clear()
     rec.answered = false
+    rec.openedAt = now()
     send(['NEG-OPEN', rec.id, rec.filter, rec.negentropy.initiate()])
     armReconcileTimeout(rec)
   }
@@ -654,6 +677,7 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
   }
 
   function onFrame(raw: unknown) {
+    lastFrameAt = now()
     const frame = parseFrame(raw)
     switch (frame.type) {
       case 'AUTH':
@@ -790,6 +814,8 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
           retryTimer: null,
           timeout: null,
           timeoutMs: reconcileOptions?.timeoutMs ?? RECONCILE_TIMEOUT_MS,
+          openedAt: null,
+          armedAt: 0,
           resolve,
         }
         reconciliations.set(rec.id, rec)

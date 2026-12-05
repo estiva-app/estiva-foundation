@@ -201,6 +201,7 @@ export {
   createLiveRelay,
   RELAY_BUSY_CLOSED,
   RECONCILE_TIMEOUT_MS,
+  RECONCILE_SLOW_MS,
 } from './live.js'
 export { Negentropy, NegentropySet } from './negentropy.js'
 
