@@ -1,5 +1,17 @@
 # @estiva-app/platform
 
+## 0.20.2
+
+A whole answer in the copy stays whole after `queryAll`'s last page. The copy
+remembers an answer by its filter without `since` and `until`, and an answer
+for a window of time is not whole; so the one more page `queryAll` asks at the
+oldest second it read, to confirm the end, marked the all-time answer it had
+just completed as not whole, and the copy then refused that question. Ship's
+Teams list asks the team rosters this way: in about half of Miky's reopens on
+5 Dec it waited 3.4–7.2 s for the relay, holding the whole screen back. A
+time-bounded answer now leaves a whole answer whole unless it was cut by its
+limit, which may have left events out.
+
 ## 0.20.1
 
 The copy remembers a set of files read by their ids alone. Interop reads every
