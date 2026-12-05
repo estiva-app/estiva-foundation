@@ -392,6 +392,50 @@ test('a 401 that is not a replay is asked once, as before', async () => {
   assert.equal(auths.length, 1)
 })
 
+// ── a signed request stamped too long ago ──────────────────────────────────
+// Leaf, 26 Nov (LFB-18): a laptop asleep between a read's stamp and the relay; the document said "Could not load".
+
+const STALE = { status: 401, body: JSON.stringify({ error: 'NIP-98: NIP-98 HTTP Auth verification failed: event timestamp outside ±60s window (delta: 370s)' }) }
+
+/** The `created_at` of the kind:27235 event behind an `Authorization: Nostr …` header. */
+const stampOf = (auth) => JSON.parse(Buffer.from(auth.slice('Nostr '.length), 'base64').toString('utf8')).created_at
+
+test('a read refused as signed too long ago is signed again stamped now, and returns what the relay then sends', async (t) => {
+  mock.timers.enable({ apis: ['Date'], now: 1_764_148_156_000 })
+  t.after(() => mock.timers.reset())
+  const event = { id: 'e1', kind: 9 }
+  const answers = [STALE, { status: 200, body: JSON.stringify([event]) }]
+  const auths = []
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    fetch: async (_url, init) => {
+      const answer = answers[auths.length]
+      auths.push(init.headers.authorization)
+      // The laptop sleeps while the first request is out.
+      if (auths.length === 1) mock.timers.tick(370_000)
+      return { status: answer.status, text: async () => answer.body, headers: { get: () => null } }
+    },
+  })
+  assert.deepEqual(await relay.query([{ kinds: [9] }]).catch((error) => error.message), [event])
+  assert.equal(auths.length, 2)
+  assert.equal(stampOf(auths[0]), 1_764_148_156)
+  assert.equal(stampOf(auths[1]), 1_764_148_156 + 370)
+})
+
+test('a publish refused as signed too long ago is sent once more and saved', async () => {
+  const signed = { id: 'e3', kind: 1, pubkey: 'p', created_at: 1, tags: [], content: 'hi', sig: 's' }
+  const taken = { status: 200, body: JSON.stringify({ accepted: true, event_id: 'e3', message: '' }) }
+  const { relay, auths } = signedScriptedRelay([STALE, taken])
+  assert.equal((await relay.publish(signed)).ok, true)
+  assert.equal(auths.length, 2)
+  assert.notEqual(auths[1], auths[0])
+})
+
+test('a read refused as signed too long ago twice is not asked a third time, and fails', async () => {
+  const { relay, auths } = signedScriptedRelay([STALE])
+  await assert.rejects(relay.query([{ kinds: [9] }]), /timestamp outside/)
+  assert.equal(auths.length, 2)
+})
+
 test('an app with its own transport gets a refused replay asked again too', async () => {
   const answers = [{ status: REPLAY.status, text: REPLAY.body }, { status: 200, text: '[]' }]
   let asks = 0

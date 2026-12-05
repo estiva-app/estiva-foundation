@@ -4,6 +4,17 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.74.0 — 2026-12-05
+
+**Wire bytes: unchanged.** A request the relay refuses because its NIP-98
+authorization was stamped more than a minute from the relay's clock (`401
+NIP-98: … event timestamp outside ±60s window`) is signed again, stamped now,
+and sent once more, as a refused replay already is (one resend in all). The
+stamp is taken before Estiva ID's `/sign` round trip, so a laptop asleep between
+the stamp and the relay sent a stamp minutes old, and Leaf said "Could not
+load" (LFB-18). New export: `isStaleSignatureRefusal`. A device clock itself a
+minute out is still refused: the relay's time is not readable from a browser.
+
 ## 0.73.0 — 2026-12-01
 
 **Wire bytes: unchanged; when they are sent changes, for an app that asks.** A
