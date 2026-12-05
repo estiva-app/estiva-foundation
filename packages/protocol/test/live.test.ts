@@ -19,7 +19,7 @@ import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND } from '../dist/index.js'
 import type { ReconcileOutcome, SignedEvent, UnsignedEvent } from '../dist/index.js'
-import { createLiveRelay, Negentropy, NegentropySet, parseFrame, RECONCILE_SLOW_MS, toWebSocketUrl, type SocketLike } from '../dist/index.js'
+import { createLiveRelay, Negentropy, NegentropySet, parseFrame, toWebSocketUrl, type SocketLike } from '../dist/index.js'
 
 /*
   Two helpers vitest provided and `node:test` does not, written out rather than
@@ -864,24 +864,31 @@ describe('reconcile (NIP-77)', () => {
     const h = harness({ fakeNow: true })
     const s = await reachLive(h)
     const quiet = h.relay.reconcile({ kinds: [9] }, held, { timeoutMs: 1_000 })
+    let quietDone = false
+    void quiet.then(() => (quietDone = true))
     h.advance(500)
     s.deliver(['EOSE', 'another-read'])
     h.advance(500) // the first wait ends with a frame since: waits on
+    await Promise.resolve()
+    assert.equal(quietDone, false, 'a frame since its wait began keeps it open')
     h.advance(1_000) // nothing since: ends
     const result = await quiet
     assert.equal(result.ok === false ? result.reason : 'ok', 'timeout')
 
+    // The relay's slow bound is 20 s past the timeout; a socket that never stops talking still ends there.
     const chatty = h.relay.reconcile({ kinds: [1] }, held, { timeoutMs: 1_000 })
     let settled = false
     void chatty.then(() => (settled = true))
-    for (let waited = 0; waited < 1_000 + RECONCILE_SLOW_MS - 500 && !settled; waited += 500) {
+    for (let waited = 0; waited < 20_500; waited += 500) {
       s.deliver(['NOTICE', 'keeps talking'])
       h.advance(500)
       await Promise.resolve()
     }
-    h.advance(1_000)
+    assert.equal(settled, false, 'still waiting just before its timeout and the slow bound')
+    s.deliver(['NOTICE', 'keeps talking'])
+    h.advance(500)
     const capped = await chatty
-    assert.equal(capped.ok === false ? capped.reason : 'ok', 'timeout', 'ends after its timeout and the slow bound')
+    assert.equal(capped.ok === false ? capped.reason : 'ok', 'timeout', 'ends at its timeout and the slow bound, not later')
   })
 
   it('a relay that never lets the socket in ends the reconciliation as timed out', async () => {

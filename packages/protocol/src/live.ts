@@ -249,7 +249,7 @@ interface LiveReconciliation {
   retryTimer: unknown
   timeout: unknown
   timeoutMs: number
-  /** When it was last sent to the relay (`NEG-OPEN`), `null` before; a reconnect opens it afresh. */
+  /** When its current round was sent (`NEG-OPEN` or `NEG-MSG`), `null` before; a reconnect opens it afresh. */
   openedAt: number | null
   /** When its current wait began. */
   armedAt: number
@@ -487,23 +487,24 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
     rec.resolve(outcome)
   }
 
-  function armReconcileTimeout(rec: LiveReconciliation) {
+  function armReconcileTimeout(rec: LiveReconciliation, ms = rec.timeoutMs) {
     if (rec.timeout !== null) clearTimer(rec.timeout)
     rec.armedAt = now()
     rec.timeout = setTimer(() => {
       rec.timeout = null
       // Slow, not silent: the relay is building a big set (a person's whole issue list took 1–5 s on 5 Dec) while it
       // answers other questions on this socket. Waiting on costs seconds; giving up makes the caller ask the whole
-      // question instead, 6 MB for Miky's issues. A relay that sent nothing since still ends it now.
-      const opened = rec.openedAt
-      if (state === 'live' && opened !== null && lastFrameAt > rec.armedAt && now() - opened < rec.timeoutMs + RECONCILE_SLOW_MS) {
+      // question instead, 6 MB for Miky's issues. A relay that sent nothing since still ends it now, and a round
+      // never waits past its timeout plus RECONCILE_SLOW_MS.
+      const left = rec.openedAt === null ? 0 : rec.openedAt + rec.timeoutMs + RECONCILE_SLOW_MS - now()
+      if (state === 'live' && lastFrameAt > rec.armedAt && left > 0) {
         log('reconciliation slow; waiting on', { subId: rec.id })
-        armReconcileTimeout(rec)
+        armReconcileTimeout(rec, Math.min(rec.timeoutMs, left))
         return
       }
       log('reconciliation timed out', { subId: rec.id })
       finishReconciliation(rec, { ok: false, reason: 'timeout', message: 'the relay did not answer in time' }, true)
-    }, rec.timeoutMs)
+    }, ms)
   }
 
   function openReconciliation(rec: LiveReconciliation) {
@@ -541,6 +542,7 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
       return
     }
     send(['NEG-MSG', rec.id, next])
+    rec.openedAt = now()
     armReconcileTimeout(rec)
   }
 
