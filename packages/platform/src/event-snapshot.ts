@@ -609,8 +609,9 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       const cut = !bounded && (sent.length >= limit || (asked.length === 1 && answer.length >= limit))
       // Whole only for all time: an answer from `since` on says nothing about what came before it. Its key leaves `since`
       // and `until` out, so it is the all-time question's key too: one the copy already holds whole stays whole when this
-      // answer was not cut, as `queryAll`'s last page (`until` the oldest second it read) says nothing is missing. A cut
-      // one may have left events out between the two, and makes it no longer whole (Ship's Teams, fe9323ae).
+      // answer was not cut. It only adds events to that whole answer (as of when it was asked), and `queryAll`'s last
+      // page (`until` the oldest second it read) is such an answer. A cut one may have left events out between the two,
+      // and makes it no longer whole (Ship's Teams, fe9323ae).
       const timeBounded = filter.since !== undefined || filter.until !== undefined
       markAnswered(filter, !cut && (!timeBounded || whole.has(snapshotFilterKey(filter))))
       const floor = cut && sent.length ? Math.min(...sent.map((event) => event.created_at)) : cut ? Infinity : -Infinity
