@@ -4,6 +4,19 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.75.0 — 2026-12-05
+
+**Wire bytes: unchanged; how long a comparison is waited for changes.** A NIP-77
+comparison the relay has not answered by its timeout, on a socket that has
+brought any other frame since its wait began, is waited for again, up to
+`RECONCILE_SLOW_MS` (20 s, new export) past the timeout, counted per round. A
+socket that keeps bringing frames while the relay never answers this one ends
+there (Ship's catch-up: 5 s + 20 s, then the plain ask as before); one that
+brings nothing ends at the timeout, as before. The relay was building
+a big set, not gone: Miky's issue list took it 1–5 s on 5 Dec, and giving up at
+Ship's 5 s made Ship ask the whole list instead (5.9 MB, the screen whole at
+19.8 s). A relay that sends nothing still ends it at the timeout, as before.
+
 ## 0.74.0 — 2026-12-05
 
 **Wire bytes: unchanged.** A request the relay refuses because its NIP-98

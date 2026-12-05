@@ -64,7 +64,8 @@ export type SocketReader = ((
 /**
  * How long a catch-up's NEG-OPEN waits for the relay's first round (THE-6). Buzz answers in well under a second; a
  * silent one is asked plainly after this, so the silence still shows within about 30 s (5cd7579f): this, then a REQ's
- * {@link EOSE_TIMEOUT_MS}, then HTTP's 15 s.
+ * {@link EOSE_TIMEOUT_MS}, then HTTP's 15 s. A relay that keeps answering other questions on the socket meanwhile is
+ * building a big set, and is waited for up to `RECONCILE_SLOW_MS` (20 s) more before that plain ask.
  */
 export const RECONCILE_WAIT_MS = 5_000
 /**
