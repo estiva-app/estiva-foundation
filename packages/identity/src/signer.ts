@@ -61,6 +61,42 @@ declare const fetch: (
 /** Just the part of `fetch` this module uses. A parameter as well as a global. */
 export type SignFetchLike = typeof fetch
 
+declare const setTimeout: (run: () => void, ms: number) => unknown
+declare const clearTimeout: (handle: unknown) => void
+declare const AbortController: new () => { signal: unknown; abort(): void }
+
+/**
+ * How long one `POST /sign` may go unanswered before it counts as no answer
+ * (EST-7). A normal signature takes at most ~160 ms; the request that motivated
+ * this sat at the tunnel for five minutes while the person's message showed
+ * "Sending…" and never failed.
+ *
+ * `estivaIdSigner` tries once more after a no-answer, so a person waits at most
+ * about twice this before their app says the write was not sent, which keeps
+ * inside the smoke test's 60 s wait.
+ */
+export const SIGN_ANSWER_MS = 15_000
+
+/**
+ * Estiva ID did not answer: no reply within {@link SIGN_ANSWER_MS}, or a 502,
+ * 503 or 504 (the tunnel could not reach it, or it gave up on its own deadline).
+ *
+ * Deliberately **not** a {@link SignRefused}: apps word a refusal as "Estiva ID
+ * would not sign this", which reads like a permission problem, when trying again
+ * is exactly what fixes this one. Not a {@link SignerTokenExpired} either, so no
+ * renewal is spent on it.
+ */
+export class SignerNoAnswer extends Error {
+  constructor(readonly status?: number) {
+    super(
+      status === undefined
+        ? `Estiva ID did not answer within ${SIGN_ANSWER_MS / 1000} s`
+        : `Estiva ID could not answer (HTTP ${status})`,
+    )
+    this.name = 'SignerNoAnswer'
+  }
+}
+
 /** Distinguishes "sign in again" from "this event was refused". */
 export class SignerTokenExpired extends Error {
   constructor() {
@@ -110,6 +146,8 @@ export interface SignViaEstivaIdOptions {
    */
   expectedPubkey?: string
   fetch?: SignFetchLike
+  /** How long to wait for an answer. {@link SIGN_ANSWER_MS} unless a test says otherwise. */
+  answerWithinMs?: number
 }
 
 /**
@@ -128,32 +166,43 @@ export async function signViaEstivaId(
   unsigned: UnsignedEvent,
   options: SignViaEstivaIdOptions,
 ): Promise<SignedEvent> {
+  /*
+    One quiet retry when Estiva ID does not answer (EST-7; Miky, 5 Dec 2026:
+    every app tries once more before telling the person). Here rather than in
+    `estivaIdSigner`, because Peek, Ship and Leaf also call this directly.
+    Safe to repeat: the app publishes only a signature it received, and the
+    same unsigned event signed again has the same id, so the relay keeps one.
+  */
+  try {
+    return await askOnce(unsigned, options)
+  } catch (error) {
+    if (!(error instanceof SignerNoAnswer)) throw error
+    // A 503 says Estiva ID is shedding load: a short, spread-out pause keeps
+    // every client from doubling it at once. A timeout has already waited.
+    if (error.status !== undefined) await pause(250 + Math.random() * 500)
+    return await askOnce(unsigned, options)
+  }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function askOnce(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
   const send = options.fetch ?? fetch
   const origin = options.base.replace(/\/+$/, '')
+  const deadline = answerWithin(options.answerWithinMs ?? SIGN_ANSWER_MS)
 
-  const response = await send(`${origin}/sign`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${options.token}`,
-    },
-    /*
-      Only the four fields that go into the signature input. The unsigned event
-      may carry a `pubkey` — Peek's NIP-98 path passes an empty one on purpose —
-      and sending it would imply `/sign` honours it, which it does not.
-    */
-    body: JSON.stringify({
-      event: {
-        kind: unsigned.kind,
-        created_at: unsigned.created_at,
-        tags: unsigned.tags,
-        content: unsigned.content,
-      },
-    }),
-  })
-
-  const text = await response.text()
+  let response: Awaited<ReturnType<SignFetchLike>>
+  let text: string
+  try {
+    response = await deadline.race(requestSign(send, origin, unsigned, options.token, deadline.signal))
+    text = await deadline.race(response.text())
+  } finally {
+    deadline.clear()
+  }
   if (response.status === 401) throw new SignerTokenExpired()
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    throw new SignerNoAnswer(response.status)
+  }
   if (!response.ok) {
     let reason = text.slice(0, 200)
     try {
@@ -177,6 +226,64 @@ export async function signViaEstivaId(
   }
 
   return event
+}
+
+function requestSign(
+  send: SignFetchLike,
+  origin: string,
+  unsigned: UnsignedEvent,
+  token: string,
+  signal: unknown,
+): ReturnType<SignFetchLike> {
+  return send(`${origin}/sign`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+    },
+    /*
+      Only the four fields that go into the signature input. The unsigned event
+      may carry a `pubkey` — Peek's NIP-98 path passes an empty one on purpose —
+      and sending it would imply `/sign` honours it, which it does not.
+    */
+    body: JSON.stringify({
+      event: {
+        kind: unsigned.kind,
+        created_at: unsigned.created_at,
+        tags: unsigned.tags,
+        content: unsigned.content,
+      },
+    }),
+    // Not in `SignFetchLike`'s type, so a consumer's RequestInit-typed fetch
+    // stays assignable; every real fetch reads it.
+    ...{ signal },
+  })
+}
+
+/**
+ * A time limit on one request. `race` rejects with {@link SignerNoAnswer} once
+ * it passes, whether or not the `fetch` honours `signal` (a test's fake, or a
+ * consumer's wrapper, may not), and the request is aborted so the browser frees
+ * its connection.
+ */
+function answerWithin(ms: number) {
+  const controller = new AbortController()
+  let timer: unknown
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Reject first: an aborted fetch rejects too, and the person should read
+      // "no answer", not an AbortError.
+      reject(new SignerNoAnswer())
+      controller.abort()
+    }, ms)
+  })
+  // A limit that passes while nothing is waiting on it is not an unhandled error.
+  late.catch(() => {})
+  return {
+    signal: controller.signal,
+    race: <T>(work: Promise<T>): Promise<T> => Promise.race([work, late]),
+    clear: () => clearTimeout(timer),
+  }
 }
 
 export interface EstivaIdSignerOptions {

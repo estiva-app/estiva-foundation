@@ -91,7 +91,7 @@ export {
   type EstivaIdSignerOptions,
   type SignFetchLike,
   SignerTokenExpired,
-  SignRefused,
+  SignRefused, SignerNoAnswer, SIGN_ANSWER_MS,
   signViaEstivaId,
   estivaIdSigner,
 } from './signer.js'
