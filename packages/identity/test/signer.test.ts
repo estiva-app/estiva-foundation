@@ -11,14 +11,21 @@
 import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import type { UnsignedEvent } from '@estiva-app/protocol'
-import {
-  SIGN_ANSWER_MS,
-  SignRefused,
-  SignerNoAnswer,
-  SignerTokenExpired,
-  estivaIdSigner,
-  signViaEstivaId,
-} from '../dist/index.js'
+import { SignRefused, SignerTokenExpired, estivaIdSigner, signViaEstivaId } from '../dist/index.js'
+
+/** EST-7's limit, written out so these tests load (and fail on an assertion) on the code before it. */
+const SIGN_ANSWER_MS = 15_000
+const isNoAnswer = (error: unknown) => error instanceof Error && error.name === 'SignerNoAnswer'
+
+/** Records how a promise ended, so a test can look before and after time passes. */
+function settle<T>(work: Promise<T>) {
+  const seen: { outcome: 'pending' | 'resolved' | 'rejected'; value?: T; error?: unknown } = { outcome: 'pending' }
+  work.then(
+    (value) => Object.assign(seen, { outcome: 'resolved', value }),
+    (error: unknown) => Object.assign(seen, { outcome: 'rejected', error }),
+  )
+  return seen
+}
 
 const MINE = 'a1'.repeat(32)
 const SOMEBODY_ELSE = 'ff'.repeat(32)
@@ -361,47 +368,48 @@ describe('no answer from Estiva ID', () => {
     await new Promise((resolve) => setImmediate(resolve))
   }
 
-  it('ends a sign that gets no answer with SignerNoAnswer once the limit passes', async () => {
+  it('ends a sign that gets no answer twice as no answer, after two limits and not before', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
-    const f = sometimesSilent(['hang'])
-    const signing = signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', expectedPubkey: MINE, fetch: f.fetch })
-    let outcome: unknown = 'still waiting'
-    signing.then(
-      () => (outcome = 'signed'),
-      (error: unknown) => (outcome = error),
-    )
+    const f = sometimesSilent(['hang', 'hang'])
+    const seen = settle(signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', expectedPubkey: MINE, fetch: f.fetch }))
 
-    await passTime(SIGN_ANSWER_MS - 1)
-    assert.equal(outcome, 'still waiting')
-    await passTime(1)
-    assert.ok(outcome instanceof SignerNoAnswer, `expected SignerNoAnswer, got ${String(outcome)}`)
+    await passTime(SIGN_ANSWER_MS)
+    assert.equal(seen.outcome, 'pending', 'still on its quiet second try')
+    assert.equal(f.calls.length, 2)
+    await passTime(SIGN_ANSWER_MS)
+    assert.equal(seen.outcome, 'rejected')
+    assert.ok(isNoAnswer(seen.error), `expected SignerNoAnswer, got ${String(seen.error)}`)
     // Not a refusal: apps word those as "Estiva ID would not sign this".
-    assert.ok(!(outcome instanceof SignRefused))
+    assert.ok(!(seen.error instanceof SignRefused))
   })
 
-  it('reads a 502, 503 or 504 as no answer, not as a refusal', async () => {
+  it('reads a 502, 503 or 504 as no answer, not as a refusal, and asks again after a short pause', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
     for (const status of [502, 503, 504]) {
       const f = fakeSign([{ status, body: 'took too long' }])
-      await assert.rejects(
-        signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', fetch: f.fetch }),
-        (error: unknown) => error instanceof SignerNoAnswer && !(error instanceof SignRefused) && error.status === status,
-      )
+      const seen = settle(signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', fetch: f.fetch }))
+      await passTime(0)
+      assert.equal(f.calls.length, 1, 'no second request without a pause')
+      await passTime(1_000)
+      assert.equal(f.calls.length, 2)
+      assert.equal(seen.outcome, 'rejected')
+      assert.ok(isNoAnswer(seen.error), `status ${status} should be no answer, got ${String(seen.error)}`)
+      assert.ok(!(seen.error instanceof SignRefused))
     }
   })
 
-  it('tries once more, quietly, and returns what the second try signed', async () => {
+  it('tries once more, quietly, when called directly (as Peek, Ship and Leaf do) and returns the second answer', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const f = sometimesSilent(['hang', { body: signedBy(MINE) }])
-    const signer = estivaIdSigner({ base: 'https://id.estiva.app', pubkey: MINE, token: 'at', fetch: f.fetch })
-    const signing = signer.sign(UNSIGNED)
+    const seen = settle(signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', expectedPubkey: MINE, fetch: f.fetch }))
 
     await passTime(SIGN_ANSWER_MS)
-    const event = await signing
-    assert.equal(event.pubkey, MINE)
+    assert.equal(seen.outcome, 'resolved')
+    assert.equal(seen.value?.pubkey, MINE)
     assert.equal(f.calls.length, 2)
   })
 
-  it('gives up after the second silence, without a third try or a renewal', async () => {
+  it('through estivaIdSigner, gives up after the second silence, without a third try or a renewal', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const f = sometimesSilent(['hang', 'hang', { body: signedBy(MINE) }])
     let renewals = 0
@@ -412,12 +420,12 @@ describe('no answer from Estiva ID', () => {
       renew: async () => (renewals++, 'fresh'),
       fetch: f.fetch,
     })
-    const signing = signer.sign(UNSIGNED)
-    signing.catch(() => {})
+    const seen = settle(signer.sign(UNSIGNED))
 
     await passTime(SIGN_ANSWER_MS)
     await passTime(SIGN_ANSWER_MS)
-    await assert.rejects(signing, SignerNoAnswer)
+    assert.equal(seen.outcome, 'rejected')
+    assert.ok(isNoAnswer(seen.error), `expected SignerNoAnswer, got ${String(seen.error)}`)
     assert.equal(f.calls.length, 2)
     assert.equal(renewals, 0)
   })

@@ -55,7 +55,7 @@ import type { SignedEvent, Signer, UnsignedEvent } from '@estiva-app/protocol'
  */
 declare const fetch: (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string; signal?: unknown },
+  init: { method: string; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
 
 /** Just the part of `fetch` this module uses. A parameter as well as a global. */
@@ -166,6 +166,27 @@ export async function signViaEstivaId(
   unsigned: UnsignedEvent,
   options: SignViaEstivaIdOptions,
 ): Promise<SignedEvent> {
+  /*
+    One quiet retry when Estiva ID does not answer (EST-7; Miky, 5 Dec 2026:
+    every app tries once more before telling the person). Here rather than in
+    `estivaIdSigner`, because Peek, Ship and Leaf also call this directly.
+    Safe to repeat: the app publishes only a signature it received, and the
+    same unsigned event signed again has the same id, so the relay keeps one.
+  */
+  try {
+    return await askOnce(unsigned, options)
+  } catch (error) {
+    if (!(error instanceof SignerNoAnswer)) throw error
+    // A 503 says Estiva ID is shedding load: a short, spread-out pause keeps
+    // every client from doubling it at once. A timeout has already waited.
+    if (error.status !== undefined) await pause(250 + Math.random() * 500)
+    return await askOnce(unsigned, options)
+  }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function askOnce(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
   const send = options.fetch ?? fetch
   const origin = options.base.replace(/\/+$/, '')
   const deadline = answerWithin(options.answerWithinMs ?? SIGN_ANSWER_MS)
@@ -233,7 +254,9 @@ function requestSign(
         content: unsigned.content,
       },
     }),
-    signal,
+    // Not in `SignFetchLike`'s type, so a consumer's RequestInit-typed fetch
+    // stays assignable; every real fetch reads it.
+    ...{ signal },
   })
 }
 
@@ -320,22 +343,7 @@ export function estivaIdSigner({ base, pubkey, token, renew, fetch: send }: Esti
     pubkey,
     kind: 'estiva-id',
     async sign(unsigned) {
-      /*
-        One quiet retry when Estiva ID does not answer (EST-7; Miky, 5 Dec 2026:
-        every app tries once more before telling the person). Safe to repeat:
-        the app publishes only a signature it received, and the same unsigned
-        event signed again has the same id, so the relay keeps one.
-        Here, in one place, so an app's own retry loop does not multiply it.
-      */
-      const once = async (auth: string) => {
-        try {
-          return await ask(auth)
-        } catch (error) {
-          if (!(error instanceof SignerNoAnswer)) throw error
-          return await ask(auth)
-        }
-      }
-      const ask = (auth: string) =>
+      const once = (auth: string) =>
         signViaEstivaId(unsigned, {
           base,
           token: auth,
