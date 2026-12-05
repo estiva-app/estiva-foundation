@@ -427,6 +427,7 @@ test('a publish refused as signed too long ago is sent once more and saved', asy
   const { relay, auths } = signedScriptedRelay([STALE, taken])
   assert.equal((await relay.publish(signed)).ok, true)
   assert.equal(auths.length, 2)
+  assert.notEqual(auths[1], auths[0])
 })
 
 test('a read refused as signed too long ago twice is not asked a third time, and fails', async () => {
