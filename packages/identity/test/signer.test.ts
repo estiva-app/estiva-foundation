@@ -8,10 +8,17 @@
  * else** — and Ship's copy, the one that publishes every issue, comment and
  * status change, had no check for it at all.
  */
-import { describe, it } from 'node:test'
+import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import type { UnsignedEvent } from '@estiva-app/protocol'
-import { SignRefused, SignerTokenExpired, estivaIdSigner, signViaEstivaId } from '../dist/index.js'
+import {
+  SIGN_ANSWER_MS,
+  SignRefused,
+  SignerNoAnswer,
+  SignerTokenExpired,
+  estivaIdSigner,
+  signViaEstivaId,
+} from '../dist/index.js'
 
 const MINE = 'a1'.repeat(32)
 const SOMEBODY_ELSE = 'ff'.repeat(32)
@@ -105,10 +112,11 @@ describe('POST /sign', () => {
 
     // /sign's error bodies are not reliably JSON, and raw text is more use to a
     // person than "unparseable response".
-    const plain = fakeSign([{ status: 502, body: 'upstream unavailable' }])
+    // (A 502, 503 or 504 is no answer rather than a refusal: see below.)
+    const plain = fakeSign([{ status: 500, body: 'internal error' }])
     await assert.rejects(
       signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', fetch: plain.fetch }),
-      /refused to sign kind:1111 — upstream unavailable/,
+      /refused to sign kind:1111 — internal error/,
     )
   })
 
@@ -121,7 +129,7 @@ describe('POST /sign', () => {
       collapsed every one of those into a single reason with nothing failing:
       Peek's tests pass literal strings, not real errors.
     */
-    for (const status of [403, 422, 502]) {
+    for (const status of [403, 422, 500]) {
       const f = fakeSign([{ status, body: { error: { message: 'nope' } } }])
       const refusal = await signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', fetch: f.fetch }).then(
         () => null,
@@ -323,5 +331,101 @@ describe('estivaIdSigner', () => {
     await assert.rejects(signer.sign(UNSIGNED), /wrong author/)
     assert.equal(renewals, 0)
     assert.equal(wrongAuthor.calls.length, 1)
+  })
+})
+
+/**
+ * EST-7: a `/sign` that Estiva ID never answered used to leave the person's
+ * write on "Sending…" for good. These run on fake timers: the 15 s pass at once.
+ */
+describe('no answer from Estiva ID', () => {
+  afterEach(() => mock.timers.reset())
+
+  /** Each call answers from `replies` in order; `'hang'` never answers. */
+  function sometimesSilent(replies: Array<'hang' | { status?: number; body: unknown }>) {
+    const calls: string[] = []
+    let i = 0
+    const fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => {
+      calls.push(url)
+      const reply = replies[i++]
+      if (reply === 'hang') return new Promise<never>(() => {})
+      return fakeSign([reply]).fetch(url, init)
+    }
+    return { calls, fetch }
+  }
+
+  /** Let the pending awaits run, then move the clock. */
+  async function passTime(ms: number) {
+    await new Promise((resolve) => setImmediate(resolve))
+    mock.timers.tick(ms)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  it('ends a sign that gets no answer with SignerNoAnswer once the limit passes', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const f = sometimesSilent(['hang'])
+    const signing = signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', expectedPubkey: MINE, fetch: f.fetch })
+    let outcome: unknown = 'still waiting'
+    signing.then(
+      () => (outcome = 'signed'),
+      (error: unknown) => (outcome = error),
+    )
+
+    await passTime(SIGN_ANSWER_MS - 1)
+    assert.equal(outcome, 'still waiting')
+    await passTime(1)
+    assert.ok(outcome instanceof SignerNoAnswer, `expected SignerNoAnswer, got ${String(outcome)}`)
+    // Not a refusal: apps word those as "Estiva ID would not sign this".
+    assert.ok(!(outcome instanceof SignRefused))
+  })
+
+  it('reads a 502, 503 or 504 as no answer, not as a refusal', async () => {
+    for (const status of [502, 503, 504]) {
+      const f = fakeSign([{ status, body: 'took too long' }])
+      await assert.rejects(
+        signViaEstivaId(UNSIGNED, { base: 'https://id.estiva.app', token: 'at', fetch: f.fetch }),
+        (error: unknown) => error instanceof SignerNoAnswer && !(error instanceof SignRefused) && error.status === status,
+      )
+    }
+  })
+
+  it('tries once more, quietly, and returns what the second try signed', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const f = sometimesSilent(['hang', { body: signedBy(MINE) }])
+    const signer = estivaIdSigner({ base: 'https://id.estiva.app', pubkey: MINE, token: 'at', fetch: f.fetch })
+    const signing = signer.sign(UNSIGNED)
+
+    await passTime(SIGN_ANSWER_MS)
+    const event = await signing
+    assert.equal(event.pubkey, MINE)
+    assert.equal(f.calls.length, 2)
+  })
+
+  it('gives up after the second silence, without a third try or a renewal', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const f = sometimesSilent(['hang', 'hang', { body: signedBy(MINE) }])
+    let renewals = 0
+    const signer = estivaIdSigner({
+      base: 'https://id.estiva.app',
+      pubkey: MINE,
+      token: 'at',
+      renew: async () => (renewals++, 'fresh'),
+      fetch: f.fetch,
+    })
+    const signing = signer.sign(UNSIGNED)
+    signing.catch(() => {})
+
+    await passTime(SIGN_ANSWER_MS)
+    await passTime(SIGN_ANSWER_MS)
+    await assert.rejects(signing, SignerNoAnswer)
+    assert.equal(f.calls.length, 2)
+    assert.equal(renewals, 0)
+  })
+
+  it('does not retry a refusal', async () => {
+    const f = fakeSign([{ status: 422, body: { error: { message: 'kind not allowed' } } }, { body: signedBy(MINE) }])
+    const signer = estivaIdSigner({ base: 'https://id.estiva.app', pubkey: MINE, token: 'at', fetch: f.fetch })
+    await assert.rejects(signer.sign(UNSIGNED), SignRefused)
+    assert.equal(f.calls.length, 1)
   })
 })

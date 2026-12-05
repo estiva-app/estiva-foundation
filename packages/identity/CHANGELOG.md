@@ -1,5 +1,21 @@
 # @estiva-app/identity
 
+## 0.4.0 — 2026-12-05
+
+**Breaking for a caller that reads a 502, 503 or 504 from `/sign` as a
+`SignRefused`**: those are now a `SignerNoAnswer`. A sign request Estiva ID does
+not answer no longer leaves the write hanging (EST-7).
+
+- **`signViaEstivaId` waits at most `SIGN_ANSWER_MS` (15 s)**, then aborts the
+  request and throws `SignerNoAnswer`. A 502, 503 or 504 throws it too. It is
+  neither a `SignRefused` nor a `SignerTokenExpired`, so an app can word it as
+  "could not reach Estiva ID, try again" and no renewal is spent on it.
+- **`estivaIdSigner` tries once more, quietly, after no answer** (Miky, 5 Dec
+  2026: every app retries once before telling the person). It is safe: the app
+  publishes only a signature it received, and the same event signed again has
+  the same id. An app's own retry loop should not retry a `SignerNoAnswer`
+  again, or it multiplies the wait (2 × 15 s per try).
+
 ## 0.3.0 — 2026-10-17
 
 **Breaking only for an exhaustive `switch` over `BootAction`**, which gains
