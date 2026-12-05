@@ -214,14 +214,25 @@ export function createLoadQuery(query: QueryFn, options: LoadQueryOptions = {}):
   const wideLists = new Map<string, Promise<SignedEvent[]>>()
 
   const remember = <K>(memo: Map<K, Held>, key: K, entry: Held) => {
-    // A larger read of the same, in flight or done, is kept.
-    if ((memo.get(key)?.limit ?? -1) > entry.limit) return
+    // A larger read of the same, in flight or done, is kept. The one not kept is nobody's to wait for, so its refusal
+    // is let go here rather than left unhandled: its caller hears it from the request itself (c8260d1f, Sentry LEAF-H).
+    if ((memo.get(key)?.limit ?? -1) > entry.limit) return void entry.events.catch(() => undefined)
     memo.set(key, entry)
     // Forget a refused read, and a page that came back full, so the next ask goes to the relay.
     const forget = () => {
       if (memo.get(key) === entry) memo.delete(key)
     }
     entry.events.then((events) => events ?? forget(), forget)
+  }
+
+  /*
+    A read this call joins is waited for only after its own request answers: when that request is refused first, the
+    call throws and never waits for the joined ones, and each that is then refused too would reject with nobody
+    listening (c8260d1f, Sentry LEAF-H). Each is handled once here; the call still waits for it, and still throws on it.
+  */
+  const waitedLater = <T>(read: Promise<T>): Promise<T> => {
+    read.catch(() => undefined)
+    return read
   }
 
   const ask = (filters: Filter[]): Promise<SignedEvent[]> => {
@@ -282,7 +293,7 @@ export function createLoadQuery(query: QueryFn, options: LoadQueryOptions = {}):
         const held = whole.kinds.map((kind) => wholes.get(kind))
         if (held.every((entry) => answers(entry, whole.limit))) {
           const parts = Promise.all(held.map((entry) => entry!.events))
-          joined.push({ again: filter, entry: parts.then((all) => (all.includes(null) ? null : all.flat() as SignedEvent[])) })
+          joined.push({ again: filter, entry: waitedLater(parts.then((all) => (all.includes(null) ? null : all.flat() as SignedEvent[]))) })
         } else {
           send.push(filter)
           askedWhole.push(whole)
@@ -299,7 +310,7 @@ export function createLoadQuery(query: QueryFn, options: LoadQueryOptions = {}):
       for (const value of new Set(shape.values)) {
         const entry = known.get(`${shape.kind}:${shape.tag}:${value}`)
         if (answers(read, shape.limit)) {
-          const events = read.events.then((all) => all && naming(all, shape.tag, value))
+          const events = waitedLater(read.events.then((all) => all && naming(all, shape.tag, value)))
           joinedByTag.push({ shape, value, entry: events })
         } else if (answers(entry, shape.limit)) joinedByTag.push({ shape, value, entry: entry.events })
         else fresh.push(value)

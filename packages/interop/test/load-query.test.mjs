@@ -442,3 +442,65 @@ describe('a file several Folders list is list-read once per load (APP-11)', () =
     assert.equal(relay.timesSent(north), 2)
   })
 })
+
+describe('a refused read leaves no rejection unhandled (c8260d1f)', () => {
+  /** A relay whose answers wait until released or refused, as `heldRelay` above. */
+  function heldRelay(events) {
+    const base = countingRelay(events)
+    const waiting = []
+    const query = (filters) =>
+      new Promise((resolve, reject) => waiting.push({ release: () => base.query(filters).then(resolve), refuse: () => reject(new TypeError('Failed to fetch')) }))
+    return { ...base, query, waiting }
+  }
+  /**
+   * Every rejection nobody handled while `run` ran, once the queue has drained (Leaf's Home, Sentry LEAF-H). The
+   * runner's own listeners stand aside meanwhile, so one is counted here and asserted, not reported as a throw.
+   */
+  async function unhandledDuring(run) {
+    const seen = []
+    const note = (reason) => seen.push(reason)
+    const runner = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
+    process.on('unhandledRejection', note)
+    try {
+      await run()
+      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise((resolve) => setImmediate(resolve))
+    } finally {
+      process.off('unhandledRejection', note)
+      for (const listener of runner) process.on('unhandledRejection', listener)
+    }
+    return seen
+  }
+  const N = addressOf(north)
+
+  test('a smaller read of what a larger one is reading, both refused: each caller is told, nothing else rejects', async () => {
+    const relay = heldRelay(world())
+    const query = createLoadQuery(relay.query)
+    const seen = await unhandledDuring(async () => {
+      const larger = query([{ kinds: [1851], '#a': [N], limit: 10 }])
+      const smaller = query([{ kinds: [1851], '#a': [N], limit: 5 }])
+      assert.equal(relay.waiting.length, 2)
+      for (const w of relay.waiting) w.refuse()
+      await assert.rejects(larger, /Failed to fetch/)
+      await assert.rejects(smaller, /Failed to fetch/)
+    })
+    assert.deepEqual(seen.map(String), [])
+  })
+
+  test('a read joined to one in flight, when its own request is refused first: nothing else rejects', async () => {
+    const relay = heldRelay(world())
+    const query = createLoadQuery(relay.query, { paged: true })
+    const seen = await unhandledDuring(async () => {
+      const whole = query([{ kinds: [1851] }])
+      // N's changes join the whole read; the hive's root is this read's own request.
+      const mixed = query([{ kinds: [1851], '#a': [N], limit: 500 }, { kinds: [HIVE], authors: [KEEPER], '#d': ['north'], limit: 1 }])
+      assert.equal(relay.waiting.length, 2)
+      relay.waiting[1].refuse()
+      await assert.rejects(mixed, /Failed to fetch/)
+      relay.waiting[0].refuse()
+      await assert.rejects(whole, /Failed to fetch/)
+    })
+    assert.deepEqual(seen.map(String), [])
+  })
+})

@@ -6,6 +6,15 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.130.2 — 2026-12-05
+
+**Manifest: no change.** A load query leaves no refusal unhandled
+(c8260d1f, Sentry LEAF-H). When a batched read failed, a smaller read of what
+a larger one held, and a read joined to one in flight whose own request was
+refused first, each rejected with nobody listening: up to 24 unhandled
+rejections per Leaf Home open on production with the network dropping for a
+second. Each caller still hears the failure from its own request.
+
 ## 0.130.1 — 2026-12-05
 
 **Manifest: no change.** A To-do (a highlight whose `word` is `todo`) is named
