@@ -178,6 +178,7 @@ export {
   RelayBusyError,
   isRelayBusyResponse,
   isReplayRefusal,
+  isStaleSignatureRefusal,
   isRateLimitedRefusal,
   rateLimitHintMs,
   RATE_LIMITED_WRITE_WAIT_MS,

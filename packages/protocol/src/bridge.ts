@@ -428,6 +428,22 @@ export function isReplayRefusal(status: number, text: string): boolean {
 }
 
 /**
+ * Whether the relay refused a request because its signed authorization was
+ * stamped more than a minute from the relay's clock: `401 {"error":"NIP-98:
+ * NIP-98 HTTP Auth verification failed: event timestamp outside ±60s window
+ * (delta: 370s)"}` (buzz nip98.rs). The stamp is taken before Estiva ID's
+ * `/sign` round trip, which can wait out a timeout, a retry and a token
+ * renewal; a laptop asleep anywhere between the stamp and the relay sends a
+ * stamp minutes old. Signed again, it carries the time now and goes through
+ * (Leaf, 26 Nov: a document's read after a laptop woke said "Could not load",
+ * LFB-18). A device clock that is itself a minute out is refused again: the
+ * relay's time is not readable from a browser.
+ */
+export function isStaleSignatureRefusal(status: number, text: string): boolean {
+  return status === 401 && /nip-98:.*timestamp outside/i.test(text)
+}
+
+/**
  * A `Retry-After` header in milliseconds, when it is a number of seconds (the
  * form the relay sends with a busy `503`); `undefined` for none or a date.
  */
@@ -477,9 +493,10 @@ export interface RelayAnswer {
  * than the whole budget is still asked once more at the budget's end, rather
  * than given up on at once.
  *
- * A request the relay refuses as a replay ({@link isReplayRefusal}) is sent
- * again at once, and only once in all: a copy resent below the app, not a
- * refusal of the request itself.
+ * A request the relay refuses as a replay ({@link isReplayRefusal}) or as
+ * signed too long ago ({@link isStaleSignatureRefusal}) is sent again at once,
+ * and only once in all: a copy resent below the app, or a stamp the device's
+ * sleep made old, not a refusal of the request itself.
  *
  * Takes the request as a function rather than a URL, so an app with its own
  * transport (Peek signs through Estiva ID, not a {@link Signer}) gets the same
@@ -492,11 +509,11 @@ export async function retryWhileBusy<A extends RelayAnswer>(
 ): Promise<A> {
   const budget = delaysMs.reduce((sum, delay) => sum + delay, 0)
   let waited = 0
-  // A refused replay is asked again at once, and only once: the new ask signs a new authorization.
+  // A refused replay or stale stamp is asked again at once, and only once: the new ask signs a new authorization, stamped now.
   let resent = false
   const ask = async (): Promise<A> => {
     const answer = await send()
-    if (resent || !isReplayRefusal(answer.status, answer.text)) return answer
+    if (resent || !(isReplayRefusal(answer.status, answer.text) || isStaleSignatureRefusal(answer.status, answer.text))) return answer
     resent = true
     return send()
   }
