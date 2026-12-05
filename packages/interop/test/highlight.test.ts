@@ -156,6 +156,13 @@ describe('a Journal entry resolves with no app claiming it', () => {
     assert.equal(own?.noun, 'highlight')
   })
 
+  it('names a To-do "to-do", not a plain highlight, so a Desk row reads "To-do: …" (SCO-4)', async () => {
+    const todo = await resolveForeignObject(ENTRY, relay(decision('todo')))
+    assert.equal(todo?.noun, 'to-do')
+    const batched = await resolveForeignObjects([ENTRY], relay(decision('todo')))
+    assert.equal(batched[ENTRY]?.noun, 'to-do')
+  })
+
   it('resolves in a batch, as the Desk asks for its files', async () => {
     const found = await resolveForeignObjects([ENTRY], relay([...decision(), mention()]))
     assert.equal(found[ENTRY]?.slots.title?.value, 'Ship the Journal first')

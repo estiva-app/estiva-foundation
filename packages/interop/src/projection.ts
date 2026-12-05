@@ -1882,7 +1882,10 @@ export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word']
 
 /** The words TYPES.md gives a highlight; any other word, a company's own, reads as a plain highlight. */
-const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker']
+const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker', 'todo']
+
+/** How a word reads as a noun where it is not its own spelling: a To-do's row says "To-do: …" (SCO-4). */
+const HIGHLIGHT_NOUNS: Readonly<Record<string, string>> = { todo: 'to-do' }
 
 /**
  * Who answers a highlight, offered wherever it opens — THE-26. The person a
@@ -2007,7 +2010,7 @@ function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
  */
 function highlightNoun(slots: Record<string, ResolvedSlot | undefined>): string {
   const word = slots.word?.value
-  return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? word : 'highlight'
+  return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? (HIGHLIGHT_NOUNS[word] ?? word) : 'highlight'
 }
 
 /**
