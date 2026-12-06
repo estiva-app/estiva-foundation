@@ -348,6 +348,15 @@ describe('a link to a converted file opens what it is now, with every comment (A
     assert.equal(cards[naddrOf(`30851:${ME}:${P}`)]?.address, `30851:${ME}:${P}`)
   })
 
+  test("a row for the To-do's old link, read without its text, asks no text for any form, so the copy on the device can answer it (SPD-15)", async () => {
+    // The copy never answers a read asking for text: one such ask held a comment under a To-do 13 s behind the rest of Peek's Desk.
+    const relay = relayOver([manifest, project, ...asIssue, comment])
+    const rows = await interop.resolveForeignObjects([naddrOf(TODO)], relay.query, async () => new Map(), undefined, { withoutText: true })
+    assert.equal(rows[naddrOf(TODO)]?.address, ISSUE)
+    assert.deepEqual(rows[naddrOf(TODO)]?.comments.map((c) => c.body), ['Do this before the release.'])
+    assert.deepEqual(relay.asked.filter((f) => f.text), [])
+  })
+
   test('a form no convert ever named is ignored: the To-do opens as itself, with only its own conversation', async () => {
     const orphan = event({ kind: 30851, tags: [['d', X], ['h', TEAM]] })
     const onOrphan = event({ kind: 1111, content: 'On a form nobody chose.', tags: [['A', ISSUE], ['K', '30851'], ['P', ME], ['O', X], ['a', ISSUE], ['k', '30851'], ['o', X], ['h', TEAM]] })

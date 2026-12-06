@@ -6,6 +6,17 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.130.3 — 2026-12-06
+
+**Manifest: no change.** A converted file read without its text asks no text
+for any form (SPD-15). `resolveForeignObjects` with `withoutText` reads a file
+that changed type again as its current form through `resolveForeignObject`,
+whose open read always asked for the text. The copy on the device never
+answers a read asking for text, so such a row waited for the relay: on Miky's
+Peek Desk a comment under a To-do reached the Screener 13 s into every reopen,
+the other rows by 1.6 s. The single form now honours `withoutText` as the
+pooled one does.
+
 ## 0.130.2 — 2026-12-05
 
 **Manifest: no change.** A load query leaves no refusal unhandled
