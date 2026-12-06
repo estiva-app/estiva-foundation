@@ -1,5 +1,18 @@
 # @estiva-app/platform
 
+## 0.21.0
+
+A NIP-77 comparison waits for a slot among the comparisons, not among the
+REQs. The socket reader kept at most 4 REQs and comparisons open together, for
+the relay's send queue of events; a comparison sends fingerprints and ids, never
+events. Sharing the 4, the comparison of a whole issue list, which the relay
+took 1.4–4.3 s to answer for about 1,100 issues, held a slot through it, and the
+small comparisons a reopened screen waits for went out three at a time behind
+it: a Ship topic was whole at 3.5 s and 4.1 s. Comparisons now have their own
+`MAX_COMPARISONS_IN_FLIGHT` (6; the relay keeps at most 8 open per
+connection), beside `MAX_REQS_IN_FLIGHT` (4). `waiting()` also says what the
+comparisons hold and wait for.
+
 ## 0.20.2
 
 A whole answer in the copy stays whole after `queryAll`'s last page. The copy
