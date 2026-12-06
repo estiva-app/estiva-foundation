@@ -15,7 +15,8 @@ whose open read always asked for the text. The copy on the device never
 answers a read asking for text, so such a row waited for the relay: on Miky's
 Peek Desk a comment under a To-do reached the Screener 13 s into every reopen,
 the other rows by 1.6 s. The single form now honours `withoutText` as the
-pooled one does.
+pooled one does: it asks no text and reads the text as unread
+(`prevs.description` `''`).
 
 ## 0.130.2 — 2026-12-05
 

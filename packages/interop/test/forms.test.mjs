@@ -357,6 +357,14 @@ describe('a link to a converted file opens what it is now, with every comment (A
     assert.deepEqual(relay.asked.filter((f) => f.text), [])
   })
 
+  test('opened alone without its text, a file asks no text and reads its text as unread, as in a set', async () => {
+    const relay = relayOver([manifest, project, ...asIssue, comment])
+    const object = await interop.resolveForeignObject(naddrOf(TODO), relay.query, async () => new Map(), 0, undefined, { withoutText: true })
+    assert.equal(object?.address, ISSUE)
+    assert.equal(object.prevs.description, '')
+    assert.deepEqual(relay.asked.filter((f) => f.text), [])
+  })
+
   test('a form no convert ever named is ignored: the To-do opens as itself, with only its own conversation', async () => {
     const orphan = event({ kind: 30851, tags: [['d', X], ['h', TEAM]] })
     const onOrphan = event({ kind: 1111, content: 'On a form nobody chose.', tags: [['A', ISSUE], ['K', '30851'], ['P', ME], ['O', X], ['a', ISSUE], ['k', '30851'], ['o', X], ['h', TEAM]] })

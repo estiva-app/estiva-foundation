@@ -4480,7 +4480,9 @@ export async function resolveForeignObject(
     (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
     withAbout([assembled.object], query),
   ])
-  return withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  // Opened without its text: what it says was not read, as the pooled read marks it (APP-11).
+  return options.withoutText && plan.opened ? textUnread([object])[0]! : object
 }
 
 /**
