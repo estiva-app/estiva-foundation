@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import type { ReconcileOutcome, RelayState, SignedEvent } from '@estiva-app/protocol'
 import {
   EOSE_TIMEOUT_MS,
-  MAX_COMPARISONS_IN_FLIGHT,
   MAX_FILTERS_PER_REQ,
   MAX_REQS_IN_FLIGHT,
   createSocketReader,
@@ -266,9 +265,12 @@ test("after a quota refusal, a catch-up goes out when the relay's window starts 
   assert.equal((await again).ok, true)
 })
 
-test(`a slow comparison holds no REQ's place: ${MAX_REQS_IN_FLIGHT} REQs and ${MAX_COMPARISONS_IN_FLIGHT} comparisons are on the wire together, the next comparison once one is answered`, async () => {
-  // b716f91d, 6 Dec: the relay compared a whole issue list for 1.4–4.3 s, and the small comparisons and reads a reopened
-  // topic waited for queued four at a time behind it.
+/** Reconciliations Buzz keeps open on one connection (`MAX_OPEN_PER_CONNECTION`, `neg.rs`); one more is refused. */
+const RELAY_OPEN_COMPARISONS = 8
+
+test("a slow comparison takes no place from the reads and comparisons a screen waits for, and no more open than the relay's 8", async () => {
+  // b716f91d, 6 Dec: the relay compared a whole issue list for 1.4–4.3 s, and the small comparisons a reopened topic
+  // waited for went out three at a time behind it.
   const clock = fakeClock()
   const { client, subs, reconciles } = fakeClient()
   const { read } = readerOn(clock, client)
@@ -276,22 +278,32 @@ test(`a slow comparison holds no REQ's place: ${MAX_REQS_IN_FLIGHT} REQs and ${M
   const slow = read.reconcile!(RELAY, { kinds: [30851] }, [], ME)
   await clock.settle()
   const reads = Array.from({ length: MAX_REQS_IN_FLIGHT }, (_, i) => read(RELAY, [{ kinds: [9], '#h': [`r${i}`] }], ME))
-  const small = Array.from({ length: MAX_COMPARISONS_IN_FLIGHT }, (_, i) => read.reconcile!(RELAY, { kinds: [9], '#h': [`c${i}`] }, [], ME))
+  const small = Array.from({ length: 4 }, (_, i) => read.reconcile!(RELAY, { kinds: [9], '#h': [`c${i}`] }, [], ME))
   await clock.settle()
-
   assert.equal(
     subs.reduce((n, sub) => n + sub.filters.length, 0),
     MAX_REQS_IN_FLIGHT,
     'every read is on the wire while the slow comparison is open',
   )
-  assert.equal(reconciles.length, MAX_COMPARISONS_IN_FLIGHT, 'the comparisons fill their own lane, the slow one included')
-  reconciles[1].outcome({ ok: true, need: [], have: [] })
+  assert.equal(reconciles.length, 5, 'the slow comparison and the four small ones are on the wire together')
+
+  // Many more: never more open than the relay keeps, and each goes out as an earlier one is answered.
+  const more = Array.from({ length: 10 }, (_, i) => read.reconcile!(RELAY, { kinds: [9], '#h': [`m${i}`] }, [], ME))
   await clock.settle()
-  assert.equal(reconciles.length, MAX_COMPARISONS_IN_FLIGHT + 1, 'the waiting comparison goes out once one is answered')
+  let answered = 0
+  while (reconciles.length < 15) {
+    assert.ok(reconciles.length - answered <= RELAY_OPEN_COMPARISONS, `${reconciles.length - answered} comparisons open at once`)
+    const next = reconciles.slice(1).find((r) => !(r as { done?: true }).done) as (typeof reconciles)[number] & { done?: true }
+    assert.ok(next, `only ${reconciles.length} of 15 comparisons went out`)
+    next.done = true
+    next.outcome({ ok: true, need: [], have: [] })
+    answered += 1
+    await clock.settle()
+  }
 
   for (const sub of subs) sub.onEose?.()
   for (const r of reconciles) r.outcome({ ok: true, need: [], have: [] })
-  await Promise.all([slow, ...reads, ...small])
+  await Promise.all([slow, ...reads, ...small, ...more])
 })
 
 test('a catch-up does not wait out a quota pause longer than the relay window: it says to ask plainly', async () => {
