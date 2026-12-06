@@ -119,6 +119,14 @@ export const EOSE_TIMEOUT_MS = 10_000
  * few wide reads arriving together reached in the v5 switch probe.
  */
 export const MAX_REQS_IN_FLIGHT = 4
+/**
+ * NIP-77 comparisons open at once, in a lane of their own beside the REQs'. A comparison's frames are fingerprints and
+ * ids, never events, so the send-queue limit above is not theirs. Sharing it, one slow comparison (a whole issue list
+ * the relay took 1.4–4.3 s to compare, 6 Dec) held a slot through it, and the small ones a screen waits for queued four
+ * at a time behind it: a reopened topic was whole at 4.1 s. Buzz keeps at most 8 open per connection
+ * (`MAX_OPEN_PER_CONNECTION`, `neg.rs`); 6 leaves room for one closing while the next opens.
+ */
+export const MAX_COMPARISONS_IN_FLIGHT = 6
 
 type Answer = { ok: boolean; events: SignedEvent[]; reason?: string }
 
@@ -232,6 +240,8 @@ export type LanedSocketReader = SocketReader & {
     pacer: { click: number; ahead: number }
     inFlight: { click: number; ahead: number }
     waiting: { click: number; ahead: number }
+    /** The NIP-77 comparisons, in their own lane ({@link MAX_COMPARISONS_IN_FLIGHT}). */
+    comparing: { inFlight: { click: number; ahead: number }; waiting: { click: number; ahead: number } }
   }
 }
 
@@ -252,6 +262,7 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
     others: options.otherFrames,
   })
   const inFlight = createInFlight(MAX_REQS_IN_FLIGHT)
+  const comparing = createInFlight(MAX_COMPARISONS_IN_FLIGHT)
   // The relay's quota refused a read: pause, and count its window as full (THE-15), since the person's other apps
   // filled it unseen. The relay's stated wait, or the pause the budget took when it named none.
   const quotaRefused = (reason: string) => {
@@ -552,8 +563,8 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
   }
   /*
     NIP-77 (THE-6): one NEG-OPEN, which the relay meters as one REQ, and its NEG-MSG rounds, which it does not. So it
-    waits for a pacer slot and a slot on the wire like a REQ, and never spills: asking plainly is the fallback, and
-    the caller does that itself on `ok: false`.
+    waits for a pacer slot like a REQ, and for a slot among the comparisons (MAX_COMPARISONS_IN_FLIGHT), not the REQs';
+    and never spills: asking plainly is the fallback, and the caller does that itself on `ok: false`.
   */
   const reconcile: NonNullable<SocketReader['reconcile']> = async (relayUrl, filter, held, pubkey, { lane = 'click' } = {}) => {
     const unsupported = (message: string): ReconcileOutcome => ({ ok: false, reason: 'unsupported', message })
@@ -572,7 +583,7 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
     if (!(await waitForLive(client))) return unsupported('not live')
     const readLane = lane === 'ahead' ? 'ahead' : 'click'
     await pacer.take(1, { lane: readLane })
-    const release = await inFlight.acquire(readLane)
+    const release = await comparing.acquire(readLane)
     let outcome: ReconcileOutcome
     try {
       if (client.state() !== 'live') return unsupported('not live')
@@ -597,6 +608,6 @@ export function createSocketReader(options: SocketReaderOptions): LanedSocketRea
       for (const waiting of ahead.packs) waiting.promoted = true
       pacer.promote()
     },
-    waiting: () => ({ pacer: pacer.waiting(), ...inFlight.state() }),
+    waiting: () => ({ pacer: pacer.waiting(), ...inFlight.state(), comparing: comparing.state() }),
   })
 }
