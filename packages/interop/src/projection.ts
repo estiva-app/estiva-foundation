@@ -4448,9 +4448,11 @@ export async function resolveForeignObject(
   // Beside the object's own read, not after it: the sweep is cached, and cold
   // it would otherwise add a round trip to every resolve that pays for it.
   // A Folder card's files too, for the same reason.
+  // Without its text when asked so, as the pooled read opens a file: a converted file's rows are read again here, and
+  // the copy on the device never answers a read asking for text (SPD-15: a To-do's row 13 s behind Peek's Desk).
   const [read, opened, creators, files] = await Promise.all([
     query(plan.filters),
-    openedEvents([plan], query),
+    openedEvents([plan], query, !options.withoutText),
     creatorsOrNone(pointer.kind, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA
       ? folderFilesOf(pointer.identifier, query, lookupPeople, cache)
@@ -4478,7 +4480,9 @@ export async function resolveForeignObject(
     (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
     withAbout([assembled.object], query),
   ])
-  return withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  // Opened without its text: what it says was not read, as the pooled read marks it (APP-11).
+  return options.withoutText && plan.opened ? textUnread([object])[0]! : object
 }
 
 /**
