@@ -490,6 +490,30 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
     assert.deepEqual(records, full.map(({ listedIn: _listed, archived: _archived, ...record }) => record))
     assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState]), [['aaa', 'Another channel', false], [FOLDER, 'The estuary', true]])
   })
+
+  test('a private team’s front is never a team, and its listing makes the team one for someone outside (SPEC §3)', async () => {
+    const TEAM = '1c0f4a0e-2b9d-4c55-9a51-6f8f3a2b7c11'
+    const FRONT = '9d1e7b52-0f3c-4e8a-b6a4-2c5d8e1f0a33'
+    const team = event({ kind: 39000, pubkey: RELAY, tags: [['d', TEAM], ['name', 'Leadership'], ['private'], ['front', FRONT]] })
+    const front = event({ kind: 39000, pubkey: RELAY, tags: [['d', FRONT], ['name', 'Leadership'], ['front-of', TEAM], ['closed']] })
+    const frontState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', FRONT]] })
+    // What someone outside reads: the team's 39000 and the front's, and only the front's listing.
+    const records = await listFolderRecords(relay([team, front, frontState]))
+    assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState, f.private]), [[TEAM, 'Leadership', true, true]])
+
+    // A front-of the named team does not point back at is not its front, and is not dropped.
+    const stray = event({ kind: 39000, pubkey: RELAY, tags: [['d', 'stray'], ['name', 'Stray'], ['front-of', TEAM]] })
+    const strayState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', 'stray']] })
+    const withStray = await listFolderRecords(relay([team, front, frontState, stray, strayState]))
+    assert.deepEqual(withStray.map((f) => f.id), [TEAM, 'stray'])
+
+    // One team read the same way: the team by its id, and by its front's id too.
+    for (const id of [TEAM, FRONT]) {
+      const contents = await resolveFolderContents(id, relay([team, front, frontState]), async () => ({}))
+      assert.deepEqual([contents.id, contents.name, contents.hasState, contents.private], [TEAM, 'Leadership', true, true], id)
+      assert.equal(contents.address, `${KIND_FOLDER_STATE}:${RELAY}:${FRONT}`, id)
+    }
+  })
 })
 
 describe('topLevelFolders (FOL-5)', () => {

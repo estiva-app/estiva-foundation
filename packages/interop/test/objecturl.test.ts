@@ -468,6 +468,11 @@ describe('a block in the fragment — §7.7, COM-2', () => {
     assert.equal(matchObjectUrl(url!, BLOCKED)?.block, 'b1_x-2')
   })
 
+  it('carries no title for a block of a file inside a private team (SPEC §7.7)', () => {
+    const url = blockUrlOf(BLOCKED, { kind: 30851, d: UUID, title: 'Q3 layoffs', block: 'b1', inside: true })
+    assert.equal(url, `https://ship.estiva.app/issue/${UUID}#block-b1`)
+  })
+
   it('keeps the block when the block-less shape is declared first', () => {
     const both = [{ pattern: 'https://ship.estiva.app/issue/<slug>-<d>', kind: 30851 }, BLOCKED[0]]
     assert.equal(matchObjectUrl(`https://ship.estiva.app/issue/fix-it-${UUID}#block-p1`, both)?.block, 'p1')

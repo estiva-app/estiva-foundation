@@ -6,6 +6,28 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.133.0 — 2026-12-07
+
+**Manifest: a declaration reads differently in a private team.** A creation
+whose action says `placement: "buzz-channel"` is placed with `h` when the
+team is private (`folderPrivate: true` in `buildActionEvents`): a
+`buzz-channel` record is stored for the whole workspace, and the relay refuses
+one naming a private team (SPEC §7.3, `other-room`). Everywhere else it means
+what it meant. (PRI-2, a private team is two rooms.)
+
+- `listFolders` and `listFolderRecords` never return a private team's front
+  (a `39000` carrying `front-of`) as a team. Its listing makes the team it
+  names one for a reader who cannot read the team's own listing, so somebody
+  outside still finds the private team, with its name and lock (SPEC §3).
+- `filePathOf` and `fileUrlOf` take `{ inside: true }`, and `blockUrlOf` an
+  `inside` on its target, for a file whose `h` is a private team, and then
+  write no slug, whatever title is passed: a link is pasted where people
+  outside the team read it (SPEC §7.7).
+- `resolveFolderContents` reads one team the same way: a front's id opens the
+  team it names, and a reader outside gets the front's listing as the team's.
+  A `front-of` is honoured only when the named team's `39000` points back with
+  `front`.
+
 ## 0.132.0 — 2026-12-07
 
 **Manifest: no change.** A project's plan, read the same way in every app

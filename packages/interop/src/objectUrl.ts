@@ -71,14 +71,24 @@ const SLUG_MAX_LENGTH = 60
  * runs collapsed.
  */
 export function slugify(title: string): string {
-  return title
+  const words = title
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, SLUG_MAX_LENGTH)
-    .replace(/-+$/g, '')
+  return trimEnds(trimEnds(words, '-').slice(0, SLUG_MAX_LENGTH), '-')
+}
+
+/**
+ * `s` without any leading or trailing `char`. By index, not a regular
+ * expression: `^-+|-+$` backtracks polynomially on a long run of `-`.
+ */
+export function trimEnds(s: string, char: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === char) start++
+  while (end > start && s[end - 1] === char) end--
+  return s.slice(start, end)
 }
 
 /** `<slug>-<identifier>`, or the bare identifier when the title slugs to nothing. */
@@ -402,7 +412,8 @@ const BLOCK_ID = /^[A-Za-z0-9_-]{1,64}$/
  */
 export function blockUrlOf(
   patterns: UrlPattern[],
-  target: { kind: number; d: string; title?: string; block: string },
+  /** `inside`: the file's `h` is a private team, so the link carries no slug (SPEC §7.7). */
+  target: { kind: number; d: string; title?: string; block: string; inside?: boolean },
 ): string | undefined {
   // A `d` that is not a clean identifier would be spliced into the path raw
   // (`../settings`), and `matchObjectUrl` could never read the link back.
@@ -420,7 +431,7 @@ export function blockUrlOf(
     // Only `<d>` and `<block>` are known here; a shape with any other
     // placeholder (`?thread=<id>`) would be emitted half-filled.
     if (/<(?!slug>|d>)[^>]*>/.test(path)) continue
-    const ref = path.includes('<slug>-<d>') ? objectRef(target.d, target.title) : target.d
+    const ref = path.includes('<slug>-<d>') ? objectRef(target.d, target.inside ? undefined : target.title) : target.d
     // Replacer functions, so a `$&` in an identifier is not a replacement pattern.
     const base = path.replace(/<slug>-<d>|<d>/, () => ref)
     return `${base}#${hash.replace(BLOCK_PLACEHOLDER, () => encodeURIComponent(target.block))}`

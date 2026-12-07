@@ -35,7 +35,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-files-id-is-a-random-uuid-the-same-rule-as-a-teams-id.md
  */
 import { addrToNaddr, FILE_KINDS, isFileId, type SignedEvent } from '@estiva-app/protocol'
-import { matchObjectUrl, objectRef, urlPatternsOf, type UrlPattern } from './objectUrl.js'
+import { matchObjectUrl, objectRef, trimEnds, urlPatternsOf, type UrlPattern } from './objectUrl.js'
 import { parseManifest, webTemplate } from './projection.js'
 
 /** A published `kind:31990`, as an app holds it. Only these fields are read. */
@@ -92,21 +92,36 @@ export function fileLinkWordsOf(manifests: readonly LinkManifest[]): FileLinkWor
  *
  * The slug is made from `title` and is decoration: without it the path is the
  * bare `/<word>/<d>`, which opens the same file.
+ *
+ * `inside`: the file's `h` names a private team. Its link carries no slug,
+ * whatever `title` says, since a link is pasted where people outside the team
+ * read it (SPEC §7.7).
  */
-export function filePathOf(address: string, words: FileLinkWords, title?: string): string | null {
+export function filePathOf(
+  address: string,
+  words: FileLinkWords,
+  title?: string,
+  options: { inside?: boolean } = {},
+): string | null {
   const match = ADDRESS.exec(address)
   if (!match) return null
   const kind = Number(match[1])
   const d = match[3]
   if (!FILE_KINDS.includes(kind) || !isFileId(d)) return null
   const word = words.byKind[kind]
-  return word ? `/${word}/${objectRef(d, title)}` : `/o/${addrToNaddr(address)}`
+  return word ? `/${word}/${objectRef(d, options.inside ? undefined : title)}` : `/o/${addrToNaddr(address)}`
 }
 
 /** {@link filePathOf} on `origin` (`https://ship.estiva.app`): the link Copy link hands out. */
-export function fileUrlOf(address: string, words: FileLinkWords, origin: string, title?: string): string | null {
-  const path = filePathOf(address, words, title)
-  return path === null ? null : `${origin.replace(/\/+$/, '')}${path}`
+export function fileUrlOf(
+  address: string,
+  words: FileLinkWords,
+  origin: string,
+  title?: string,
+  options: { inside?: boolean } = {},
+): string | null {
+  const path = filePathOf(address, words, title, options)
+  return path === null ? null : `${trimEnds(origin, '/')}${path}`
 }
 
 /** Whether a manifest claims `kind` by its `k` and projects it, as {@link resolveManifest} asks. */

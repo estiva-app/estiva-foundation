@@ -7425,6 +7425,7 @@ function buildCreationEvent(args: {
   vocabularies?: Manifest['vocabularies']
   address: string
   folder: string
+  folderPrivate?: boolean
   value: string | Record<string, string>
   newId?: string
   contentFormat?: string
@@ -7490,10 +7491,12 @@ function buildCreationEvent(args: {
   }
   const bodyField = bodyFields[0]
 
-  const placement = declared.emits.placement ?? 'h'
-  if (!PLACEMENTS.includes(placement)) {
-    return `"${declared.label}" places its object with "${placement}", and a team is named by ${PLACEMENTS.join(' or ')}.`
+  const declaredPlacement = declared.emits.placement ?? 'h'
+  if (!PLACEMENTS.includes(declaredPlacement)) {
+    return `"${declared.label}" places its object with "${declaredPlacement}", and a team is named by ${PLACEMENTS.join(' or ')}.`
   }
+  // In a private team, always `h`: nothing filed inside is stored outside it (SPEC §7.3).
+  const placement = args.folderPrivate ? 'h' : declaredPlacement
 
   // Only the content field can be prose, so only its value is ever tagged.
   const prose = proseTags({
@@ -7571,6 +7574,13 @@ export interface ActionEventArgs {
   /** Author of the object — needed for NIP-22's `P`/`p` tags. */
   objectAuthor: string
   folder: string
+  /**
+   * The team is private (its relay-signed `kind:39000` carries `private`). A
+   * creation in it is placed with `h` whatever the manifest's `placement`
+   * says: a `buzz-channel` record is stored for the whole workspace, and the
+   * relay refuses one naming a private team (SPEC §7.3, `other-room`).
+   */
+  folderPrivate?: boolean
   actionId: string
   /**
    * A scalar for a change or a comment; `{ property: value }` for an
@@ -8389,6 +8399,20 @@ async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[
       ...(ids.length ? { ids } : {}),
     })
   }
+  // A private team's front is never a team of its own (SPEC §3): it is what
+  // someone outside reads of the team, so its listing makes the team one for
+  // a reader the team's own listing is hidden from.
+  for (const [id, channel] of channelOf) {
+    const team = tagValue(channel, 'front-of')
+    if (team === undefined) continue
+    // The relay pairs them both ways (SPEC §3): a front-of the team does not point back at is not one.
+    const teamChannel = channelOf.get(team)
+    if (teamChannel && tagValue(teamChannel, 'front') !== id) continue
+    const front = byId.get(id)
+    byId.delete(id)
+    const owner = byId.get(team)
+    if (owner && front?.hasState) owner.hasState = true
+  }
   // The title, privacy and admins are the channel's (§3.2), whichever order the events arrived.
   for (const [id, folder] of byId) {
     const channel = channelOf.get(id)
@@ -8811,6 +8835,8 @@ export async function resolveFolderContents(
      * of it project descriptions.
      */
     kinds?: readonly number[]
+    /** Internal: this read followed a front to its team, and follows no further one. */
+    fromFront?: boolean
   } = {},
 ): Promise<FolderContents> {
   // 1. The folder itself. Both kinds in one trip: the state is the model and
@@ -8822,8 +8848,22 @@ export async function resolveFolderContents(
     // Who looks after it, and every team it lists, when one has no owner. Same request.
     RELAY_MEMBERS_FILTER,
   ])
-  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder)
   const channel = identity.find((e) => e.kind === KIND_CHANNEL && tagValue(e, 'd') === folder)
+  // A private team's front is never a team (SPEC §3): its id opens the team it names.
+  const frontOf = channel ? tagValue(channel, 'front-of') : undefined
+  if (frontOf !== undefined && frontOf !== folder && !options.fromFront) {
+    return resolveFolderContents(frontOf, query, lookupPeople, cache, { ...options, fromFront: true })
+  }
+  // Someone outside a private team reads no listing of the team itself: the
+  // front's is the one that makes it a team for them, and the list they see.
+  const front = channel ? tagValue(channel, 'front') : undefined
+  const state =
+    identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder) ??
+    (front !== undefined && front !== folder
+      ? (await query([{ kinds: [KIND_FOLDER_STATE], '#d': [front], limit: 1 }])).find(
+          (e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === front,
+        )
+      : undefined)
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS)
   const admins = teamStewardsOf(
     identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === folder),
@@ -8844,7 +8884,14 @@ export async function resolveFolderContents(
     ...(admins.length ? { admins } : {}),
     ...(channelAddress ? { channel: channelAddress } : {}),
     ...(state
-      ? { address: pointerToAddress({ kind: state.kind, pubkey: state.pubkey, identifier: folder, relays: [] }) }
+      ? {
+          address: pointerToAddress({
+            kind: state.kind,
+            pubkey: state.pubkey,
+            identifier: tagValue(state, 'd') ?? folder,
+            relays: [],
+          }),
+        }
       : {}),
   }
 
