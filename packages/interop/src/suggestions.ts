@@ -16,6 +16,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-suggestion-is-a-signed-statement-beside-the-item-and-an-accept-is-one-change-that-names-it.md
  */
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
+import { ISSUE_MILESTONE_FIELD } from './milestones.js'
 
 /** A suggestion about a file (SPEC §6.16). */
 export const KIND_SUGGESTION = 1853
@@ -255,7 +256,11 @@ export type SuggestionState =
   | { state: 'declined'; by: string; at: number }
   | { state: 'withdrawn' }
   | { state: 'replaced'; by: string }
-  | { state: 'lapsed' }
+  /**
+   * `because: 'parent-lacks'` when the only reason is that the convert's parent does not offer a value it sets
+   * (a milestone off the project's list): it waits again once the parent offers it (§6.16).
+   */
+  | { state: 'lapsed'; because?: 'parent-lacks' }
   | { state: 'waiting' }
 
 /** What a reader knows of the file when it asks what its suggestions read as. */
@@ -281,6 +286,13 @@ export interface SuggestionContext {
    * not in the suggestion's team (a convert never changes the team).
    */
   parentGone?: (address: string) => boolean
+  /**
+   * Whether the parent a convert names does not offer a value the suggestion
+   * would set beside it, for a field its type defines by that parent (TYPES.md:
+   * an issue's `milestone` is one of its project's `milestones:<id>` = `true`).
+   * Such a suggestion reads lapsed only while the parent lacks it (§6.16).
+   */
+  parentLacks?: (address: string, field: string, value: string) => boolean
   /**
    * The company's rule for who may answer a suggestion, by accepting or by
    * saying no (TYPES.md): an answer signed by anyone else says nothing. Left
@@ -363,8 +375,11 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   const head = (field: string) => none(context.heads.get(field) ?? '')
   const moved = [...sets, ...alsoBasedOn].some((s) => head(s.field) !== none(s.basedOn))
   const converted = form !== undefined && head(FORM_FIELD) !== none(form.basedOn)
-  const nowhere = form?.parent !== undefined && context.parentGone?.(form.parent) === true
+  const parent = form?.parent
+  const nowhere = parent !== undefined && context.parentGone?.(parent) === true
+  const lacking = parent !== undefined && sets.some((s) => context.parentLacks?.(parent, s.field, s.value) === true)
   if (moved || converted || nowhere) return { state: 'lapsed' }
+  if (lacking) return { state: 'lapsed', because: 'parent-lacks' }
   return { state: 'waiting' }
 }
 
@@ -392,18 +407,26 @@ const PROJECT_TYPE = 'osnova.project'
 
 /** Where a To-do would go: the answers its suggestion may propose (TYPES.md). */
 export type TodoPlace =
-  | { to: 'issue'; project: string }
+  /** `milestone`, when given, is the id of one of that project's milestones (TYPES.md, *added 2026-12-07*). */
+  | { to: 'issue'; project: string; milestone?: string }
   | { to: 'new-project'; title: string }
   | { to: 'keep' }
   | { to: 'turn-down' }
 
-/** The answer for a To-do's place. `statusHead` and `formHead` are the To-do's current `status` and `form` changes, `''` for none. */
-export function todoAnswer(place: TodoPlace, heads: { statusHead: string; formHead: string }): SuggestedAnswer {
+/**
+ * The answer for a To-do's place. `statusHead`, `formHead` and `milestoneHead` are the To-do's current `status`,
+ * `form` and `milestone` changes, `''` for none; a To-do that was an issue once still has a `milestone` change.
+ */
+export function todoAnswer(place: TodoPlace, heads: { statusHead: string; formHead: string; milestoneHead?: string }): SuggestedAnswer {
   switch (place.to) {
     // Each place rests on both the status and the form, so whichever a person
     // answers through, the suggestion they passed over lapses.
     case 'issue':
-      return { form: { type: ISSUE_TYPE, basedOn: heads.formHead, parent: place.project }, alsoBasedOn: [{ field: 'status', basedOn: heads.statusHead }] }
+      return {
+        ...(place.milestone ? { sets: [{ field: ISSUE_MILESTONE_FIELD, value: place.milestone, basedOn: heads.milestoneHead ?? '' }] } : {}),
+        form: { type: ISSUE_TYPE, basedOn: heads.formHead, parent: place.project },
+        alsoBasedOn: [{ field: 'status', basedOn: heads.statusHead }],
+      }
     case 'new-project':
       return {
         form: { type: ISSUE_TYPE, basedOn: heads.formHead, newParent: { type: PROJECT_TYPE, title: place.title } },
@@ -429,6 +452,13 @@ export function todoPlaceOf(answer: SuggestedAnswer): TodoPlace | undefined {
   if (form && sets.length === 0 && form.type === ISSUE_TYPE) {
     if (form.newParent?.type === PROJECT_TYPE) return { to: 'new-project', title: form.newParent.title }
     if (form.parent?.startsWith('30850:')) return { to: 'issue', project: form.parent }
+    return undefined
+  }
+  // Into one of the project's milestones: the convert into an existing project and one `milestone` set beside it,
+  // never with a new project, which has none. Any other tag beside them makes it an answer this reader does not know.
+  if (form && sets.length === 1 && form.type === ISSUE_TYPE && !form.newParent && form.parent?.startsWith('30850:')) {
+    const [set] = sets
+    if (set.field === ISSUE_MILESTONE_FIELD && set.value && !set.stage) return { to: 'issue', project: form.parent, milestone: set.value }
     return undefined
   }
   if (!form && sets.length === 1 && sets[0].field === 'status') {

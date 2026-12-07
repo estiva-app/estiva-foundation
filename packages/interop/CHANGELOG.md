@@ -6,6 +6,23 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.134.0 — 2026-12-07
+
+**Manifest: no change.** Nothing a manifest may declare, or how one is read,
+moved.
+
+- **A To-do's suggestion can name a milestone** (ISSU-6; TYPES.md, "A
+  suggestion may name a milestone"). `TodoPlace`'s `issue` takes an optional
+  `milestone` id; `todoAnswer` writes it as a `set` of `milestone` beside the
+  convert, based on the To-do's `milestoneHead`, and `todoPlaceOf` reads it
+  back. An answer is known only as a whole (SPEC §6.16): any other `set`
+  beside a convert, or a milestone with a new project, reads as unknown. Older
+  readers already showed such a suggestion with no accept.
+- **`SuggestionContext.parentLacks(address, field, value)`**: a suggestion
+  whose convert's parent does not offer a value it sets reads `lapsed` while
+  that holds, with `because: 'parent-lacks'` when that is the only reason, and
+  waits again once the parent offers it (a milestone restored).
+
 ## 0.133.0 — 2026-12-07
 
 **Manifest: a declaration reads differently in a private team.** A creation
