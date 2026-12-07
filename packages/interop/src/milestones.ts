@@ -29,6 +29,7 @@ import { changeTypeTags, type SignedEvent, type UnsignedEvent } from '@estiva-ap
 import { byOrder } from '@estiva-app/conversation'
 import { changedAt, combineChanges, conflictOf, type CurrentField, type FieldWrite, type FileFields } from './fields.js'
 import { placesForMove } from './topicArrangement.js'
+import type { ObjectChange, ObjectField } from './projection.js'
 
 const KIND_CHANGE = 1851
 const ADDRESS = /^(\d+):([0-9a-f]{64}):(.+)$/
@@ -373,4 +374,94 @@ export async function writeMilestoneChange(args: WriteMilestoneChangeArgs): Prom
     file = await args.read()
   }
   return { ok: false, refused: `still refused after ${tries} tries: ${last}` }
+}
+
+/**
+ * A project's milestones, read from the shared read's answer for it
+ * (`projectEvents` with `fields` and `changes`): what an app that folds its
+ * workspace in one pass, as Ship does, holds instead of {@link FileFields}.
+ * Orders, numbers and leaves out removed ones as {@link milestonesOf} does,
+ * over the fields that fold counted: on well-formed changes the two agree. A
+ * malformed change (a `set` with no value, a `ts` that is not plain digits)
+ * is read by each fold's own rule, which differ today. `[]` for a project
+ * with none, and for an object read without its changes.
+ */
+export function milestonesOfObject(object: {
+  address?: string
+  record?: SignedEvent
+  fields?: Record<string, Pick<ObjectField, 'value' | 'id'>>
+  changes?: readonly Pick<ObjectChange, 'event' | 'ms'>[]
+}): Milestone[] {
+  const fields = object.fields
+  if (!fields || !object.record || !object.address || !Object.keys(fields).some((f) => f.startsWith(LISTED))) return []
+  const byId = new Map((object.changes ?? []).map((change) => [change.event.id, change]))
+  const current: Record<string, CurrentField> = {}
+  for (const [name, field] of Object.entries(fields)) {
+    if (!name.startsWith('milestone')) continue
+    const change = byId.get(field.id)
+    // A field whose change the read did not hand over cannot be ordered: left out rather than guessed.
+    if (change) current[name] = { value: field.value, id: field.id, pubkey: change.event.pubkey, at: change.ms, event: change.event }
+  }
+  const root = object.record
+  return milestonesOf({ root, address: object.address, forms: [root], fields: current, events: [root] })
+}
+
+/** One group of a project's plan: a milestone and its issues, or the issues in none. */
+export interface PlanGroup<T> {
+  /** Absent for the No milestone group, which is last. */
+  milestone?: Milestone
+  /** Open issues first in the order they were put in, closed ones after, in the same order. */
+  issues: T[]
+  /** How many of {@link issues} are closed: done or cancelled, as a milestone's ring counts them. */
+  closed: number
+  /** The first milestone with open work is the one being built; one whose issues are all closed is finished. */
+  state?: 'building' | 'finished'
+}
+
+/** What {@link planOf} reads from each issue. */
+export interface PlanIssue {
+  /** The milestone id it is in on this project ({@link issueMilestone}'s id), or undefined for none. */
+  milestone: string | undefined
+  /** When it was put in that milestone, in ms: its `milestone` field's change. */
+  since: number
+  /** Done or cancelled. */
+  closed: boolean
+}
+
+/**
+ * A project's plan: each milestone in order with its issues, then the issues
+ * in none under No milestone, last and only when it holds any. Inside a group,
+ * open issues come first in the order they were put in, closed ones after
+ * (Miky, shaping "Issues grouped by milestone in Ship"). The first milestone
+ * with open work is being built; one whose issues are all closed is finished;
+ * one with none is neither. Undefined for a project with no milestones, whose
+ * issues list flat. An issue naming an id the plan does not list is in none.
+ * Hand it the issues the app lists: an archived one is off the plan.
+ */
+export function planOf<T>(milestones: readonly Milestone[], issues: readonly T[], read: (issue: T) => PlanIssue): PlanGroup<T>[] | undefined {
+  if (milestones.length === 0) return undefined
+  type Held = { issue: T; at: PlanIssue }
+  const into = new Map(milestones.map((milestone) => [milestone.id, [] as Held[]]))
+  const none: Held[] = []
+  for (const issue of issues) {
+    const at = read(issue)
+    const group = at.milestone ? into.get(at.milestone) : undefined
+    ;(group ?? none).push({ issue, at })
+  }
+  const putIn = (a: Held, b: Held) => a.at.since - b.at.since
+  const ordered = (held: Held[]) => {
+    const open = held.filter((one) => !one.at.closed).sort(putIn)
+    const closed = held.filter((one) => one.at.closed).sort(putIn)
+    return { issues: [...open, ...closed].map((one) => one.issue), open: open.length, closed: closed.length }
+  }
+  let building = false
+  const groups: PlanGroup<T>[] = milestones.map((milestone) => {
+    const { issues: listed, open, closed } = ordered(into.get(milestone.id)!)
+    const state = open > 0 && !building ? 'building' : listed.length > 0 && open === 0 ? 'finished' : undefined
+    if (state === 'building') building = true
+    return { milestone, issues: listed, closed, ...(state ? { state } : {}) }
+  })
+  if (none.length === 0) return groups
+  const { issues: listed, closed } = ordered(none)
+  return [...groups, { issues: listed, closed }]
 }
