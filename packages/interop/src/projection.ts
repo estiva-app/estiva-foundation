@@ -8832,6 +8832,8 @@ export async function resolveFolderContents(
      * of it project descriptions.
      */
     kinds?: readonly number[]
+    /** Internal: this read followed a front to its team, and follows no further one. */
+    fromFront?: boolean
   } = {},
 ): Promise<FolderContents> {
   // 1. The folder itself. Both kinds in one trip: the state is the model and
@@ -8843,8 +8845,22 @@ export async function resolveFolderContents(
     // Who looks after it, and every team it lists, when one has no owner. Same request.
     RELAY_MEMBERS_FILTER,
   ])
-  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder)
   const channel = identity.find((e) => e.kind === KIND_CHANNEL && tagValue(e, 'd') === folder)
+  // A private team's front is never a team (SPEC §3): its id opens the team it names.
+  const frontOf = channel ? tagValue(channel, 'front-of') : undefined
+  if (frontOf !== undefined && frontOf !== folder && !options.fromFront) {
+    return resolveFolderContents(frontOf, query, lookupPeople, cache, { ...options, fromFront: true })
+  }
+  // Someone outside a private team reads no listing of the team itself: the
+  // front's is the one that makes it a team for them, and the list they see.
+  const front = channel ? tagValue(channel, 'front') : undefined
+  const state =
+    identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder) ??
+    (front !== undefined && front !== folder
+      ? (await query([{ kinds: [KIND_FOLDER_STATE], '#d': [front], limit: 1 }])).find(
+          (e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === front,
+        )
+      : undefined)
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS)
   const admins = teamStewardsOf(
     identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === folder),
@@ -8865,7 +8881,14 @@ export async function resolveFolderContents(
     ...(admins.length ? { admins } : {}),
     ...(channelAddress ? { channel: channelAddress } : {}),
     ...(state
-      ? { address: pointerToAddress({ kind: state.kind, pubkey: state.pubkey, identifier: folder, relays: [] }) }
+      ? {
+          address: pointerToAddress({
+            kind: state.kind,
+            pubkey: state.pubkey,
+            identifier: tagValue(state, 'd') ?? folder,
+            relays: [],
+          }),
+        }
       : {}),
   }
 

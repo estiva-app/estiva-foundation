@@ -500,6 +500,13 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
     // What someone outside reads: the team's 39000 and the front's, and only the front's listing.
     const records = await listFolderRecords(relay([team, front, frontState]))
     assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState, f.private]), [[TEAM, 'Leadership', true, true]])
+
+    // One team read the same way: the team by its id, and by its front's id too.
+    for (const id of [TEAM, FRONT]) {
+      const contents = await resolveFolderContents(id, relay([team, front, frontState]), async () => ({}))
+      assert.deepEqual([contents.id, contents.name, contents.hasState, contents.private], [TEAM, 'Leadership', true, true], id)
+      assert.equal(contents.address, `${KIND_FOLDER_STATE}:${RELAY}:${FRONT}`, id)
+    }
   })
 })
 
