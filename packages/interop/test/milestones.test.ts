@@ -146,23 +146,23 @@ describe('removing and restoring', () => {
     events.push(signed(planMoveMilestone(QA1, MS + 2000, { ...holder(events), id: '222222222222', after: null })!))
     const issueRoot = signed({ pubkey: QA1, created_at: 1_787_000_001, kind: 30851, tags: [['d', ISSUE_D], ['title', 'An issue'], ['a', `30850:${QA1}:${PROJECT_D}`], ['h', FOLDER]], content: '' })
     const issueEvents = [issueRoot]
-    const put = planIssueMilestone(QA1, MS + 3000, { issue: fold(issueEvents, ISSUE_D), folder: FOLDER, milestones: milestonesOf(fold(events)), id: '222222222222' })!
+    const put = planIssueMilestone(QA1, MS + 3000, { issue: fold(issueEvents, ISSUE_D), folder: FOLDER, project: fold(events), id: '222222222222' })!
     assert.deepEqual([tag(put, 'field'), tag(put, 'value'), tag(put, 'prev'), tag(put, 'K')], ['milestone', '222222222222', issueRoot.id, 'osnova.issue'])
     issueEvents.push(signed(put))
     const issue = fold(issueEvents, ISSUE_D)
-    assert.equal(issueMilestone(issue, milestonesOf(fold(events)))?.name, 'Two')
+    assert.equal(issueMilestone(issue, fold(events))?.name, 'Two')
 
     const remove = planRemoveMilestone(QA1, MS + 4000, { ...holder(events), id: '222222222222' })
     assert.deepEqual([tag(remove, 'field'), tag(remove, 'value')], ['milestones:222222222222', 'false'])
     events.push(signed(remove))
     assert.deepEqual(plan(events), ['1. One'])
-    assert.equal(issueMilestone(issue, milestonesOf(fold(events))), undefined)
+    assert.equal(issueMilestone(issue, fold(events)), undefined)
 
     const restore = planRestoreMilestone(QA1, MS + 5000, { ...holder(events), id: '222222222222' })
     assert.deepEqual(tags(restore, 'set').map((t) => [t[1], t[2]]), [['milestones:222222222222', 'true'], ['milestone-order:222222222222', tag(events[3], 'value')]])
     events.push(signed(restore))
     assert.deepEqual(plan(events), ['1. Two', '2. One'])
-    assert.equal(issueMilestone(issue, milestonesOf(fold(events)))?.number, 1)
+    assert.equal(issueMilestone(issue, fold(events))?.number, 1)
   })
 
   it('a place older than the milestone’s newest listing is ignored', () => {
@@ -184,22 +184,31 @@ describe("an issue's milestone", () => {
     events.push(signed(planAddMilestone(QA1, MS, { project: fold(events, d), folder: FOLDER, name: `In ${d.slice(0, 4)}`, id }).change))
     return fold(events, d)
   }
-  const issueIn = (milestone: string) => {
-    const root = signed({ pubkey: QA1, created_at: 1_787_000_001, kind: 30851, tags: [['d', ISSUE_D], ['title', 'Moved'], ['a', `30850:${QA1}:${OTHER_D}`], ['h', FOLDER]], content: '' })
+  const issueIn = (milestone: string, projectD = OTHER_D) => {
+    const root = signed({ pubkey: QA1, created_at: 1_787_000_001, kind: 30851, tags: [['d', ISSUE_D], ['title', 'Moved'], ['a', `30850:${QA1}:${projectD}`], ['h', FOLDER]], content: '' })
     const set = signed({ pubkey: QA1, created_at: 1_787_000_002, kind: 1851, tags: [['a', `30851:${QA1}:${ISSUE_D}`], ['O', ISSUE_D], ['K', 'osnova.issue'], ['field', 'milestone'], ['value', milestone], ['h', FOLDER], ['ts', '1787000002000'], ['prev', root.id]], content: '' })
     return fold([root, set], ISSUE_D)
   }
 
-  it('reads as none when its id is a milestone of another project, as after a move by an app that does not know milestones', () => {
-    const issue = issueIn('aaaaaaaaaaaa')
-    assert.equal(issueMilestone(issue, milestonesOf(projectWith(PROJECT_D, 'aaaaaaaaaaaa')))?.id, 'aaaaaaaaaaaa')
-    assert.equal(issueMilestone(issue, milestonesOf(projectWith(OTHER_D, 'bbbbbbbbbbbb'))), undefined)
+  it('counts while the project it sits under lists it', () => {
+    assert.equal(issueMilestone(issueIn('aaaaaaaaaaaa', PROJECT_D), projectWith(PROJECT_D, 'aaaaaaaaaaaa'))?.id, 'aaaaaaaaaaaa')
   })
 
-  it('is not put into a milestone its project does not list', () => {
+  it('reads as none when it names a milestone of the project it left, as after a move by an app that does not know milestones', () => {
+    // Now under OTHER_D, still naming PROJECT_D's milestone.
+    const issue = issueIn('aaaaaaaaaaaa', OTHER_D)
+    assert.equal(issueMilestone(issue, projectWith(PROJECT_D, 'aaaaaaaaaaaa')), undefined, 'not its project any more')
+    assert.equal(issueMilestone(issue, projectWith(OTHER_D, 'bbbbbbbbbbbb')), undefined, 'its project does not list it')
+  })
+
+  it('is not put into a milestone its project does not list, nor planned against a project it is not under', () => {
     assert.throws(
-      () => planIssueMilestone(QA1, MS, { issue: issueIn(''), folder: FOLDER, milestones: milestonesOf(projectWith(OTHER_D, 'bbbbbbbbbbbb')), id: 'aaaaaaaaaaaa' }),
+      () => planIssueMilestone(QA1, MS, { issue: issueIn(''), folder: FOLDER, project: projectWith(OTHER_D, 'bbbbbbbbbbbb'), id: 'aaaaaaaaaaaa' }),
       /not on the issue's project's milestones/,
+    )
+    assert.throws(
+      () => planIssueMilestone(QA1, MS, { issue: issueIn(''), folder: FOLDER, project: projectWith(PROJECT_D, 'aaaaaaaaaaaa'), id: 'aaaaaaaaaaaa' }),
+      /not under/,
     )
   })
 
@@ -233,5 +242,26 @@ describe('writing', () => {
     assert.equal(result.ok, true)
     assert.equal(sent.length, 2)
     assert.equal(tag(sent[1], 'prev'), fold(events).fields['milestone-name:111111111111'].id)
+  })
+
+  it('a rename refused because someone removed the milestone meanwhile comes back as a refusal, not a throw', async () => {
+    const events = [projectRoot(PROJECT_D)]
+    events.push(signed(planAddMilestone(QA1, MS, { ...holder(events), name: 'One', id: '111111111111' }).change))
+    const stale = fold(events)
+    events.push(signed(planRemoveMilestone(QA2, MS + 1000, { ...holder(events), id: '111111111111' })))
+    const sent: SignedEvent[] = []
+    const result = await writeMilestoneChange({
+      file: stale,
+      read: async () => fold(events),
+      plan: (project, at) => planRenameMilestone(QA1, at, { project, folder: FOLDER, id: '111111111111', name: 'Mine' }),
+      sign: async (e) => signed(e),
+      publish: async (e) => {
+        sent.push(e)
+        return { ok: false, reason: `conflict: milestones:111111111111 follows ${events.at(-1)!.id}` }
+      },
+      now: () => MS + 2000,
+    })
+    assert.deepEqual([result.ok, sent.length], [false, 1])
+    assert.match(result.ok ? '' : result.refused, /not on the project's milestones/)
   })
 })

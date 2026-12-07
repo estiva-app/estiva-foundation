@@ -130,19 +130,25 @@ export function milestonesOf(project: FileFields): Milestone[] {
 export function removedMilestonesOf(project: FileFields): Milestone[] {
   return idsIn(project)
     .map((id) => readMilestone(project, id))
-    .filter((m) => !m.listed)
+    .filter((m) => m.listedChange.value === 'false')
     .map(({ listedChange: _, ...m }) => m)
 }
 
+/** The address of the project an issue sits under now: its `project` field, else its first record's `a` (TYPES.md). */
+export function currentProjectOf(issue: FileFields): string {
+  return issue.fields.project?.value ?? issue.forms[0]?.tags.find((t) => t[0] === 'a')?.[1] ?? ''
+}
+
 /**
- * The milestone an issue is in: its `milestone` field, only while that id is
- * on `milestones`, its current project's list from {@link milestonesOf}.
- * Undefined for none, for an id the project no longer lists, and for an id
- * left by a move into another project.
+ * The milestone an issue is in: its `milestone` field, only while `project`
+ * is the project it sits under now and lists that id. Undefined for none, for
+ * an id the project no longer lists, and for an id left by a move into
+ * another project.
  */
-export function issueMilestone(issue: FileFields, milestones: readonly Milestone[]): Milestone | undefined {
+export function issueMilestone(issue: FileFields, project: FileFields): Milestone | undefined {
   const id = issue.fields[ISSUE_MILESTONE_FIELD]?.value
-  return id ? milestones.find((m) => m.id === id) : undefined
+  if (!id || currentProjectOf(issue) !== project.address) return undefined
+  return milestonesOf(project).find((m) => m.id === id)
 }
 
 /** The project a change goes on: its fields as read, and the team its changes carry as `h` (TYPES.md). */
@@ -199,7 +205,8 @@ function placed(milestones: readonly Milestone[]): Placeable[] {
  * Add a milestone: one change of several fields (§6.2), its listing, its
  * name, its note when there is one, and — when `after` is given (`null`:
  * first) — its place, with the places of unplaced milestones above it.
- * Left out, it goes last and writes no place. `note` is the change's why.
+ * Left out, it goes last and writes no place. `why` is the change's note,
+ * which a change an agent signs MUST carry (SPEC §6.2), as for every planner here.
  */
 export function planAddMilestone(
   pubkey: string,
@@ -286,15 +293,16 @@ export function planRestoreMilestone(pubkey: string, createdAtMs: number, args: 
 /**
  * Put an issue into a milestone of its project (`id`), or take it out (`''`):
  * one `milestone` change on the issue. `folder` is the issue's team. `null`
- * when it is already so. The id must be on `milestones`, the issue's current
- * project's list.
+ * when it is already so. `project` is the project the issue sits under now,
+ * and must list the id.
  */
 export function planIssueMilestone(
   pubkey: string,
   createdAtMs: number,
-  args: { issue: FileFields; folder: string; milestones: readonly Milestone[]; id: string; why?: string },
+  args: { issue: FileFields; folder: string; project: FileFields; id: string; why?: string },
 ): UnsignedEvent | null {
-  if (args.id && !args.milestones.some((m) => m.id === args.id)) throw new Error(`${args.id} is not on the issue's project's milestones`)
+  if (currentProjectOf(args.issue) !== args.project.address) throw new Error(`the issue is not under ${args.project.address}`)
+  if (args.id && !milestonesOf(args.project).some((m) => m.id === args.id)) throw new Error(`${args.id} is not on the issue's project's milestones`)
   const current = args.issue.fields[ISSUE_MILESTONE_FIELD]
   if ((current?.value ?? '') === args.id) return null
   // A field never changed starts its line at the file's first form (§6.15).
@@ -305,8 +313,9 @@ export function planIssueMilestone(
 
 /**
  * The field to add to a change that moves `issue` into another project, or
- * makes a To-do an issue there: `milestone` emptied, so the old project's
- * milestone does not come back. Undefined when it holds none.
+ * makes a To-do an issue there with no milestone named: `milestone` emptied,
+ * so the old project's milestone does not come back. Undefined when it holds
+ * none. A convert that names a milestone of the new project sets that instead.
  */
 export function clearMilestoneOnMove(issue: FileFields): FieldWrite | undefined {
   const current = issue.fields[ISSUE_MILESTONE_FIELD]
@@ -339,7 +348,13 @@ export async function writeMilestoneChange(args: WriteMilestoneChangeArgs): Prom
   let file = args.file
   let last = ''
   for (let attempt = 0; attempt < tries; attempt++) {
-    const planned = args.plan(file, now())
+    let planned: UnsignedEvent | null
+    try {
+      planned = args.plan(file, now())
+    } catch (error) {
+      // Read again after a conflict, the milestone may be gone (someone removed it meanwhile): a refusal, not a throw.
+      return { ok: false, refused: error instanceof Error ? error.message : String(error) }
+    }
     if (!planned) return { ok: true }
     const signed = await args.sign(planned)
     const answer = await args.publish(signed)

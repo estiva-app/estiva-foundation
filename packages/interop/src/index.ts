@@ -236,6 +236,7 @@ export {
   milestonesOf,
   removedMilestonesOf,
   issueMilestone,
+  currentProjectOf,
   newMilestoneId,
   planAddMilestone,
   planRenameMilestone,
