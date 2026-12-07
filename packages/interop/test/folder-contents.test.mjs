@@ -501,6 +501,12 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
     const records = await listFolderRecords(relay([team, front, frontState]))
     assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState, f.private]), [[TEAM, 'Leadership', true, true]])
 
+    // A front-of the named team does not point back at is not its front, and is not dropped.
+    const stray = event({ kind: 39000, pubkey: RELAY, tags: [['d', 'stray'], ['name', 'Stray'], ['front-of', TEAM]] })
+    const strayState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', 'stray']] })
+    const withStray = await listFolderRecords(relay([team, front, frontState, stray, strayState]))
+    assert.deepEqual(withStray.map((f) => f.id), [TEAM, 'stray'])
+
     // One team read the same way: the team by its id, and by its front's id too.
     for (const id of [TEAM, FRONT]) {
       const contents = await resolveFolderContents(id, relay([team, front, frontState]), async () => ({}))

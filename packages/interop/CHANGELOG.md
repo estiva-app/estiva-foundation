@@ -19,9 +19,14 @@ what it meant. (PRI-2, a private team is two rooms.)
   (a `39000` carrying `front-of`) as a team. Its listing makes the team it
   names one for a reader who cannot read the team's own listing, so somebody
   outside still finds the private team, with its name and lock (SPEC §3).
-- `filePathOf` and `fileUrlOf` take `{ inside: true }` for a file whose `h`
-  is a private team, and then write no slug, whatever title is passed: a link
-  is pasted where people outside the team read it (SPEC §7.7).
+- `filePathOf` and `fileUrlOf` take `{ inside: true }`, and `blockUrlOf` an
+  `inside` on its target, for a file whose `h` is a private team, and then
+  write no slug, whatever title is passed: a link is pasted where people
+  outside the team read it (SPEC §7.7).
+- `resolveFolderContents` reads one team the same way: a front's id opens the
+  team it names, and a reader outside gets the front's listing as the team's.
+  A `front-of` is honoured only when the named team's `39000` points back with
+  `front`.
 
 ## 0.132.0 — 2026-12-07
 

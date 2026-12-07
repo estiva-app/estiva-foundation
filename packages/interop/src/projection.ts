@@ -8405,6 +8405,9 @@ async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[
   for (const [id, channel] of channelOf) {
     const team = tagValue(channel, 'front-of')
     if (team === undefined) continue
+    // The relay pairs them both ways (SPEC §3): a front-of the team does not point back at is not one.
+    const teamChannel = channelOf.get(team)
+    if (teamChannel && tagValue(teamChannel, 'front') !== id) continue
     const front = byId.get(id)
     byId.delete(id)
     const owner = byId.get(team)
