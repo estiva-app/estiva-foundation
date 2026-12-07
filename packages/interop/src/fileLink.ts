@@ -35,7 +35,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-files-id-is-a-random-uuid-the-same-rule-as-a-teams-id.md
  */
 import { addrToNaddr, FILE_KINDS, isFileId, type SignedEvent } from '@estiva-app/protocol'
-import { matchObjectUrl, objectRef, urlPatternsOf, type UrlPattern } from './objectUrl.js'
+import { matchObjectUrl, objectRef, trimEnds, urlPatternsOf, type UrlPattern } from './objectUrl.js'
 import { parseManifest, webTemplate } from './projection.js'
 
 /** A published `kind:31990`, as an app holds it. Only these fields are read. */
@@ -121,7 +121,7 @@ export function fileUrlOf(
   options: { inside?: boolean } = {},
 ): string | null {
   const path = filePathOf(address, words, title, options)
-  return path === null ? null : `${origin.replace(/\/+$/, '')}${path}`
+  return path === null ? null : `${trimEnds(origin, '/')}${path}`
 }
 
 /** Whether a manifest claims `kind` by its `k` and projects it, as {@link resolveManifest} asks. */

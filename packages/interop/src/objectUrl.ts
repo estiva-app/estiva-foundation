@@ -71,14 +71,24 @@ const SLUG_MAX_LENGTH = 60
  * runs collapsed.
  */
 export function slugify(title: string): string {
-  return title
+  const words = title
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, SLUG_MAX_LENGTH)
-    .replace(/-+$/g, '')
+  return trimEnds(trimEnds(words, '-').slice(0, SLUG_MAX_LENGTH), '-')
+}
+
+/**
+ * `s` without any leading or trailing `char`. By index, not a regular
+ * expression: `^-+|-+$` backtracks polynomially on a long run of `-`.
+ */
+export function trimEnds(s: string, char: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === char) start++
+  while (end > start && s[end - 1] === char) end--
+  return s.slice(start, end)
 }
 
 /** `<slug>-<identifier>`, or the bare identifier when the title slugs to nothing. */
