@@ -6,6 +6,36 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.131.0 — 2026-12-07
+
+**Manifest: no change.** A project's milestones and an issue's milestone
+(TYPES.md `osnova.project`, `osnova.issue`; record
+a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in).
+A milestone is not a file: each is a few fields of its project,
+`milestones:<id>` (`true` on the list, `false` removed), `milestone-name:<id>`,
+`milestone-note:<id>` and `milestone-order:<id>`, so two people changing
+different milestones at once both keep their change. An issue names one by id
+in `milestone`.
+
+- `milestonesOf(project)` lists them in SPEC §6.14's order and numbers them:
+  placed by key, then the rest oldest listed first, equal times by the lower
+  id; a place older than the newest listing is ignored.
+- `issueMilestone(issue, milestones)` counts an issue's milestone only while
+  its current project lists it, so a removed milestone, or one left on an
+  issue another app moved, reads as none.
+- `planAddMilestone`, `planRenameMilestone`, `planMilestoneNote`,
+  `planMoveMilestone`, `planRemoveMilestone`, `planRestoreMilestone` and
+  `planIssueMilestone` each plan one signed change; an add sets its listing,
+  name, note and place in one, and a restore puts its place back with it.
+  `writeMilestoneChange` sends one and plans it again after a `conflict:`.
+  `clearMilestoneOnMove(issue)` is the field a move into another project adds.
+- `placesForMove`, the §6.14 place planner `planMoveInTopic` uses, is exported
+  for any list kept in that order.
+
+Checked on production 7 Dec, as QA-1 and QA-2 on the QA team: the relay took
+each change, the list read returns them, and Ship and Peek draw the project and
+issue as before.
+
 ## 0.130.3 — 2026-12-06
 
 **Manifest: no change.** A converted file read without its text asks no text
