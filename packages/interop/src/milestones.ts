@@ -380,7 +380,10 @@ export async function writeMilestoneChange(args: WriteMilestoneChangeArgs): Prom
  * A project's milestones, read from the shared read's answer for it
  * (`projectEvents` with `fields` and `changes`): what an app that folds its
  * workspace in one pass, as Ship does, holds instead of {@link FileFields}.
- * Reads as {@link milestonesOf} does on the same events. `[]` for a project
+ * Orders, numbers and leaves out removed ones as {@link milestonesOf} does,
+ * over the fields that fold counted: on well-formed changes the two agree. A
+ * malformed change (a `set` with no value, a `ts` that is not plain digits)
+ * is read by each fold's own rule, which differ today. `[]` for a project
  * with none, and for an object read without its changes.
  */
 export function milestonesOfObject(object: {
