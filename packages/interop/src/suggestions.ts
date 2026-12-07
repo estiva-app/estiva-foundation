@@ -256,7 +256,11 @@ export type SuggestionState =
   | { state: 'declined'; by: string; at: number }
   | { state: 'withdrawn' }
   | { state: 'replaced'; by: string }
-  | { state: 'lapsed' }
+  /**
+   * `because: 'parent-lacks'` when the only reason is that the convert's parent does not offer a value it sets
+   * (a milestone off the project's list): it waits again once the parent offers it (§6.16).
+   */
+  | { state: 'lapsed'; because?: 'parent-lacks' }
   | { state: 'waiting' }
 
 /** What a reader knows of the file when it asks what its suggestions read as. */
@@ -374,7 +378,8 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   const parent = form?.parent
   const nowhere = parent !== undefined && context.parentGone?.(parent) === true
   const lacking = parent !== undefined && sets.some((s) => context.parentLacks?.(parent, s.field, s.value) === true)
-  if (moved || converted || nowhere || lacking) return { state: 'lapsed' }
+  if (moved || converted || nowhere) return { state: 'lapsed' }
+  if (lacking) return { state: 'lapsed', because: 'parent-lacks' }
   return { state: 'waiting' }
 }
 

@@ -20,7 +20,8 @@ moved.
   readers already showed such a suggestion with no accept.
 - **`SuggestionContext.parentLacks(address, field, value)`**: a suggestion
   whose convert's parent does not offer a value it sets reads `lapsed` while
-  that holds, and waits again once the parent offers it (a milestone restored).
+  that holds, with `because: 'parent-lacks'` when that is the only reason, and
+  waits again once the parent offers it (a milestone restored).
 
 ## 0.133.0 — 2026-12-07
 

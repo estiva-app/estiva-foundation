@@ -195,7 +195,9 @@ describe('what a suggestion reads as', () => {
     const context = { events: [s], heads: new Map(), parentLacks: (a, field, value) => a === PROJECT && field === 'milestone' && !(listed && value === 'm3') }
     assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'waiting' })
     listed = false
-    assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'lapsed' })
+    assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'lapsed', because: 'parent-lacks' })
+    // Answered another way while the milestone is off the list: over for good, so no reason that says it comes back.
+    assert.deepEqual(suggestionState(suggestionOf(s), { ...context, heads: new Map([['form', 'cc'.repeat(32)]]) }), { state: 'lapsed' })
     listed = true
     assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'waiting' })
   })
