@@ -490,6 +490,17 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
     assert.deepEqual(records, full.map(({ listedIn: _listed, archived: _archived, ...record }) => record))
     assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState]), [['aaa', 'Another channel', false], [FOLDER, 'The estuary', true]])
   })
+
+  test('a private team’s front is never a team, and its listing makes the team one for someone outside (SPEC §3)', async () => {
+    const TEAM = '1c0f4a0e-2b9d-4c55-9a51-6f8f3a2b7c11'
+    const FRONT = '9d1e7b52-0f3c-4e8a-b6a4-2c5d8e1f0a33'
+    const team = event({ kind: 39000, pubkey: RELAY, tags: [['d', TEAM], ['name', 'Leadership'], ['private'], ['front', FRONT]] })
+    const front = event({ kind: 39000, pubkey: RELAY, tags: [['d', FRONT], ['name', 'Leadership'], ['front-of', TEAM], ['closed']] })
+    const frontState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', FRONT]] })
+    // What someone outside reads: the team's 39000 and the front's, and only the front's listing.
+    const records = await listFolderRecords(relay([team, front, frontState]))
+    assert.deepEqual(records.map((f) => [f.id, f.name, f.hasState, f.private]), [[TEAM, 'Leadership', true, true]])
+  })
 })
 
 describe('topLevelFolders (FOL-5)', () => {

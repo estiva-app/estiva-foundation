@@ -90,6 +90,13 @@ describe("a file's link", () => {
     assert.equal(fileUrlOf(`30851:${AUTHOR}:${D}`, words(PRODUCTION), 'https://leaf.estiva.app//', 'X'), `https://leaf.estiva.app/issue/x-${D}`)
   })
 
+  it('carries no title for a file inside a private team, which someone outside may read (SPEC §7.7)', () => {
+    const address = `30851:${AUTHOR}:${D}`
+    assert.equal(fileUrlOf(address, words(PRODUCTION), 'https://ship.estiva.app', 'Q3 layoffs', { inside: true }), `https://ship.estiva.app/issue/${D}`)
+    assert.equal(filePathOf(address, words(PRODUCTION), 'Q3 layoffs', { inside: true }), `/issue/${D}`)
+    assert.equal(filePathOf(address, words(PRODUCTION), 'Q3 layoffs', { inside: false }), `/issue/q3-layoffs-${D}`)
+  })
+
   it('is /o/<naddr> for a file of a named type (30852), which no word can name', () => {
     const named: Manifest = { ...ship, created_at: ship.created_at + 1, tags: [...ship.tags, ['k', '30852'], ['urls', 'https://ship.estiva.app/invoice/<slug>-<d>', '30852']], content: JSON.stringify({ projections: { 30850: {}, 30851: {}, 30852: {} } }) }
     const link = path(30852, [named, leaf, peek])!

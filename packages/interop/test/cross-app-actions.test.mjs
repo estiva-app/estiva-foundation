@@ -192,6 +192,25 @@ test('acting with the declaring manifest builds the other app’s object in the 
   assert.equal(command.kind, 1852, 'a listed creation is followed by the Folder command')
   assert.ok(command.tags.some((t) => t[0] === 'a' && t[1] === `${BOOK}:${PERSON}:book-1`))
 
+  // In a private team the same creation is filed with `h`: a `buzz-channel`
+  // record is stored for the whole workspace (SPEC §7.3, `other-room`).
+  const inside = buildActionEvents({
+    manifest: acting.manifest,
+    kind: KIND_CHANNEL_METADATA,
+    address: FOLDER_ADDRESS,
+    objectAuthor: RELAY,
+    folder: FOLDER,
+    folderPrivate: true,
+    actionId: 'open-book',
+    value: { name: 'FY27' },
+    newId: 'book-2',
+    pubkey: PERSON,
+    createdAtMs: 1_700_000_500_000,
+    folderHasState: true,
+  })
+  assert.ok(Array.isArray(inside), String(inside))
+  assert.deepEqual(inside[0].tags, [['d', 'book-2'], ['name', 'FY27'], ['h', FOLDER]])
+
   // The owner's manifest cannot build it — the reason `declaredBy` exists.
   const wrong = buildActionEvents({
     manifest: owner.manifest,

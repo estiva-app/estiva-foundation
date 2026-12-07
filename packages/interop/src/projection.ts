@@ -7425,6 +7425,7 @@ function buildCreationEvent(args: {
   vocabularies?: Manifest['vocabularies']
   address: string
   folder: string
+  folderPrivate?: boolean
   value: string | Record<string, string>
   newId?: string
   contentFormat?: string
@@ -7490,10 +7491,12 @@ function buildCreationEvent(args: {
   }
   const bodyField = bodyFields[0]
 
-  const placement = declared.emits.placement ?? 'h'
-  if (!PLACEMENTS.includes(placement)) {
-    return `"${declared.label}" places its object with "${placement}", and a team is named by ${PLACEMENTS.join(' or ')}.`
+  const declaredPlacement = declared.emits.placement ?? 'h'
+  if (!PLACEMENTS.includes(declaredPlacement)) {
+    return `"${declared.label}" places its object with "${declaredPlacement}", and a team is named by ${PLACEMENTS.join(' or ')}.`
   }
+  // In a private team, always `h`: nothing filed inside is stored outside it (SPEC §7.3).
+  const placement = args.folderPrivate ? 'h' : declaredPlacement
 
   // Only the content field can be prose, so only its value is ever tagged.
   const prose = proseTags({
@@ -7571,6 +7574,13 @@ export interface ActionEventArgs {
   /** Author of the object — needed for NIP-22's `P`/`p` tags. */
   objectAuthor: string
   folder: string
+  /**
+   * The team is private (its relay-signed `kind:39000` carries `private`). A
+   * creation in it is placed with `h` whatever the manifest's `placement`
+   * says: a `buzz-channel` record is stored for the whole workspace, and the
+   * relay refuses one naming a private team (SPEC §7.3, `other-room`).
+   */
+  folderPrivate?: boolean
   actionId: string
   /**
    * A scalar for a change or a comment; `{ property: value }` for an
@@ -8388,6 +8398,17 @@ async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[
       ...(addresses.length ? { addresses } : {}),
       ...(ids.length ? { ids } : {}),
     })
+  }
+  // A private team's front is never a team of its own (SPEC §3): it is what
+  // someone outside reads of the team, so its listing makes the team one for
+  // a reader the team's own listing is hidden from.
+  for (const [id, channel] of channelOf) {
+    const team = tagValue(channel, 'front-of')
+    if (team === undefined) continue
+    const front = byId.get(id)
+    byId.delete(id)
+    const owner = byId.get(team)
+    if (owner && front?.hasState) owner.hasState = true
   }
   // The title, privacy and admins are the channel's (§3.2), whichever order the events arrived.
   for (const [id, folder] of byId) {
