@@ -57,7 +57,15 @@ const ID_DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz'
 export function newMilestoneId(): string {
   // Web Crypto, in every browser and in Node since 19; this package's lib has no DOM types.
   const { crypto } = globalThis as unknown as { crypto: { getRandomValues: (bytes: Uint8Array) => Uint8Array } }
-  return [...crypto.getRandomValues(new Uint8Array(12))].map((b) => ID_DIGITS[b % ID_DIGITS.length]).join('')
+  // Each character from 6 random bits, a value of 36 or more drawn again: every digit equally likely.
+  let id = ''
+  while (id.length < 12) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(16))) {
+      const six = byte & 0x3f
+      if (six < ID_DIGITS.length && id.length < 12) id += ID_DIGITS.charAt(six)
+    }
+  }
+  return id
 }
 
 /** One milestone of a project, as a reader works it out. */
