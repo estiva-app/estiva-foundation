@@ -11,8 +11,12 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  changedAt,
   clearMilestoneOnMove,
+  fieldsSetBy,
   filesOf,
+  milestonesOfObject,
+  planOf,
   issueMilestone,
   milestonesOf,
   newMilestoneId,
@@ -263,5 +267,92 @@ describe('writing', () => {
     })
     assert.deepEqual([result.ok, sent.length], [false, 1])
     assert.match(result.ok ? '' : result.refused, /not on the project's milestones/)
+  })
+})
+
+/** The project as `projectEvents` hands it to an app that folds in one pass: its fields by change id, and every change it counted. */
+function asObject(events: SignedEvent[]) {
+  const file = fold(events)
+  const fields = Object.fromEntries(Object.entries(file.fields).map(([name, f]) => [name, { value: f.value, id: f.id }]))
+  const changes = events.filter((e) => e.kind === 1851).flatMap((event) => fieldsSetBy(event).map(() => ({ event, ms: changedAt(event) })))
+  return { address: file.address, record: file.root, eventId: file.root.id, fields, changes }
+}
+
+describe("a project's milestones from a one-pass fold", () => {
+  it('reads the same plan as the file read: order, a removed one gone, a restored one back in its place', () => {
+    const events = [projectRoot(PROJECT_D)]
+    for (const [i, name] of ['One', 'Two', 'Three'].entries()) {
+      events.push(signed(planAddMilestone(QA1, MS + i * 1000, { ...holder(events), name, id: `${i + 1}`.repeat(12), ...(i === 0 ? { note: 'First.' } : {}) }).change))
+    }
+    events.push(signed(planMoveMilestone(QA1, MS + 4000, { ...holder(events), id: '333333333333', after: null })!))
+    events.push(signed(planRemoveMilestone(QA1, MS + 5000, { ...holder(events), id: '222222222222' })))
+    const read = (m: { id: string; number: number; name: string; note?: string }) => [m.number, m.name, m.note ?? '', m.id]
+    assert.deepEqual(milestonesOfObject(asObject(events)).map(read), [
+      [1, 'Three', '', '333333333333'],
+      [2, 'One', 'First.', '111111111111'],
+    ])
+    events.push(signed(planRestoreMilestone(QA1, MS + 6000, { ...holder(events), id: '222222222222' })))
+    assert.deepEqual(milestonesOfObject(asObject(events)).map(read), milestonesOf(fold(events)).map(read))
+    assert.equal(milestonesOfObject(asObject(events)).length, 3)
+  })
+
+  it('a project with no milestones, or read without its changes, has none', () => {
+    const root = projectRoot(PROJECT_D)
+    assert.deepEqual(milestonesOfObject(asObject([root])), [])
+    const events = [root, signed(planAddMilestone(QA1, MS, { ...holder([root]), name: 'One' }).change)]
+    assert.equal(milestonesOfObject(asObject(events)).length, 1)
+    assert.deepEqual(milestonesOfObject({ ...asObject(events), changes: undefined }), [])
+  })
+})
+
+describe("a project's plan", () => {
+  const milestones = (names: string[]) => names.map((name, i) => ({ id: `m${i + 1}`, number: i + 1, name, listed: true, prev: { listed: '', name: '', note: '', order: '' }, prevAt: 0 }))
+  type Row = { ref: string; milestone?: string; since: number; closed?: boolean }
+  const group = (rows: Row[], names = ['Shared package', 'CLI', 'Ship reads it']) =>
+    planOf(milestones(names), rows, (row) => ({ milestone: row.milestone, since: row.since, closed: !!row.closed }))?.map((g) => ({
+      group: g.milestone?.name ?? 'No milestone',
+      state: g.state ?? '',
+      closed: g.closed,
+      issues: g.issues.map((r) => r.ref).join(' '),
+    }))
+
+  it('lists each milestone in order, open issues first in the order they were put in, closed after; No milestone last', () => {
+    assert.deepEqual(
+      group([
+        { ref: 'I-5', milestone: 'm3', since: 50 },
+        { ref: 'I-1', milestone: 'm1', since: 10, closed: true },
+        { ref: 'I-4', milestone: 'm2', since: 40, closed: true },
+        { ref: 'I-3', milestone: 'm2', since: 30 },
+        { ref: 'I-2', milestone: 'm2', since: 20 },
+        { ref: 'I-6', since: 0 },
+        { ref: 'I-7', milestone: 'gone-from-the-list', since: 5 },
+      ]),
+      [
+        { group: 'Shared package', state: 'finished', closed: 1, issues: 'I-1' },
+        { group: 'CLI', state: 'building', closed: 1, issues: 'I-2 I-3 I-4' },
+        { group: 'Ship reads it', state: '', closed: 0, issues: 'I-5' },
+        { group: 'No milestone', state: '', closed: 0, issues: 'I-6 I-7' },
+      ],
+    )
+  })
+
+  it('an empty milestone is neither built nor finished, and is passed over for the one being built', () => {
+    assert.deepEqual(group([{ ref: 'I-1', milestone: 'm2', since: 1 }]), [
+      { group: 'Shared package', state: '', closed: 0, issues: '' },
+      { group: 'CLI', state: 'building', closed: 0, issues: 'I-1' },
+      { group: 'Ship reads it', state: '', closed: 0, issues: '' },
+    ])
+  })
+
+  it('all finished marks none as being built, and no No milestone group when every issue is placed', () => {
+    const plan = group([
+      { ref: 'I-1', milestone: 'm1', since: 1, closed: true },
+      { ref: 'I-2', milestone: 'm2', since: 2, closed: true },
+    ], ['Shared package', 'CLI'])
+    assert.deepEqual(plan?.map((g) => g.state), ['finished', 'finished'])
+  })
+
+  it('a project with no milestones has no plan: its issues list flat', () => {
+    assert.equal(group([{ ref: 'I-1', since: 1 }], []), undefined)
   })
 })

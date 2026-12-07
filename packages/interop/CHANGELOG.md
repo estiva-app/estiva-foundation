@@ -6,6 +6,22 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.132.0 — 2026-12-07
+
+**Manifest: no change.** A project's plan, read the same way in every app
+(ISSU-3, Ship's Issues tab by milestone).
+
+- `planOf(milestones, issues, read)` groups a project's issues into its plan:
+  each milestone in order, open issues first in the order they were put in
+  and closed ones after, then the issues in none under No milestone, last and
+  only when it holds any. The first milestone with open work is `building`;
+  one whose issues are all closed is `finished`. Undefined for a project with
+  no milestones, whose issues list flat.
+- `milestonesOfObject(object)` reads a project's milestones from
+  `projectEvents`' answer (with `fields` and `changes`), as `milestonesOf`
+  reads them from a file read, for an app that folds its workspace in one
+  pass.
+
 ## 0.131.0 — 2026-12-07
 
 **Manifest: no change.** A project's milestones and an issue's milestone

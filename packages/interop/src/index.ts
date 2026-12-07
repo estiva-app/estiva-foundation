@@ -230,10 +230,16 @@ export {
  * A project's milestones and an issue's milestone (TYPES.md): each milestone a
  * few fields of its project, an issue naming one by id, counted only while its
  * current project lists it. Read the plan with `milestonesOf`, plan each change
- * as one signed change, and send it with `writeMilestoneChange`.
+ * as one signed change, and send it with `writeMilestoneChange`. An app that
+ * folds its workspace with `projectEvents` reads them with `milestonesOfObject`,
+ * and every app groups a project's issues into its plan with `planOf`.
  */
 export {
   milestonesOf,
+  milestonesOfObject,
+  planOf,
+  type PlanGroup,
+  type PlanIssue,
   removedMilestonesOf,
   issueMilestone,
   currentProjectOf,
