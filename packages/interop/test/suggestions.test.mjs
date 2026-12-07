@@ -176,6 +176,39 @@ describe('what a suggestion reads as', () => {
     assert.deepEqual(gone, { state: 'lapsed' })
   })
 
+  test('a suggestion into a milestone carries it beside the convert, and reads back as that place', () => {
+    const s = suggest({ to: 'issue', project: PROJECT, milestone: 'm3' }, { heads: { statusHead: '', formHead: '', milestoneHead: 'bb'.repeat(32) } })
+    assert.deepEqual(
+      s.tags.filter((t) => ['set', 'form', 'A', 'based'].includes(t[0])),
+      [['set', 'milestone', 'm3', 'bb'.repeat(32)], ['form', 'osnova.issue', ''], ['A', PROJECT], ['based', 'status', '']],
+    )
+    assert.deepEqual(todoPlaceOf(suggestionOf(s).answer), { to: 'issue', project: PROJECT, milestone: 'm3' })
+    // Known only as a whole: another field beside the convert, or a milestone with a new project, is not this answer.
+    const form = { type: 'osnova.issue', basedOn: '', parent: PROJECT }
+    assert.equal(todoPlaceOf({ form, sets: [{ field: 'assignee', value: MIKY, basedOn: '' }] }), undefined)
+    assert.equal(todoPlaceOf({ form: { type: 'osnova.issue', basedOn: '', newParent: { type: 'osnova.project', title: 'Next' } }, sets: [{ field: 'milestone', value: 'm3', basedOn: '' }] }), undefined)
+  })
+
+  test('a suggestion into a milestone waits while the project lists it, lapses while it does not, and comes back when it is restored', () => {
+    const s = suggest({ to: 'issue', project: PROJECT, milestone: 'm3' })
+    let listed = true
+    const context = { events: [s], heads: new Map(), parentLacks: (a, field, value) => a === PROJECT && field === 'milestone' && !(listed && value === 'm3') }
+    assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'waiting' })
+    listed = false
+    assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'lapsed' })
+    listed = true
+    assert.deepEqual(suggestionState(suggestionOf(s), context), { state: 'waiting' })
+  })
+
+  test('a convert into the milestone accepts it; a convert into the project with no milestone does not', () => {
+    const s = suggest({ to: 'issue', project: PROJECT, milestone: 'm3' })
+    const into = (milestone) => signed(answering(change(MIKY, T0 + 5000, [['form', `30851:${MIKY}:issue`, ''], ['project', PROJECT, ''], ['milestone', milestone, '']]), s.id, 'accepts'))
+    const bare = into('')
+    assert.notEqual(read(s, [s, bare], { form: bare.id, milestone: bare.id }).state, 'accepted')
+    const right = into('m3')
+    assert.equal(read(s, [s, right], { form: right.id, milestone: right.id }).state, 'accepted')
+  })
+
   test("the signer's newer suggestion replaces the older one, another signer's waits beside it, and a withdrawn one is gone", () => {
     const first = suggest({ to: 'keep' }, { at: T0 })
     const second = suggest({ to: 'turn-down' }, { at: T0 + 1000 })
