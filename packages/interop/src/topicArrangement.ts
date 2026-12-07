@@ -274,21 +274,44 @@ export function planMoveInTopic(
   createdAtMs: number,
   args: { topic: ArrangeHolder; files: readonly ArrangedFile[]; file: string; after: string | null },
 ): UnsignedEvent | null {
-  // In the topic's own order, whatever order the app draws them in (Ship groups by kind).
-  const files = sortArranged(args.files)
-  const moved = files.find((f) => f.file === args.file)
-  if (!moved) throw new Error(`${args.file} is not on the topic's list`)
-  const rest = files.filter((f) => f.file !== args.file)
-  const to = args.after === null ? 0 : rest.findIndex((f) => f.file === args.after) + 1
-  if (args.after !== null && to === 0) throw new Error(`${args.after} is not on the topic's list`)
+  const writes = placesForMove(args.files, args.file, args.after, "the topic's list")
+  if (!writes) return null
+  const at = stamp(createdAtMs, writes.map((w) => w.file))
+  const changes = writes.map((w) => fieldChange(pubkey, at, args.topic, orderField(w.file.file), w.key, w.file.prev.order))
+  if (changes.length === 1) return changes[0]
+  const combined = combineChanges(changes)
+  if (typeof combined === 'string') throw new Error(combined)
+  return combined
+}
+
+/**
+ * The places a move writes, by §6.14's rules, for any list kept in §6.14's
+ * order (a topic's files, a project's milestones): the moved entry's key, and
+ * where it lands among entries with no place, the keys of those above it too;
+ * entries tied on one key with the one it lands before are placed again after
+ * it. `null` when the entry is already there. `where` names the list in an error.
+ */
+export function placesForMove<T extends { file: string; order?: string }>(
+  entries: readonly T[],
+  file: string,
+  afterFile: string | null,
+  where: string,
+): { file: T; key: string }[] | null {
+  // In the list's own order, whatever order the app draws them in (Ship groups by kind).
+  const files = sortArranged(entries)
+  const moved = files.find((f) => f.file === file)
+  if (!moved) throw new Error(`${file} is not on ${where}`)
+  const rest = files.filter((f) => f.file !== file)
+  const to = afterFile === null ? 0 : rest.findIndex((f) => f.file === afterFile) + 1
+  if (afterFile !== null && to === 0) throw new Error(`${afterFile} is not on ${where}`)
   // Already there: nothing to write.
   if (files.indexOf(moved) === to) return null
   const before = rest.slice(0, to)
   const after = rest.slice(to)
-  const writes: { file: ArrangedFile; key: string }[] = []
+  const writes: { file: T; key: string }[] = []
   const unplaced = before.findIndex((f) => f.order === undefined)
   let low = (unplaced < 0 ? before.at(-1) : before[unplaced - 1])?.order
-  const place = (file: ArrangedFile, high?: string) => {
+  const place = (file: T, high?: string) => {
     const key = keyBetween(low, high)
     writes.push({ file, key })
     low = key
@@ -313,12 +336,7 @@ export function planMoveInTopic(
     const keys = evenKeys(placed.length)
     writes.splice(0, writes.length, ...placed.map((file, i) => ({ file, key: keys[i] })))
   }
-  const at = stamp(createdAtMs, writes.map((w) => w.file))
-  const changes = writes.map((w) => fieldChange(pubkey, at, args.topic, orderField(w.file.file), w.key, w.file.prev.order))
-  if (changes.length === 1) return changes[0]
-  const combined = combineChanges(changes)
-  if (typeof combined === 'string') throw new Error(combined)
-  return combined
+  return writes
 }
 
 /** Show `file` as a row or a card: one `look:<d>` change. */

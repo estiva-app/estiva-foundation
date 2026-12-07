@@ -218,12 +218,44 @@ export {
   planLookInTopic,
   planPutBackInTopic,
   writeArrangement,
+  placesForMove,
   type FileLook,
   type FileArrangement,
   type ArrangedFile,
   type ArrangeHolder,
   type WriteArrangementArgs,
 } from './topicArrangement.js'
+
+/**
+ * A project's milestones and an issue's milestone (TYPES.md): each milestone a
+ * few fields of its project, an issue naming one by id, counted only while its
+ * current project lists it. Read the plan with `milestonesOf`, plan each change
+ * as one signed change, and send it with `writeMilestoneChange`.
+ */
+export {
+  milestonesOf,
+  removedMilestonesOf,
+  issueMilestone,
+  currentProjectOf,
+  newMilestoneId,
+  planAddMilestone,
+  planRenameMilestone,
+  planMilestoneNote,
+  planMoveMilestone,
+  planRemoveMilestone,
+  planRestoreMilestone,
+  planIssueMilestone,
+  clearMilestoneOnMove,
+  writeMilestoneChange,
+  milestoneListedField,
+  milestoneNameField,
+  milestoneNoteField,
+  milestoneOrderField,
+  ISSUE_MILESTONE_FIELD,
+  type Milestone,
+  type MilestoneHolder,
+  type WriteMilestoneChangeArgs,
+} from './milestones.js'
 
 /**
  * Your topics, newest activity first: the one rule every app orders topics by
