@@ -3,7 +3,8 @@
 ## 0.5.0 — 2026-12-08
 
 `signViaEstivaId` tells the page's open tally (in `@estiva-app/platform`
-0.26.0) how long each `/sign` is in flight, a retry included, so a page-open
+0.26.0) how long each signature waits on Estiva ID — its retry and the pause
+before it included, counted as one request — so a page-open
 timing can say how long it waited on Estiva ID. Inert unless an app keeps a
 tally; only the time is told, never the event (EVE-1).
 

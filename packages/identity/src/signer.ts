@@ -174,6 +174,8 @@ export async function signViaEstivaId(
     Safe to repeat: the app publishes only a signature it received, and the
     same unsigned event signed again has the same id, so the relay keeps one.
   */
+  // The page waits on Estiva ID for the whole signature, its retry and the pause before it included.
+  const waited = waitingOn('id')
   try {
     return await askOnce(unsigned, options)
   } catch (error) {
@@ -182,22 +184,14 @@ export async function signViaEstivaId(
     // every client from doubling it at once. A timeout has already waited.
     if (error.status !== undefined) await pause(250 + Math.random() * 500)
     return await askOnce(unsigned, options)
-  }
-}
-
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-/** One `/sign`, told to the page's open tally as a wait on Estiva ID while it is in flight. */
-async function askOnce(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
-  const waited = waitingOn('id')
-  try {
-    return await askSign(unsigned, options)
   } finally {
     waited()
   }
 }
 
-async function askSign(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function askOnce(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
   const send = options.fetch ?? fetch
   const origin = options.base.replace(/\/+$/, '')
   const deadline = answerWithin(options.answerWithinMs ?? SIGN_ANSWER_MS)
