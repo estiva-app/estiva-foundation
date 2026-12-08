@@ -8160,6 +8160,15 @@ export interface FolderSummary {
    */
   company?: true
   /**
+   * A private team's front: the open group the relay pairs with it, whose
+   * `kind:39000` carries `front-of` this team (SPEC §3). What the whole company
+   * reads of the team. A file whose `h` ({@link ForeignObject.scopedTo}) names
+   * it is one everyone reads; one whose `h` is the team is for its members.
+   * An app starting something everyone reads writes it here. Absent on an open
+   * team.
+   */
+  front?: string
+  /**
    * Who may rename and archive it: the owners and admins on its relay-signed
    * `kind:39001` and, on a team whose 39001 lists no owner, the workspace's
    * owners and admins on the relay-signed roster (`kind:13534`) too. Offer
@@ -8421,6 +8430,8 @@ async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[
     if (name !== undefined) folder.name = name
     if (channel.tags.some((tag) => tag[0] === 'private')) folder.private = true
     if (channel.tags.some((tag) => tag[0] === 'company')) folder.company = true
+    const front = tagValue(channel, 'front')
+    if (front !== undefined && front !== id) folder.front = front
     const admins = teamStewardsOf(adminsOf.get(id), channel, events, folder.hasState)
     if (admins.length) folder.admins = admins
     folder.channel = pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: id, relays: [] })
@@ -8857,13 +8868,17 @@ export async function resolveFolderContents(
   // Someone outside a private team reads no listing of the team itself: the
   // front's is the one that makes it a team for them, and the list they see.
   const front = channel ? tagValue(channel, 'front') : undefined
-  const state =
-    identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder) ??
-    (front !== undefined && front !== folder
-      ? (await query([{ kinds: [KIND_FOLDER_STATE], '#d': [front], limit: 1 }])).find(
-          (e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === front,
-        )
-      : undefined)
+  const hasFront = front !== undefined && front !== folder
+  const ownState = identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === folder)
+  // A private team's front listing: for someone outside, the only list; for a
+  // member, the second one, drawn beside the team's own (SPEC §3.1 "list": a
+  // consumer draws both on the team for a member).
+  const frontState = hasFront
+    ? (await query([{ kinds: [KIND_FOLDER_STATE], '#d': [front], limit: 1 }])).find(
+        (e) => e.kind === KIND_FOLDER_STATE && tagValue(e, 'd') === front,
+      )
+    : undefined
+  const state = ownState ?? frontState
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS)
   const admins = teamStewardsOf(
     identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === folder),
@@ -8881,6 +8896,7 @@ export async function resolveFolderContents(
     hasState: !!state,
     ...(channel?.tags.some((tag) => tag[0] === 'private') ? { private: true as const } : {}),
     ...(channel?.tags.some((tag) => tag[0] === 'company') ? { company: true as const } : {}),
+    ...(hasFront ? { front } : {}),
     ...(admins.length ? { admins } : {}),
     ...(channelAddress ? { channel: channelAddress } : {}),
     ...(state
@@ -8899,7 +8915,7 @@ export async function resolveFolderContents(
     ? // §5.2: one tag type lists every file, topics included, with no special
       //  case. The order is the folder's, so it is preserved rather than sorted.
       {
-        addresses: await listedAddressesOf(state, query),
+        addresses: await bothListsOf(state, ownState && frontState !== ownState ? frontState : undefined, query),
         placed: new Map<string, SignedEvent[]>(),
       }
     : options.listedOnly
@@ -9248,6 +9264,17 @@ async function listedAddressesOf(state: SignedEvent, query: QueryFn): Promise<st
   const byId = new Set(ids)
   const listed = order.flatMap((entry) => (byId.has(entry) ? (addressOf.get(entry) ?? []) : [entry]))
   return [...new Set(listed)]
+}
+
+/**
+ * A team's files for one reader: its own list, then its front's when the
+ * reader holds both (a private team's member, SPEC §3.1 "list"), each file
+ * once. Someone outside holds only the front's, passed as `state`.
+ */
+async function bothListsOf(state: SignedEvent, front: SignedEvent | undefined, query: QueryFn): Promise<string[]> {
+  if (!front) return listedAddressesOf(state, query)
+  const [own, shared] = await Promise.all([listedAddressesOf(state, query), listedAddressesOf(front, query)])
+  return [...new Set([...own, ...shared])]
 }
 
 /**

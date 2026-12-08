@@ -6,6 +6,21 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.136.0 — 2026-12-08
+
+**Manifest: no change.** Nothing a manifest may declare, or how one is read,
+moved.
+
+- **A member of a private team reads both its lists** (PRI-6).
+  `resolveFolderContents` draws the team's own list and then its front's for a
+  member, each file once; someone outside still reads only the front's. SPEC
+  §3.1 "list".
+- **A private team names its front.** `FolderSummary.front` (from
+  `listFolders`, `listFolderRecords` and `resolveFolderContents`) is the open
+  group the relay paired with it: an app starting something the whole company
+  reads writes it there, and a file whose `scopedTo` is the front is one
+  everyone reads.
+
 ## 0.135.0 — 2026-12-08
 
 **Manifest: no change.** Nothing a manifest may declare, or how one is read,

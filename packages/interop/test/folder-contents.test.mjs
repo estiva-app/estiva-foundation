@@ -512,7 +512,31 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
       const contents = await resolveFolderContents(id, relay([team, front, frontState]), async () => ({}))
       assert.deepEqual([contents.id, contents.name, contents.hasState, contents.private], [TEAM, 'Leadership', true, true], id)
       assert.equal(contents.address, `${KIND_FOLDER_STATE}:${RELAY}:${FRONT}`, id)
+      assert.equal(contents.front, FRONT, id)
     }
+    assert.equal(records[0].front, FRONT)
+  })
+
+  test('a member of a private team reads both its lists: the team’s own and its front’s, each file once (SPEC §3.1)', async () => {
+    const TEAM = '1c0f4a0e-2b9d-4c55-9a51-6f8f3a2b7c11'
+    const FRONT = '9d1e7b52-0f3c-4e8a-b6a4-2c5d8e1f0a33'
+    const team = event({ kind: 39000, pubkey: RELAY, tags: [['d', TEAM], ['name', 'Leadership'], ['private'], ['front', FRONT]] })
+    const front = event({ kind: 39000, pubkey: RELAY, tags: [['d', FRONT], ['name', 'Leadership'], ['front-of', TEAM], ['closed']] })
+    const inside = { ...colony, tags: [['d', 'weir'], ['title', 'Budget 2027'], ['h', TEAM]] }
+    const shared = { ...reading, tags: [['d', 'spring'], ['title', 'Ask Leadership'], ['h', FRONT]] }
+    const teamState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', TEAM], ['a', addressOf(inside)]] })
+    // A file listed on both is drawn once.
+    const frontState = event({ kind: KIND_FOLDER_STATE, pubkey: RELAY, tags: [['d', FRONT], ['a', addressOf(shared)], ['a', addressOf(inside)]] })
+    const titles = async (events) =>
+      (await resolveFolderContents(TEAM, relay([ringingManifest, tidesManifest, team, front, ...events]), async () => ({}))).files.map(
+        (f) => [f.slots.title?.value, f.scopedTo],
+      )
+    // A member holds both lists: the team's own first, then its front's.
+    assert.deepEqual(await titles([inside, shared, teamState, frontState]), [['Budget 2027', TEAM], ['Ask Leadership', FRONT]])
+    // Someone outside holds only the front's, and reads only what is on the front.
+    assert.deepEqual(await titles([shared, frontState]), [['Ask Leadership', FRONT]])
+    // A member of a team whose front lists nothing yet still reads the team's own.
+    assert.deepEqual(await titles([inside, teamState]), [['Budget 2027', TEAM]])
   })
 })
 
