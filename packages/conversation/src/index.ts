@@ -12,7 +12,7 @@
  * apps: it imports no app's data layer, opens no socket, and takes every
  * environment touch — the relay read, the clock, storage — as a parameter.
  */
-export const CONVERSATION_VERSION = '0.55.0'
+export const CONVERSATION_VERSION = '0.56.0'
 
 export {
   KIND_MESSAGE,
@@ -311,9 +311,13 @@ export { messageWords, openingWords, referenceWord, type OpeningWordsOptions } f
 export { archivedLine } from './archivedLine.js'
 
 export {
+  COULD_NOT_LOAD,
+  loadFailure,
   refusalCause,
   refusalReason,
+  refusalSentence,
   REFUSAL_REASONS,
+  WAITING_LINE,
   tooLarge,
   uploadLimit,
   uploadRefusal,
