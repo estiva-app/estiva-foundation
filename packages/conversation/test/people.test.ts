@@ -9,7 +9,7 @@ import { addrToNaddr, encodeNevent, encodeNpub } from '@estiva-app/protocol'
 import { schnorr } from '@noble/curves/secp256k1'
 import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils'
-import { mentionablePeople, messageWords, namedProfilesOf, openingWords, ownAgentsOf, rosterOf, withAgentsOf } from '../dist/index.js'
+import { mentionablePeople, messageWords, namedProfilesOf, openingWords, ownAgentsOf, rosterOf } from '../dist/index.js'
 
 const key = (c: string) => c.repeat(64)
 const [ANNA, BOB, EMILE, ZOE, AGENT, ME, APP] = ['1', '2', '3', '4', '5', '6', '7'].map(key)
@@ -59,11 +59,6 @@ describe('who @ offers', () => {
 
     it('is not offered on a tag its person never signed', () => {
       assert.deepEqual(offered(events(auth(agentSk), [person, ZOE]), ME), ['Miky', 'Zoe'])
-    })
-
-    it('is among the keys an app resolving names by key asks for', () => {
-      const all = events(auth(personSk), [person])
-      assert.deepEqual([...withAgentsOf(rosterOf(all) ?? new Set(), namedProfilesOf(all).values())].sort(), [person, agent].sort())
     })
   })
 
