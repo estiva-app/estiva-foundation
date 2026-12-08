@@ -12,7 +12,7 @@
  * apps: it imports no app's data layer, opens no socket, and takes every
  * environment touch — the relay read, the clock, storage — as a parameter.
  */
-export const CONVERSATION_VERSION = '0.56.0'
+export const CONVERSATION_VERSION = '0.57.0'
 
 export {
   KIND_MESSAGE,
@@ -304,7 +304,7 @@ export {
 
 export { peopleNamedInText, newlyNamedPeople, mentionAddsFor, type FileText } from './textMentions.js'
 
-export { KIND_MEMBERSHIP_LIST, namedProfilesOf, ownAgentsOf, ownersOf, ownerOfAgents, type OwnerOf, rosterOf, byName, mentionablePeople, type NamedProfile } from './people.js'
+export { KIND_MEMBERSHIP_LIST, namedProfilesOf, ownAgentsOf, ownersOf, ownerOfAgents, type OwnerOf, rosterOf, byName, mentionablePeople, withAgentsOf, type NamedProfile } from './people.js'
 
 export { messageWords, openingWords, referenceWord, type OpeningWordsOptions } from './openingWords.js'
 

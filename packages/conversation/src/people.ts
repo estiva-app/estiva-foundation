@@ -110,13 +110,35 @@ export function byName(a: { name: string }, b: { name: string }): number {
 }
 
 /**
- * Whom `@` and `!@` offer: the named profiles on the roster, never the viewer,
- * by name. With no roster (a relay that keeps none), every named profile given.
+ * Whom `@` and `!@` offer: the named profiles on the roster, and each listed
+ * person's own agent beside them, never the viewer, by name. With no roster (a
+ * relay that keeps none), every named profile given.
+ *
+ * An agent is in the company through its person and has no entry of its own
+ * on the roster (SPEC §2.1), yet mentioning it is how a person asks it
+ * something: it is offered while the owner its profile's checked NIP-OA tag
+ * names ({@link NamedProfile.owner}) is listed, and leaves with them.
  */
-export function mentionablePeople<P extends { pubkey: string; name: string }>(
+// why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-persons-agent-is-in-the-company-through-its-person-and-holds-no-workspace-role.md
+export function mentionablePeople<P extends { pubkey: string; name: string; owner?: string }>(
   profiles: Iterable<P>,
   roster: ReadonlySet<string> | null,
   me: string | null | undefined,
 ): P[] {
-  return [...profiles].filter((p) => p.pubkey !== me && p.name.trim() !== '' && (!roster || roster.has(p.pubkey))).sort(byName)
+  return [...profiles].filter((p) => p.pubkey !== me && p.name.trim() !== '' && (!roster || listedOrBesideListed(p, roster))).sort(byName)
+}
+
+/**
+ * The roster with each listed person's own agent added: the keys `@` offers,
+ * for an app that resolves names by key (Ship). `profiles` are the named
+ * profiles read, as {@link namedProfilesOf} gives them.
+ */
+export function withAgentsOf(roster: ReadonlySet<string>, profiles: Iterable<{ pubkey: string; owner?: string }>): Set<string> {
+  const out = new Set(roster)
+  for (const p of profiles) if (listedOrBesideListed(p, roster)) out.add(p.pubkey)
+  return out
+}
+
+function listedOrBesideListed(p: { pubkey: string; owner?: string }, roster: ReadonlySet<string>): boolean {
+  return roster.has(p.pubkey) || (p.owner !== undefined && p.owner !== p.pubkey && roster.has(p.owner))
 }

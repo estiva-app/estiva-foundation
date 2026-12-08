@@ -6,6 +6,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { addrToNaddr, encodeNevent, encodeNpub } from '@estiva-app/protocol'
+import { schnorr } from '@noble/curves/secp256k1'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils'
 import { mentionablePeople, messageWords, namedProfilesOf, openingWords, ownAgentsOf, rosterOf } from '../dist/index.js'
 
 const key = (c: string) => c.repeat(64)
@@ -33,6 +36,30 @@ describe('who @ offers', () => {
   it('offers agents, but never the viewer', () => {
     const names = offered([...people, roster([AGENT, ME, ZOE])], ME)
     assert.deepEqual(names, ['Claude', 'Zoe'])
+  })
+
+  /*
+    CLAU-4: a person's own agent has no entry on the roster (SPEC §2.1); it is
+    offered beside its person, whose NIP-OA tag on the agent's profile names
+    them, and leaves with them. The tag is signed as Estiva ID signs it.
+  */
+  describe('a person’s own agent, off the roster', () => {
+    const personSk = hexToBytes('01'.repeat(32))
+    const agentSk = hexToBytes('02'.repeat(32))
+    const person = bytesToHex(schnorr.getPublicKey(personSk))
+    const agent = bytesToHex(schnorr.getPublicKey(agentSk))
+    const auth = (sk: Uint8Array) => ['auth', person, '', bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${agent}:`)), sk))]
+    const agentProfile = (tag: string[]) => ({ ...profile(agent, { display_name: 'Miky’s Claude', bot: true }), tags: [tag] })
+    const events = (tag: string[], members: string[]) => [profile(person, { display_name: 'Miky' }), agentProfile(tag), profile(ZOE, { display_name: 'Zoe' }), roster(members)]
+
+    it('is offered while its person is listed, and leaves with them', () => {
+      assert.deepEqual(offered(events(auth(personSk), [person, ZOE]), ME), ['Miky', 'Miky’s Claude', 'Zoe'])
+      assert.deepEqual(offered(events(auth(personSk), [ZOE]), ME), ['Zoe'])
+    })
+
+    it('is not offered on a tag its person never signed', () => {
+      assert.deepEqual(offered(events(auth(agentSk), [person, ZOE]), ME), ['Miky', 'Zoe'])
+    })
   })
 
   it('leaves out a roster key with no named profile, and a profile off the roster', () => {

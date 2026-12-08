@@ -6,6 +6,18 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.57.0 — 2026-12-08
+
+**SPEC: §2.1 — a person's own agent has no entry of its own on the roster.**
+`@` still offers it, beside its person (Miky, 8 Dec, CLAU-4):
+
+- `mentionablePeople` offers a named profile whose owner, from its checked
+  NIP-OA tag (`NamedProfile.owner`), is on the roster, as well as the roster's
+  own keys. It leaves with its person; a tag the person never signed adds
+  nothing.
+- `withAgentsOf(roster, profiles)`: the roster's keys and those agents', for an
+  app that resolves names by key (Ship).
+
 ## 0.56.0 — 2026-12-08
 
 **SPEC: none — no rule of §6 or §9 changed; these are the words a person
