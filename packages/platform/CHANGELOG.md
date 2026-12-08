@@ -1,5 +1,21 @@
 # @estiva-app/platform
 
+## 0.26.0 — 2026-12-08
+
+A page-open timing can say where its wait went (EVE-1; record
+a-page-open-timing-also-carries-where-its-wait-went-and-a-move-inside-the-app-sends-it-too).
+`createPageTimer({ tally: { kept } })` keeps a tally of each open, a move
+inside the app included, and sends beside the wait six steps that add up to
+it — `spentSignInMs`, `spentCodeMs`, `spentCopyMs`, `spentIdMs`,
+`spentRelayMs`, `spentWorkMs`, each moment in the first of them it belongs
+to — the two counts `idAsks` and `relayAsks`, and on a page load `kept`.
+Without `tally` nothing of it is kept or sent, so an app adopts it on its own
+release. Requests are told about with the new `waitingOn('id' | 'relay')`,
+which returns the function to call when the answer is in; the shared signer
+(`@estiva-app/identity` 0.5.0) and the live relay (`@estiva-app/protocol`
+0.76.0) already call it, through a global hook, so an app only adds its own
+request paths. Only the time and the count are kept, never what was asked.
+
 ## 0.25.0
 
 The refresh scheduler reads once when the relay's pause ends. A turn the pause

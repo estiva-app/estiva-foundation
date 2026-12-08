@@ -72,6 +72,7 @@ import {
   type UnsignedEvent,
 } from './events.js'
 import { Negentropy, NegentropySet } from './negentropy.js'
+import { waitingOn } from './open-wait.js'
 
 /**
  * `WebSocket` and the timer functions are not in `lib.es2022`, and this package
@@ -306,6 +307,8 @@ interface LiveSubscription {
   busyRetries: number
   /** The pending re-issue after a busy or rate-limited close, if any. */
   busyTimer: unknown
+  /** Ends the page's wait on this read (open-tally); later calls do nothing. */
+  waited: () => void
 }
 
 /** `https://` → `wss://`, `http://` → `ws://`; a `ws`-scheme URL is left alone. */
@@ -693,7 +696,10 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
         return
       case 'EOSE': {
         const sub = subscriptions.get(frame.subId)
-        if (sub) sub.busyRetries = 0
+        if (sub) {
+          sub.busyRetries = 0
+          sub.waited()
+        }
         sub?.onEose?.()
         return
       }
@@ -704,6 +710,7 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
           frame.message === RELAY_BUSY_CLOSED ||
           (frame.message.startsWith(RATE_LIMITED_PREFIX) && sub?.retryRateLimited === true)
         if (sub && askAgain && retryBusy(sub, frame.message)) return
+        sub?.waited()
         sub?.onClosed?.(frame.message)
         // `auth-required` here means the connection is unauthenticated — the
         // poisoned-but-open state. Reconnecting is the only fix, and dropping
@@ -786,11 +793,14 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
         retryRateLimited: subOptions?.retryRateLimited ?? true,
         busyRetries: 0,
         busyTimer: null,
+        // The page waits on the relay until its stored answers end; live updates after that are not a wait.
+        waited: waitingOn('relay'),
       }
       subscriptions.set(id, sub)
       if (state === 'live') openSubscription(sub)
       return {
         close() {
+          sub.waited()
           if (!subscriptions.delete(id)) return
           cancelBusyRetry(sub)
           if (state === 'live') send(['CLOSE', id])
@@ -798,7 +808,8 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
       }
     },
     reconcile(filter, held, reconcileOptions) {
-      return new Promise<ReconcileOutcome>((resolve) => {
+      const waited = waitingOn('relay')
+      const outcome = new Promise<ReconcileOutcome>((resolve) => {
         if (stopped || state === 'failed') {
           resolve({ ok: false, reason: 'refused', message: 'the connection is closed' })
           return
@@ -826,6 +837,8 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
         if (state === 'live') openReconciliation(rec)
         else armReconcileTimeout(rec)
       })
+      outcome.then(waited, waited)
+      return outcome
     },
     reconnect() {
       if (stopped) return

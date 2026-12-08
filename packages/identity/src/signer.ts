@@ -43,6 +43,7 @@
  * `./client.js` and `./shell.js`.
  */
 import type { SignedEvent, Signer, UnsignedEvent } from '@estiva-app/protocol'
+import { waitingOn } from './open-wait.js'
 
 /**
  * `fetch`, again, and for the same reason as in `client.ts` — `lib.es2022` has
@@ -186,7 +187,17 @@ export async function signViaEstivaId(
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** One `/sign`, told to the page's open tally as a wait on Estiva ID while it is in flight. */
 async function askOnce(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
+  const waited = waitingOn('id')
+  try {
+    return await askSign(unsigned, options)
+  } finally {
+    waited()
+  }
+}
+
+async function askSign(unsigned: UnsignedEvent, options: SignViaEstivaIdOptions): Promise<SignedEvent> {
   const send = options.fetch ?? fetch
   const origin = options.base.replace(/\/+$/, '')
   const deadline = answerWithin(options.answerWithinMs ?? SIGN_ANSWER_MS)
