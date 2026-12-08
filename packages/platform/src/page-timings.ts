@@ -50,7 +50,26 @@ export interface PageTimingBody {
   ready: OpenReady
   /** Only for a page load that drew a saved picture of the page first: when it showed, from the same start as the wait. */
   pictureMs?: number
+  /** Page loads only, from the same start: when the app had read its copy on the device into the page. */
+  copyMs?: number
+  /** Page loads only: when the app sent its first request to the relay. */
+  askMs?: number
+  /** Page loads only: when the relay's first answer arrived. */
+  answerMs?: number
 }
+
+/** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
+export interface OpenSteps {
+  copy?: number
+  ask?: number
+  answer?: number
+}
+
+const STEP_FIELDS = [
+  ['copy', 'copyMs'],
+  ['ask', 'askMs'],
+  ['answer', 'answerMs'],
+] as const
 
 /** An open carried to the tab's next page across a sign-in pass, in that page's own clock. */
 export interface CarriedOpen {
@@ -103,6 +122,13 @@ export interface PageTimerOptions {
    * sent beside the wait as `pictureMs`.
    */
   picture?: () => number | undefined
+  /**
+   * The steps this page load reached, on the page's own clock: read when the
+   * load's open is sent, and sent beside the wait as `copyMs`, `askMs` and
+   * `answerMs`. A step outside the wait is left out.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-when-the-copy-was-read-and-the-relay-asked-and-answered.md
+   */
+  steps?: () => OpenSteps | undefined
   /** At most this many timings per tab in an hour. Default 120. */
   maxPerHour?: number
   /** How long no placeholder may be back before the page counts as ready. Default 1000 ms. */
@@ -205,6 +231,17 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
       const shown = done.fresh ? options.picture?.() : undefined
       if (typeof shown === 'number' && Number.isFinite(shown) && shown >= done.start && shown <= at)
         body.pictureMs = Math.round(shown - done.start)
+      let steps: OpenSteps | undefined
+      try {
+        steps = done.fresh ? options.steps?.() : undefined
+      } catch {
+        // A step the app could not read is left out; the wait still goes.
+      }
+      for (const [step, field] of STEP_FIELDS) {
+        const t = steps?.[step]
+        if (typeof t === 'number' && Number.isFinite(t) && t >= done.start && t <= at)
+          body[field] = Math.round(t - done.start)
+      }
       deliver(body).catch(() => {
         // A timing that cannot be sent is dropped.
       })
