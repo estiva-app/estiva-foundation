@@ -28,7 +28,7 @@
 import { changeTypeTags, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
 import { byOrder } from '@estiva-app/conversation'
 import { changedAt, combineChanges, conflictOf, type CurrentField, type FieldWrite, type FileFields } from './fields.js'
-import { placesForMove } from './topicArrangement.js'
+import { keyBetween, placesForMove } from './topicArrangement.js'
 import type { ObjectChange, ObjectField } from './projection.js'
 
 const KIND_CHANGE = 1851
@@ -277,16 +277,40 @@ export function planMoveMilestone(pubkey: string, createdAtMs: number, args: Mil
   return one(writes.map((w) => change(pubkey, at, args.project.address, args.folder, milestoneOrderField(w.file.id), w.key, w.file.prev.order, args.why ?? '')))
 }
 
-/** Remove a milestone: `milestones:<id>` = `false`. No issue is rewritten; its issues read as having none. */
+/**
+ * Remove a milestone: `milestones:<id>` = `false`. No issue is rewritten; its issues read as having none.
+ *
+ * A milestone never moved has no place: it sorts by when it was listed, so put back it would come last.
+ * So a remove also writes its place, and the places of the unplaced milestones above it, in the same
+ * change; {@link planRestoreMilestone} writes that place again, and an Undo, or a restore any time later,
+ * puts it back where it was (ISSU-9).
+ */
 export function planRemoveMilestone(pubkey: string, createdAtMs: number, args: MilestoneHolder & { id: string; why?: string }): UnsignedEvent {
   const m = find(args.project, args.id)
-  return change(pubkey, stamp(createdAtMs, m.prevAt), args.project.address, args.folder, milestoneListedField(m.id), 'false', m.prev.listed, args.why ?? '')
+  const list = milestonesOf(args.project)
+  const at = list.findIndex((x) => x.id === m.id)
+  const writes: { m: Milestone; key: string }[] = []
+  if (m.order === undefined) {
+    // Unplaced ones come after every placed one, so from the first unplaced down to this one each takes a key after the last.
+    const first = list.findIndex((x) => x.order === undefined)
+    let low = list[first - 1]?.order
+    for (const x of list.slice(first, at + 1)) {
+      low = keyBetween(low)
+      writes.push({ m: x, key: low })
+    }
+  }
+  const when = stamp(createdAtMs, m.prevAt, ...writes.map((w) => w.m.prevAt))
+  const why = args.why ?? ''
+  return one([
+    change(pubkey, when, args.project.address, args.folder, milestoneListedField(m.id), 'false', m.prev.listed, why),
+    ...writes.map((w) => change(pubkey, when, args.project.address, args.folder, milestoneOrderField(w.m.id), w.key, w.m.prev.order, why)),
+  ])
 }
 
 /**
  * Put a removed milestone back: `milestones:<id>` = `true`, and, when it had
- * a place, that place again in the same change, so an Undo brings it back
- * where it was. Its issues that were not placed elsewhere since are in it again.
+ * a place (every remove since ISSU-9 writes one), that place again in the same
+ * change, so an Undo brings it back where it was. Its issues that were not placed elsewhere since are in it again.
  */
 export function planRestoreMilestone(pubkey: string, createdAtMs: number, args: MilestoneHolder & { id: string; why?: string }): UnsignedEvent {
   const { project, folder } = args
