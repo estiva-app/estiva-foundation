@@ -6,7 +6,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { refusalReason, tooLarge, uploadRefusal } from '../dist/index.js'
+import { loadFailure, refusalCause, refusalReason, refusalSentence, REFUSAL_REASONS, tooLarge, uploadRefusal } from '../dist/index.js'
 
 describe('refusalReason', () => {
   it('says a message over the limit is too long, from the relay or the builders', () => {
@@ -38,10 +38,29 @@ describe('refusalReason', () => {
 
   it('says an archived team, a quota, a clock and a sign-in in plain words', () => {
     assert.equal(refusalReason('invalid: channel is archived'), 'this team is archived')
-    assert.equal(refusalReason('rate-limited: quota exceeded; retry in 14s'), 'too many at once, try again in a moment')
+    assert.equal(refusalReason('rate-limited: quota exceeded; retry in 14s'), 'wait a moment, then try again')
     assert.equal(refusalReason('invalid: event timestamp too far from server time'), 'your computer’s clock is wrong; set it and try again')
     assert.equal(refusalReason('restricted: insufficient scope (need messages:write)'), 'you are signed out; sign in again')
     assert.equal(refusalReason('auth-required: sign in first'), 'you are signed out; sign in again')
+  })
+
+  it('tells going too fast apart from a busy server, and never says relay', () => {
+    const tooFast = ['rate-limited: quota exceeded; retry in 9s', { httpStatus: 429 }, new Error('HTTP 429')]
+    const busy = ['error: relay busy', 'rate-limited: shared admission unavailable', { status: 503 }, '{"error":"the relay is busy"}', 'the relay is busy, try again in a moment']
+    for (const r of tooFast) assert.equal(refusalSentence(r), 'Wait a moment, then try again.', String(r))
+    for (const r of busy) assert.equal(refusalSentence(r), 'Server busy. Try again in a moment.', JSON.stringify(r))
+    // A reason passed on twice stays its own cause.
+    assert.equal(refusalCause(refusalReason('rate-limited: quota exceeded')), 'too-fast')
+    assert.equal(refusalCause(refusalReason('error: relay busy')), 'busy')
+    for (const said of Object.values(REFUSAL_REASONS)) assert.doesNotMatch(said, /relay/i)
+  })
+
+  it('says a page that never drew in plain words, never the server’s', () => {
+    assert.equal(loadFailure('query failed: NIP-98: replay detected'), 'Could not load. Try again in a moment.')
+    assert.equal(loadFailure(new TypeError('Failed to fetch')), 'Could not load. Try again in a moment.')
+    assert.equal(loadFailure('error: relay busy'), 'Server busy. Try again in a moment.')
+    assert.equal(loadFailure('rate-limited: quota exceeded; retry in 3s'), 'Wait a moment, then try again.')
+    assert.equal(loadFailure('auth-required: sign in first'), 'You are signed out; sign in again.')
   })
 
   it('never passes on the relay’s words for a reason it does not know', () => {
@@ -82,7 +101,8 @@ describe('uploadRefusal', () => {
   it('says a refused type, an unreadable file, a quota and a sign-in in the card’s words', () => {
     assert.equal(uploadRefusal(new Error('upload failed: 415 {"error":"disallowed content type: application/x-msdownload"}')), 'This type of file can’t be added')
     assert.equal(uploadRefusal(new Error('upload failed: 422 {"error":"media contains metadata"}')), 'This file could not be read')
-    assert.equal(uploadRefusal(new Error('upload failed: 429 {"error":"upload concurrency limit reached"}')), 'Too many at once, try again in a moment')
+    assert.equal(uploadRefusal(new Error('upload failed: 429 {"error":"upload concurrency limit reached"}')), 'Wait a moment, then try again')
+    assert.equal(uploadRefusal(new Error('upload failed: 503 {"error":"relay busy"}')), 'Server busy, try again in a moment')
     assert.equal(uploadRefusal(new Error('upload failed: 401 {"error":"authentication failed"}')), 'Sign in again')
     assert.equal(uploadRefusal(new TypeError('Failed to fetch')), 'Could not upload, try again')
   })

@@ -311,9 +311,13 @@ export { messageWords, openingWords, referenceWord, type OpeningWordsOptions } f
 export { archivedLine } from './archivedLine.js'
 
 export {
+  COULD_NOT_LOAD,
+  loadFailure,
   refusalCause,
   refusalReason,
+  refusalSentence,
   REFUSAL_REASONS,
+  WAITING_LINE,
   tooLarge,
   uploadLimit,
   uploadRefusal,

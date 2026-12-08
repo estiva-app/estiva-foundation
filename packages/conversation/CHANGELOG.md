@@ -6,6 +6,30 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.56.0 — 2026-12-08
+
+**SPEC: none — no rule of §6 or §9 changed; these are the words a person
+reads.** A refused change that went too fast is no longer the same cause as a
+busy server (Miky, 8 Dec: short words, two causes, never "relay"):
+
+- `RefusalCause` gains `too-fast`: `rate-limited: quota exceeded`, a 429, an
+  upload's concurrency limit. Its reason is "wait a moment, then try again".
+- `busy` is now the server alone: `error: relay busy`, a 502 or 503,
+  `rate-limited: shared admission unavailable` (the limiter's own store) and
+  protocol's `RELAY_BUSY_MESSAGE`. Its reason is "server busy, try again in a
+  moment". A refusal with only a status (`{ httpStatus: 429 }`, `{ status: 503 }`)
+  is read by it.
+- New: `refusalSentence(reason)`, a refusal as a whole sentence;
+  `loadFailure(reason)`, what a page that never drew says (the server's own
+  words never: anything but the limit, busy, sign-in or clock is
+  `COULD_NOT_LOAD`, "Could not load. Try again in a moment."); `WAITING_LINE`,
+  "Wait a moment…", for a page that waits and loads by itself.
+- `uploadRefusal` says "Wait a moment, then try again" for a 429 and "Server
+  busy, try again in a moment" for a 502 or 503.
+
+An app that switched on `refusalCause(…) === 'busy'` for the limit now reads
+`too-fast` too.
+
 ## 0.55.0 — 2026-12-02
 
 **SPEC §11.1, §6.15: an address of a kind no file takes is no file's stream.**

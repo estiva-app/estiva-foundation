@@ -22,6 +22,7 @@ export type RefusalCause =
   | 'gone'
   | 'no-access'
   | 'archived'
+  | 'too-fast'
   | 'busy'
   | 'clock'
   | 'signed-out'
@@ -31,13 +32,18 @@ export type RefusalCause =
  * Each cause's reason, put in a sentence by the box or the card. `gone` is
  * what the relay says for an edit or a reaction on a message that was deleted
  * or that you can no longer write beside: it does not say which.
+ *
+ * `too-fast` is the person's own per-minute limit, `busy` the server: kept
+ * apart, in few words, and never "relay" (Miky, 8 Dec 2026, kickoff of
+ * "Ship, Peek and Leaf blur 'you went too fast' with 'the server is busy'").
  */
 export const REFUSAL_REASONS: Readonly<Record<RefusalCause, string>> = {
   'too-long': 'it is too long',
   gone: 'this message was deleted, or you can no longer write here',
   'no-access': 'you can no longer write here',
   archived: 'this team is archived',
-  busy: 'too many at once, try again in a moment',
+  'too-fast': 'wait a moment, then try again',
+  busy: 'server busy, try again in a moment',
   clock: 'your computer’s clock is wrong; set it and try again',
   'signed-out': 'you are signed out; sign in again',
   unknown: 'something went wrong, try again',
@@ -84,7 +90,14 @@ const CAUSES = new Set<string>(Object.keys(REFUSAL_REASONS))
 */
 const RULES: readonly [RegExp, RefusalCause][] = [
   [/content (is \d+ bytes, max|exceeds maximum size)|too long/i, 'too-long'],
-  [/rate-limited|quota|too many|too busy|relay is busy|admission|\b429\b|concurrency/i, 'busy'],
+  /*
+    The server first: a busy answer (`error: relay busy`, a 502 or 503, the
+    apps' own "busy" lines) and `rate-limited: shared admission unavailable`,
+    which is the limiter's own store failing, not the person going too fast.
+    why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-busy-relay-says-it-is-busy.md
+  */
+  [/admission|relay busy|relay is busy|server busy|too busy|\b50[23]\b/i, 'busy'],
+  [/rate-limited|quota|too many|\b429\b|concurrency|wait a moment/i, 'too-fast'],
   [/timestamp too far|clock/i, 'clock'],
   [/auth-required|insufficient scope|does not match authenticated|signed out|sign in|\b401\b|token_rejected|session_expired/i, 'signed-out'],
   [/archived/i, 'archived'],
@@ -100,7 +113,18 @@ export function refusalCause(reason: unknown): RefusalCause {
   }
   const text = textOf(reason)
   for (const [rule, cause] of RULES) if (rule.test(text)) return cause
+  // A refusal by status alone, with no words: `{ httpStatus: 429 }`, `{ status: 503 }`.
+  const status = statusOf(reason)
+  if (status === 429) return 'too-fast'
+  if (status === 502 || status === 503) return 'busy'
   return 'unknown'
+}
+
+function statusOf(reason: unknown): number | undefined {
+  if (!reason || typeof reason !== 'object') return undefined
+  const r = reason as Record<string, unknown>
+  const status = r.httpStatus ?? r.status
+  return typeof status === 'number' ? status : undefined
 }
 
 /** The plain reason for any refusal, to say after "Not sent:", "Not saved:" or "Not reacted:". */
@@ -108,8 +132,34 @@ export function refusalReason(reason: unknown): string {
   return REFUSAL_REASONS[refusalCause(reason)]
 }
 
+/** A refusal said on its own, as a whole sentence: a toast, a banner, a line under a control. */
+export function refusalSentence(reason: unknown): string {
+  const cause = refusalCause(reason)
+  if (cause === 'too-fast') return 'Wait a moment, then try again.'
+  if (cause === 'busy') return 'Server busy. Try again in a moment.'
+  const said = REFUSAL_REASONS[cause]
+  return `${said[0].toUpperCase()}${said.slice(1)}.`
+}
+
+/** What a page says while it waits out the person's limit or a busy server, and loads by itself. */
+export const WAITING_LINE = 'Wait a moment…'
+
+/** What a page that never drew says for anything but the limit, a busy server, a sign-in or the clock. */
+export const COULD_NOT_LOAD = 'Could not load. Try again in a moment.'
+
+/**
+ * What a page that never drew says when its read gave up: the limit and a busy
+ * server in their own words, a sign-in or the clock as itself, anything else
+ * {@link COULD_NOT_LOAD}. Never the server's own words (`query failed: …`).
+ */
+export function loadFailure(reason: unknown): string {
+  const cause = refusalCause(reason)
+  if (cause === 'too-fast' || cause === 'busy' || cause === 'signed-out' || cause === 'clock') return refusalSentence(reason)
+  return COULD_NOT_LOAD
+}
+
 /** Why a file did not upload, as far as a person needs to know. */
-export type UploadCause = 'too-large' | 'type' | 'unreadable' | 'busy' | 'signed-out' | 'no-access' | 'unknown'
+export type UploadCause = 'too-large' | 'type' | 'unreadable' | 'too-fast' | 'busy' | 'signed-out' | 'no-access' | 'unknown'
 
 const MB = 1024 * 1024
 
@@ -142,7 +192,8 @@ export function tooLarge(file: { size: number; type?: string }): string | undefi
 const UPLOAD_LINES: Readonly<Record<Exclude<UploadCause, 'too-large'>, string>> = {
   type: 'This type of file can’t be added',
   unreadable: 'This file could not be read',
-  busy: 'Too many at once, try again in a moment',
+  'too-fast': 'Wait a moment, then try again',
+  busy: 'Server busy, try again in a moment',
   'signed-out': 'Sign in again',
   'no-access': 'You can no longer add files here',
   unknown: 'Could not upload, try again',
@@ -169,7 +220,8 @@ export function uploadRefusal(reason: unknown, file?: { type?: string }): string
   }
   if (status === 415 || /content type|unsupported container/i.test(said)) return UPLOAD_LINES.type
   if (status === 422 || /metadata|invalid image|duration|resolution/i.test(said)) return UPLOAD_LINES.unreadable
-  if (status === 429 || /rate limit|concurrency/i.test(said)) return UPLOAD_LINES.busy
+  if (status === 502 || status === 503 || /admission|relay busy/i.test(said)) return UPLOAD_LINES.busy
+  if (status === 429 || /rate limit|concurrency/i.test(said)) return UPLOAD_LINES['too-fast']
   if (status === 401 || /authentication failed|signed out/i.test(said)) return UPLOAD_LINES['signed-out']
   if (status === 403) return UPLOAD_LINES['no-access']
   return UPLOAD_LINES.unknown
