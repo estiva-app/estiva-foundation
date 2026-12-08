@@ -4,6 +4,15 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.76.0 — 2026-12-08
+
+**Wire bytes: unchanged.** The live relay tells the page's open tally (in
+`@estiva-app/platform` 0.26.0) how long each read waits: from the request
+until the relay's stored answers end (EOSE), a final close or the
+caller's close, and each NIP-77 comparison until it resolves. Live updates
+after EOSE are not a wait. Inert unless an app keeps a tally; only the time is
+told, never the filters (EVE-1).
+
 ## 0.75.0 — 2026-12-05
 
 **Wire bytes: unchanged; how long a comparison is waited for changes.** A NIP-77

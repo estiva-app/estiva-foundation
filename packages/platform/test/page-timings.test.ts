@@ -5,7 +5,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as platform from '../dist/index.js'
 import { browserPage, createPageTimer, type CarriedOpen, type PageTimerOptions, type TimedWindow } from '../dist/index.js'
+
+/** A request starts waiting; read off the module so a build without the tally fails on what it sends, not on the import. */
+const waitingOn = (kind: 'id' | 'relay'): (() => void) =>
+  (platform as { waitingOn?: (kind: 'id' | 'relay') => () => void }).waitingOn?.(kind) ?? (() => {})
 
 /** One turn of the event loop: the timer reads the token before it sends. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -544,4 +549,140 @@ test('a picture number later than the live page is not sent', async () => {
   h.advance(1000)
   await flush()
   assert.equal('pictureMs' in (h.bodies()[0] ?? {}), false)
+})
+
+// Where the wait went (record a-page-open-timing-also-carries-where-its-wait-went-and-a-move-inside-the-app-sends-it-too).
+
+const SPENT = ['spentSignInMs', 'spentCodeMs', 'spentCopyMs', 'spentIdMs', 'spentRelayMs', 'spentWorkMs'] as const
+const spentOf = (body: Record<string, unknown>) => Object.fromEntries(SPENT.map((k) => [k, body[k]]))
+const addsUp = (body: Record<string, unknown>) => SPENT.reduce((sum, k) => sum + (body[k] as number), 0)
+
+test('a page load sends six steps that add up to the wait, each overlapping moment in the first step it belongs to, and the two counts', async () => {
+  const h = harness({ steps: () => ({ copy: 500 }), tally: { kept: () => true } }, { now: 300 })
+  h.timer.loaded() // the code ran by 300
+  h.placeholders(1)
+  h.advance(250) // 550
+  const relayA = waitingOn('relay')
+  h.advance(50) // 600
+  const idA = waitingOn('id')
+  h.advance(50) // 650
+  relayA()
+  h.advance(50) // 700
+  const idB = waitingOn('id')
+  h.advance(200) // 900
+  idB()
+  h.advance(100) // 1000: a relay read wholly inside Estiva ID's wait
+  const relayB = waitingOn('relay')
+  h.advance(200)
+  relayB() // 1200
+  h.advance(200)
+  idA() // 1400
+  h.advance(100)
+  const relayC = waitingOn('relay') // 1500
+  h.advance(200)
+  relayC() // 1700
+  h.advance(300)
+  h.placeholders(0) // ready at 2000
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[0] as Record<string, unknown>
+  assert.equal(body.waitMs, 2000)
+  assert.deepEqual(spentOf(body), {
+    spentSignInMs: 0,
+    spentCodeMs: 300,
+    spentCopyMs: 200,
+    spentIdMs: 800,
+    spentRelayMs: 250,
+    spentWorkMs: 450,
+  })
+  assert.equal(addsUp(body), body.waitMs)
+  assert.equal(body.idAsks, 2)
+  assert.equal(body.relayAsks, 3)
+  assert.equal(body.kept, true)
+})
+
+test('a move inside the app sends its steps too: no sign-in, code or copy, and a request already in flight counts its time from the click but not in the count', async () => {
+  const h = harness({ tally: { kept: () => false } })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(100)
+  h.placeholders(0)
+  h.advance(1000) // the page load is sent; now 1100
+  const before = waitingOn('relay')
+  h.advance(400) // 1500: the click
+  h.timer.opened()
+  h.placeholders(1)
+  h.advance(300)
+  before() // 1800
+  const id = waitingOn('id')
+  h.advance(500)
+  id() // 2300
+  h.advance(200)
+  h.placeholders(0) // ready at 2500
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[1] as Record<string, unknown>
+  assert.equal(body.how, 'in-app')
+  assert.equal(body.waitMs, 1000)
+  assert.deepEqual(spentOf(body), {
+    spentSignInMs: 0,
+    spentCodeMs: 0,
+    spentCopyMs: 0,
+    spentIdMs: 500,
+    spentRelayMs: 300,
+    spentWorkMs: 200,
+  })
+  assert.equal(body.idAsks, 1)
+  assert.equal(body.relayAsks, 0)
+  assert.equal('kept' in body, false)
+})
+
+test('an open carried across the sign-in pass counts the pass as sign-in', async () => {
+  const h = harness({ tally: {} }, { now: 300, carried: { how: 'new-tab', start: -4000 } })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(700)
+  h.placeholders(0) // ready at 1000
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[0] as Record<string, unknown>
+  assert.equal(body.waitMs, 5000)
+  assert.equal(body.spentSignInMs, 4000)
+  assert.equal(body.spentCodeMs, 300)
+  assert.equal(body.spentWorkMs, 700)
+  assert.equal(addsUp(body), 5000)
+})
+
+test('a request whose end was never told stops counting as a wait once it began over a minute before the open', async () => {
+  const h = harness({ tally: {} })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(100)
+  h.placeholders(0)
+  h.advance(1000) // the page load is sent; now 1100
+  waitingOn('relay') // never ended
+  h.advance(61_000)
+  h.timer.opened()
+  h.placeholders(1)
+  h.advance(400)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[1] as Record<string, unknown>
+  assert.equal(body.spentRelayMs, 0)
+  assert.equal(body.spentWorkMs, 400)
+})
+
+test('an app that keeps no tally sends none of it, whatever requests it makes', async () => {
+  const h = harness({ steps: () => ({ copy: 50 }) })
+  h.timer.loaded()
+  h.placeholders(1)
+  const id = waitingOn('id')
+  h.advance(500)
+  id()
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[0] as Record<string, unknown>
+  for (const k of [...SPENT, 'idAsks', 'relayAsks', 'kept']) assert.equal(k in body, false, k)
 })

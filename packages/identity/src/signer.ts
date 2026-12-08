@@ -43,6 +43,7 @@
  * `./client.js` and `./shell.js`.
  */
 import type { SignedEvent, Signer, UnsignedEvent } from '@estiva-app/protocol'
+import { waitingOn } from './open-wait.js'
 
 /**
  * `fetch`, again, and for the same reason as in `client.ts` — `lib.es2022` has
@@ -173,6 +174,8 @@ export async function signViaEstivaId(
     Safe to repeat: the app publishes only a signature it received, and the
     same unsigned event signed again has the same id, so the relay keeps one.
   */
+  // The page waits on Estiva ID for the whole signature, its retry and the pause before it included.
+  const waited = waitingOn('id')
   try {
     return await askOnce(unsigned, options)
   } catch (error) {
@@ -181,6 +184,8 @@ export async function signViaEstivaId(
     // every client from doubling it at once. A timeout has already waited.
     if (error.status !== undefined) await pause(250 + Math.random() * 500)
     return await askOnce(unsigned, options)
+  } finally {
+    waited()
   }
 }
 

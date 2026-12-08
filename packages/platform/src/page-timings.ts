@@ -30,6 +30,7 @@
  * so a tab opening pages all day never crowds out a crash report.
  */
 import type { FetchLike } from './error-reports.js'
+import { installOpenTally, type TallyMarks } from './open-tally.js'
 
 /** How a page was opened: a page load that was not a reload, a reload, or a navigation inside the app. */
 export type OpenHow = 'new-tab' | 'reload' | 'in-app'
@@ -58,6 +59,23 @@ export interface PageTimingBody {
   answerMs?: number
   /** Page loads only: when the relay's last answer before the page was ready arrived. */
   lastMs?: number
+  /**
+   * Where the wait went, in an app that keeps a tally: six steps that add up
+   * to `waitMs`, each moment in the first step it belongs to. Page loads and
+   * moves inside the app alike.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-where-its-wait-went-and-a-move-inside-the-app-sends-it-too.md
+   */
+  spentSignInMs?: number
+  spentCodeMs?: number
+  spentCopyMs?: number
+  spentIdMs?: number
+  spentRelayMs?: number
+  spentWorkMs?: number
+  /** How many requests the open started to Estiva ID, and to the relay. */
+  idAsks?: number
+  relayAsks?: number
+  /** Page loads in an app that keeps a copy: whether it held anything before the open. */
+  kept?: boolean
 }
 
 /** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
@@ -136,6 +154,16 @@ export interface PageTimerOptions {
    * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-when-the-copy-was-read-and-the-relay-asked-and-answered.md
    */
   steps?: (ready: number) => OpenSteps | undefined
+  /**
+   * Keep a tally of each open and send where its wait went (the `spent…`
+   * fields, the two counts, `kept`). Without it nothing of the kind is kept or
+   * sent. Requests are told about through {@link waitingOn}.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-where-its-wait-went-and-a-move-inside-the-app-sends-it-too.md
+   */
+  tally?: {
+    /** Page loads: whether the copy on the device held anything before the open. */
+    kept?: () => boolean | undefined
+  }
   /** At most this many timings per tab in an hour. Default 120. */
   maxPerHour?: number
   /** How long no placeholder may be back before the page counts as ready. Default 1000 ms. */
@@ -212,8 +240,12 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
 
   let open: Open | undefined
   let unwatch: (() => void) | undefined
+  const tally = options.tally ? installOpenTally(() => page.now()) : undefined
+  /** When this page's code called `loaded()`: the end of the code step. */
+  let codeAt: number | undefined
 
   function end(): void {
+    tally?.drop()
     if (!open) return
     for (const handle of open.timers) timers.clear(handle)
     if (open.quiet !== undefined) timers.clear(open.quiet)
@@ -226,6 +258,32 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
   function finish(ready: OpenReady, at: number): void {
     const done = open
     if (!done) return
+    let steps: OpenSteps | undefined
+    try {
+      // The page's own clock when it was ready: an app names its last answer before then.
+      steps = done.fresh ? options.steps?.(at) : undefined
+    } catch {
+      // A step the app could not read is left out; the wait still goes.
+    }
+    let spent: ReturnType<NonNullable<typeof tally>['finish']>
+    let kept: boolean | undefined
+    try {
+      if (tally) {
+        const marks: TallyMarks = {}
+        if (done.fresh) {
+          // A start before this page's own is the pass through Estiva ID's sign-in pages.
+          if (done.start < 0) marks.signIn = [done.start, 0]
+          if (codeAt !== undefined) marks.code = [0, codeAt]
+          const copied = steps?.copy
+          if (codeAt !== undefined && typeof copied === 'number' && copied > codeAt) marks.copy = [codeAt, copied]
+          const k = options.tally?.kept?.()
+          if (typeof k === 'boolean') kept = k
+        }
+        spent = tally.finish(at, marks)
+      }
+    } catch {
+      // A tally the page could not read is left out; the wait still goes.
+    }
     end()
     try {
       const body: PageTimingBody = {
@@ -238,18 +296,22 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
       const shown = done.fresh ? options.picture?.() : undefined
       if (typeof shown === 'number' && Number.isFinite(shown) && shown >= done.start && shown <= at)
         body.pictureMs = Math.round(shown - done.start)
-      let steps: OpenSteps | undefined
-      try {
-        // The page's own clock when it was ready: an app names its last answer before then.
-        steps = done.fresh ? options.steps?.(at) : undefined
-      } catch {
-        // A step the app could not read is left out; the wait still goes.
-      }
       for (const [step, field] of STEP_FIELDS) {
         const t = steps?.[step]
         if (typeof t === 'number' && Number.isFinite(t) && t >= done.start && t <= at)
           body[field] = Math.round(t - done.start)
       }
+      if (spent) {
+        body.spentSignInMs = spent.signIn
+        body.spentCodeMs = spent.code
+        body.spentCopyMs = spent.copy
+        body.spentIdMs = spent.id
+        body.spentRelayMs = spent.relay
+        body.spentWorkMs = spent.work
+        body.idAsks = spent.idAsks
+        body.relayAsks = spent.relayAsks
+      }
+      if (kept !== undefined) body.kept = kept
       deliver(body).catch(() => {
         // A timing that cannot be sent is dropped.
       })
@@ -338,6 +400,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         quiet: undefined,
       }
       open = current
+      tally?.begin(start)
       unwatch = page.watch(check)
       current.timers.push(
         timers.set(
@@ -371,6 +434,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         } catch {
           // Storage the browser blocks: the load is still timed, from its own start.
         }
+        codeAt = page.now()
         if (carried) begin(carried.how, carried.start, true)
         else begin(page.loadHow(), 0, true)
       } catch {
@@ -396,6 +460,8 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     },
     stop() {
       end()
+      // A timer created after this one (a hot reload) keeps its own hook: only this one's is removed.
+      tally?.uninstall()
     },
     sent,
   }
