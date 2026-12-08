@@ -292,9 +292,6 @@ test('a read refused outside the timer is owed and runs when the pause ends', ()
   const live = counter()
   // The timer is off, as under a live socket: before, nothing read again until a focus.
   const handle = scheduler.subscribe(live.refresh, { interval: false })
-  handle.owe()
-  tab.advance(60_000)
-  assert.equal(live.calls(), 0, 'with no pause in force there is nothing to wait out')
   budget.noteRateLimited(REFUSAL)
   handle.owe()
   handle.owe()
@@ -304,6 +301,43 @@ test('a read refused outside the timer is owed and runs when the pause ends', ()
   assert.equal(live.calls(), 1)
   tab.advance(60_000)
   assert.equal(live.calls(), 1, 'owed once')
+})
+
+test('a refusal heard after its pause has ended is read at once, and waits for a hidden tab to be shown', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const late = counter()
+  const handle = scheduler.subscribe(late.refresh, { interval: false })
+  // "retry in 2s", and the transport's quiet retries reject the read 7 s later.
+  budget.noteRateLimited('rate-limited: quota exceeded; retry in 2s')
+  tab.advance(7_000)
+  handle.owe()
+  assert.equal(late.calls(), 1)
+  tab.hide()
+  tab.advance(5_000)
+  handle.owe()
+  assert.equal(late.calls(), 1, 'nothing is read in a hidden tab')
+  tab.switchTo()
+  assert.equal(late.calls(), 2)
+})
+
+test('a wait the relay names in years does not spin the catch-up timer', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const a = counter()
+  let checks = 0
+  const counted = { pausedForMs: () => ((checks += 1), budget.pausedForMs()) }
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget: counted })
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  // A browser fires a timer set past 2^31 ms at once; this fake fires it when due, so the cap shows as the
+  // pause being asked about every five minutes, not once in a hundred years and not in a loop.
+  budget.noteRateLimited('rate-limited: quota exceeded; retry in 9999999999s')
+  handle.owe()
+  checks = 0
+  tab.advance(60 * 60_000)
+  assert.equal(a.calls(), 0)
+  assert.equal(checks, 24, 'the pause is asked about twice at each of twelve five-minute turns')
 })
 
 test('a pause extended while a turn is owed is waited out too', () => {

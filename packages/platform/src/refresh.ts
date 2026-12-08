@@ -213,16 +213,26 @@ export const DEFAULT_MERGE_MS = 1_000
  * How long after a pause ends its owed refreshes run. The relay rounds the wait
  * it names down to a whole second, so a read sent the moment the pause ends is
  * refused again just before its window resets; a second later it is not.
+ * The socket reader adds the same second (`RELAY_WAIT_ROUNDING_MS`): keep the
+ * two equal, or the catch-up read goes before the reader's pacer lets it.
  */
 export const DEFAULT_CATCH_UP_MS = 1_000
+
+/**
+ * The longest the catch-up timer is set for. It asks again when it fires, so a
+ * longer pause is still waited out; a delay past 2^31 ms would fire at once and
+ * re-arm in a loop, and the wait is the relay's own words, taken as written.
+ */
+const MAX_CATCH_UP_TIMER_MS = 5 * 60_000
 
 /**
  * What `subscribe` returns: call it to unsubscribe (twice is harmless).
  *
  * `owe()` says a read of this subscriber's was refused on quota outside the
  * scheduler's own turns — a live update's re-read, a first read — and asks for
- * one refresh when the pause ends. With no pause in force it does nothing: the
- * caller's refusal was not the relay's quota, or the wait is already over.
+ * one refresh when the pause ends. With no pause in force the wait is already
+ * over (the caller heard of its refusal late) and the refresh runs now, in a
+ * visible tab. Call it only for a quota refusal.
  */
 export interface RefreshHandle {
   (): void
@@ -333,7 +343,7 @@ export function createRefreshScheduler(options: RefreshSchedulerOptions): Refres
       // Hidden: nothing on screen is stale, and becoming visible reads everything.
       if (!visible()) return
       for (const subscriber of [...subscribers]) if (subscriber.owed) tick(subscriber)
-    }, wait + catchUpMs)
+    }, Math.min(wait + catchUpMs, MAX_CATCH_UP_TIMER_MS))
     catchUp = handle
   }
   const disarmCatchUp = () => {
@@ -448,7 +458,14 @@ export function createRefreshScheduler(options: RefreshSchedulerOptions): Refres
       }
       return Object.assign(unsubscribe, {
         owe() {
-          if (!subscribers.has(subscriber) || !budget || budget.pausedForMs() === 0) return
+          if (!subscribers.has(subscriber) || !budget) return
+          // The wait is already over: the transport retried quietly and the
+          // caller heard of the refusal seconds late. Read now, in a visible
+          // tab; a hidden one reads when it is shown.
+          if (budget.pausedForMs() === 0) {
+            if (visible()) tick(subscriber)
+            return
+          }
           subscriber.owed = true
           armCatchUp()
         },
