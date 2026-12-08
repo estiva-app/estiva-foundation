@@ -6,7 +6,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadFailure, refusalCause, refusalReason, refusalSentence, REFUSAL_REASONS, tooLarge, uploadRefusal } from '../dist/index.js'
+import { loadFailure, refusalCause, refusalReason, refusalSentence, tooLarge, uploadRefusal } from '../dist/index.js'
 
 describe('refusalReason', () => {
   it('says a message over the limit is too long, from the relay or the builders', () => {
@@ -52,7 +52,12 @@ describe('refusalReason', () => {
     // A reason passed on twice stays its own cause.
     assert.equal(refusalCause(refusalReason('rate-limited: quota exceeded')), 'too-fast')
     assert.equal(refusalCause(refusalReason('error: relay busy')), 'busy')
-    for (const said of Object.values(REFUSAL_REASONS)) assert.doesNotMatch(said, /relay/i)
+    // A number or a phrase in a refusal's words is not a status: waiting cannot fix these.
+    assert.equal(refusalCause('restricted: not a member of team 503'), 'no-access')
+    assert.notEqual(refusalCause('restricted: too many explicit channels'), 'too-fast')
+    assert.notEqual(refusalCause('error: too many subscriptions'), 'too-fast')
+    assert.notEqual(refusalCause('invalid: lease quota exceeded'), 'too-fast')
+    assert.equal(refusalSentence(new Error('upload failed: 503')), 'Server busy. Try again in a moment.')
   })
 
   it('says a page that never drew in plain words, never the server’s', () => {
@@ -102,7 +107,7 @@ describe('uploadRefusal', () => {
     assert.equal(uploadRefusal(new Error('upload failed: 415 {"error":"disallowed content type: application/x-msdownload"}')), 'This type of file can’t be added')
     assert.equal(uploadRefusal(new Error('upload failed: 422 {"error":"media contains metadata"}')), 'This file could not be read')
     assert.equal(uploadRefusal(new Error('upload failed: 429 {"error":"upload concurrency limit reached"}')), 'Wait a moment, then try again')
-    assert.equal(uploadRefusal(new Error('upload failed: 503 {"error":"relay busy"}')), 'Server busy, try again in a moment')
+    assert.equal(uploadRefusal(new Error('upload failed: 503 {"error":"relay busy"}')), 'Server busy. Try again in a moment')
     assert.equal(uploadRefusal(new Error('upload failed: 401 {"error":"authentication failed"}')), 'Sign in again')
     assert.equal(uploadRefusal(new TypeError('Failed to fetch')), 'Could not upload, try again')
   })

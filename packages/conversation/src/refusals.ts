@@ -96,8 +96,10 @@ const RULES: readonly [RegExp, RefusalCause][] = [
     which is the limiter's own store failing, not the person going too fast.
     why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-busy-relay-says-it-is-busy.md
   */
-  [/admission|relay busy|relay is busy|server busy|too busy|\b50[23]\b/i, 'busy'],
-  [/rate-limited|quota|too many|\b429\b|concurrency|wait a moment/i, 'too-fast'],
+  // Anchored on the NIP-01 prefix and the status, so `restricted: too many explicit channels` or `invalid: lease quota
+  // exceeded` (a refusal waiting cannot fix) is not read as either. The plain phrases are the apps' own words passed on.
+  [/(?:^|: )error: relay busy|(?:^|: )rate-limited: .*admission unavailable|relay is busy|server busy|too busy|\b(?:HTTP|status|failed:)\s*50[23]\b/i, 'busy'],
+  [/(?:^|: )rate-limited:|\b(?:HTTP|status|failed:)\s*429\b|wait a moment|too many at once/i, 'too-fast'],
   [/timestamp too far|clock/i, 'clock'],
   [/auth-required|insufficient scope|does not match authenticated|signed out|sign in|\b401\b|token_rejected|session_expired/i, 'signed-out'],
   [/archived/i, 'archived'],
@@ -151,6 +153,8 @@ export const COULD_NOT_LOAD = 'Could not load. Try again in a moment.'
  * What a page that never drew says when its read gave up: the limit and a busy
  * server in their own words, a sign-in or the clock as itself, anything else
  * {@link COULD_NOT_LOAD}. Never the server's own words (`query failed: …`).
+ * A read refused for access is the page's own to say ("You are not a member
+ * of this team…"), before it reaches here: trying again cannot help it.
  */
 export function loadFailure(reason: unknown): string {
   const cause = refusalCause(reason)
@@ -193,7 +197,7 @@ const UPLOAD_LINES: Readonly<Record<Exclude<UploadCause, 'too-large'>, string>> 
   type: 'This type of file can’t be added',
   unreadable: 'This file could not be read',
   'too-fast': 'Wait a moment, then try again',
-  busy: 'Server busy, try again in a moment',
+  busy: 'Server busy. Try again in a moment',
   'signed-out': 'Sign in again',
   'no-access': 'You can no longer add files here',
   unknown: 'Could not upload, try again',
