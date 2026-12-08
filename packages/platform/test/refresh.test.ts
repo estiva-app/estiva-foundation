@@ -263,6 +263,145 @@ test('a pause skips every scheduled refresh, then the first trigger after it run
   assert.equal(b.calls(), 1)
 })
 
+test('a turn the pause skipped runs once when the pause ends, with no trigger', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const polled = counter()
+  const slow = counter()
+  const untouched = counter()
+  scheduler.subscribe(polled.refresh, { intervalMs: 5_000 })
+  scheduler.subscribe(slow.refresh, { intervalMs: 60_000 })
+  scheduler.subscribe(untouched.refresh, { interval: false })
+  tab.advance(2_000)
+  budget.noteRateLimited(REFUSAL)
+  // Its turns at 5 s and 10 s fall inside the pause (2–12 s) and its next is at 15 s; the minute poller's and
+  // the focus-only one's turns do not.
+  tab.advance(10_500)
+  assert.equal(polled.calls(), 0, 'nothing inside the pause, nor the moment it ends')
+  tab.advance(600)
+  assert.equal(polled.calls(), 1, 'one read a second after the pause, not one per skipped turn')
+  assert.equal(slow.calls(), 0, 'a subscriber with no skipped turn is not read')
+  assert.equal(untouched.calls(), 0)
+})
+
+test('a read refused outside the timer is owed and runs when the pause ends', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const live = counter()
+  // The timer is off, as under a live socket: before, nothing read again until a focus.
+  const handle = scheduler.subscribe(live.refresh, { interval: false })
+  budget.noteRateLimited(REFUSAL)
+  handle.owe()
+  handle.owe()
+  tab.advance(10_900)
+  assert.equal(live.calls(), 0)
+  tab.advance(200)
+  assert.equal(live.calls(), 1)
+  tab.advance(60_000)
+  assert.equal(live.calls(), 1, 'owed once')
+})
+
+test('a refusal heard after its pause has ended is read at once, and waits for a hidden tab to be shown', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const late = counter()
+  const handle = scheduler.subscribe(late.refresh, { interval: false })
+  // "retry in 2s", and the transport's quiet retries reject the read 7 s later.
+  budget.noteRateLimited('rate-limited: quota exceeded; retry in 2s')
+  tab.advance(7_000)
+  handle.owe()
+  assert.equal(late.calls(), 1)
+  tab.hide()
+  tab.advance(5_000)
+  handle.owe()
+  assert.equal(late.calls(), 1, 'nothing is read in a hidden tab')
+  tab.switchTo()
+  assert.equal(late.calls(), 2)
+})
+
+test('a wait the relay names in years does not spin the catch-up timer', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const a = counter()
+  let checks = 0
+  const counted = { pausedForMs: () => ((checks += 1), budget.pausedForMs()) }
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget: counted })
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  // A browser fires a timer set past 2^31 ms at once; this fake fires it when due, so the cap shows as the
+  // pause being asked about every five minutes, not once in a hundred years and not in a loop.
+  budget.noteRateLimited('rate-limited: quota exceeded; retry in 9999999999s')
+  handle.owe()
+  checks = 0
+  tab.advance(60 * 60_000)
+  assert.equal(a.calls(), 0)
+  assert.equal(checks, 24, 'the pause is asked about twice at each of twelve five-minute turns')
+})
+
+test('a pause extended while a turn is owed is waited out too', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const a = counter()
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  budget.noteRateLimited(REFUSAL)
+  handle.owe()
+  tab.advance(8_000)
+  budget.noteRateLimited(REFUSAL)
+  tab.advance(9_500)
+  assert.equal(a.calls(), 0, 'the first pause ended at 10 s, the second holds until 18 s')
+  tab.advance(2_000)
+  assert.equal(a.calls(), 1)
+})
+
+test('a hidden tab does not catch up; it reads when it is shown', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const a = counter()
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  budget.noteRateLimited(REFUSAL)
+  handle.owe()
+  tab.hide()
+  tab.advance(30_000)
+  assert.equal(a.calls(), 0)
+  tab.switchTo()
+  assert.equal(a.calls(), 1)
+})
+
+test('a focus after the pause pays what is owed, and the catch-up does not read again', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const a = counter()
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  budget.noteRateLimited(REFUSAL)
+  handle.owe()
+  tab.advance(10_200)
+  tab.focus()
+  assert.equal(a.calls(), 1)
+  tab.advance(5_000)
+  assert.equal(a.calls(), 1)
+})
+
+test('the catch-up timer goes with the last subscriber', () => {
+  const tab = fakeTab()
+  const budget = createRelayBudget({ now: tab.clock.now })
+  const scheduler = createRefreshScheduler({ document: tab.document, window: tab.window, clock: tab.clock, budget })
+  const a = counter()
+  const handle = scheduler.subscribe(a.refresh, { interval: false })
+  budget.noteRateLimited(REFUSAL)
+  handle.owe()
+  assert.equal(tab.timers(), 1)
+  handle()
+  assert.equal(tab.timers(), 0)
+  handle.owe()
+  tab.advance(20_000)
+  assert.equal(a.calls(), 0, 'an unsubscribed page is owed nothing')
+})
+
 test('the budget reads the relay\'s wait and falls back when there is none', () => {
   let now = 0
   const budget = createRelayBudget({ now: () => now })

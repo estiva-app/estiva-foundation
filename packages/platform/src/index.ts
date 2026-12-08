@@ -59,6 +59,7 @@ export {
 } from './retrying-read.js'
 export {
   DEFAULT_BACKOFF_MS,
+  DEFAULT_CATCH_UP_MS,
   DEFAULT_MERGE_MS,
   MIN_BACKOFF_MS,
   createRefreshScheduler,
@@ -67,6 +68,7 @@ export {
   retryHintMs,
   type BudgetChannel,
   type FocusTarget,
+  type RefreshHandle,
   type RefreshScheduler,
   type RefreshSchedulerOptions,
   type RefreshSubscription,

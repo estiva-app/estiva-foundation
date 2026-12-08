@@ -1,5 +1,19 @@
 # @estiva-app/platform
 
+## 0.25.0
+
+The refresh scheduler reads once when the relay's pause ends. A turn the pause
+skipped is owed and runs a second after the pause is over (the relay rounds
+its wait down), once per subscriber however many turns were skipped, in a
+visible tab only. `subscribe` now returns a handle: call it to unsubscribe as
+before, and call its `owe()` when a read of the subscriber's was refused on
+quota outside the timer (a live update's re-read, a first read), to have it
+asked again when the pause ends. Before, a skipped turn was dropped and the
+page read on its next trigger: up to an interval late, and not at all where
+the timer is off under a live socket. On 8 Dec an open Ship issue showed a
+comment written during the wait only when the tab was focused, 100 s after the
+wait ended (SHIPP-4).
+
 ## 0.24.0
 
 A device copy past its cap forgets every question an event it trims had

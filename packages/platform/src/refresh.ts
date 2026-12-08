@@ -209,11 +209,43 @@ export interface SchedulerClock {
  */
 export const DEFAULT_MERGE_MS = 1_000
 
+/**
+ * How long after a pause ends its owed refreshes run. The relay rounds the wait
+ * it names down to a whole second, so a read sent the moment the pause ends is
+ * refused again just before its window resets; a second later it is not.
+ * The socket reader adds the same second (`RELAY_WAIT_ROUNDING_MS`): keep the
+ * two equal, or the catch-up read goes before the reader's pacer lets it.
+ */
+export const DEFAULT_CATCH_UP_MS = 1_000
+
+/**
+ * The longest the catch-up timer is set for. It asks again when it fires, so a
+ * longer pause is still waited out; a delay past 2^31 ms would fire at once and
+ * re-arm in a loop, and the wait is the relay's own words, taken as written.
+ */
+const MAX_CATCH_UP_TIMER_MS = 5 * 60_000
+
+/**
+ * What `subscribe` returns: call it to unsubscribe (twice is harmless).
+ *
+ * `owe()` says a read of this subscriber's was refused on quota outside the
+ * scheduler's own turns — a live update's re-read, a first read — and asks for
+ * one refresh when the pause ends. With no pause in force the wait is already
+ * over (the caller heard of its refusal late) and the refresh runs now, in a
+ * visible tab. Call it only for a quota refusal.
+ */
+export interface RefreshHandle {
+  (): void
+  owe(): void
+}
+
 export interface RefreshSchedulerOptions {
   document: VisibilityTarget
   window: FocusTarget
   /** Scheduled refreshes skip while this is paused. */
   budget?: Pick<RelayBudget, 'pausedForMs'>
+  /** How long after a pause ends its owed refreshes run. Default {@link DEFAULT_CATCH_UP_MS}. */
+  catchUpMs?: number
   /** Default {@link DEFAULT_MERGE_MS}. */
   mergeMs?: number
   /** A subscriber's interval when it names none. Default 30 s. */
@@ -240,9 +272,13 @@ export interface RefreshScheduler {
    * while visible. Never on subscribe — the caller owns its first read.
    * Every subscriber on one `intervalMs` shares one timer and wakes in the same
    * tick; the first scheduled refresh comes 0.5–1.5 intervals after subscribing.
+   *
+   * A refresh the relay's pause skipped is owed: it runs once when the pause
+   * ends, in a visible tab, and a hidden one reads when it is shown as before.
+   * However many turns the pause skipped, each subscriber reads once.
    * Returns an unsubscribe; calling it twice is harmless.
    */
-  subscribe(refresh: () => void | Promise<void>, options?: RefreshSubscription): () => void
+  subscribe(refresh: () => void | Promise<void>, options?: RefreshSubscription): RefreshHandle
 }
 
 const DEFAULT_INTERVAL_MS = 30_000
@@ -255,6 +291,8 @@ interface Subscriber {
   joinedAt: number
   /** The interval it ticks on, or `undefined` for focus and visibility only. */
   intervalMs: number | undefined
+  /** A pause skipped its turn, or its caller said a read was refused: it reads when the pause ends. */
+  owed: boolean
 }
 
 /** Every subscriber on one interval, and the one timer they share (PER-6). */
@@ -266,6 +304,7 @@ interface IntervalGroup {
 export function createRefreshScheduler(options: RefreshSchedulerOptions): RefreshScheduler {
   const { document, window, budget } = options
   const mergeMs = options.mergeMs ?? DEFAULT_MERGE_MS
+  const catchUpMs = options.catchUpMs ?? DEFAULT_CATCH_UP_MS
   const defaultIntervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
   const clock: SchedulerClock = options.clock ?? {
     // Read through at call time, not captured, so a test's fake timers apply.
@@ -279,14 +318,53 @@ export function createRefreshScheduler(options: RefreshSchedulerOptions): Refres
 
   const visible = () => document.visibilityState === 'visible'
 
+  /*
+    One timer for the end of the pause, however many are owed (SHIPP-4).
+
+    A skipped turn used to be dropped, and the page read on the first trigger
+    after the pause: up to a whole interval late, and never where the timer
+    is off because a live socket delivers. On 8 Dec an open Ship issue showed
+    a comment written during the wait only when the tab was focused, 100 s
+    after the wait ended: the socket's re-read had been refused and nothing
+    asked again.
+
+    The pause can be extended while this waits, by this tab or another, so it
+    is asked again when the timer fires. Built on the clock's `setInterval`,
+    cleared at its first turn, so a caller's clock needs no second timer kind.
+  */
+  let catchUp: unknown
+  const armCatchUp = () => {
+    if (catchUp !== undefined || !budget) return
+    const wait = budget.pausedForMs()
+    const handle = clock.setInterval(() => {
+      clock.clearInterval(handle)
+      catchUp = undefined
+      if (budget.pausedForMs() > 0) return armCatchUp()
+      // Hidden: nothing on screen is stale, and becoming visible reads everything.
+      if (!visible()) return
+      for (const subscriber of [...subscribers]) if (subscriber.owed) tick(subscriber)
+    }, Math.min(wait + catchUpMs, MAX_CATCH_UP_TIMER_MS))
+    catchUp = handle
+  }
+  const disarmCatchUp = () => {
+    if (catchUp === undefined) return
+    clock.clearInterval(catchUp)
+    catchUp = undefined
+  }
+
   const tick = (subscriber: Subscriber) => {
     const now = clock.now()
     if (now - subscriber.lastAt < mergeMs) return
     // The relay has refused on quota and said how long to wait. Skipping is the
-    // whole backoff: `lastAt` is left alone, so the first trigger after the
-    // pause runs at once rather than waiting out another interval — and nothing
-    // is queued, so the pause does not end in a burst of everything it skipped.
-    if (budget && budget.pausedForMs() > 0) return
+    // backoff: `lastAt` is left alone and the turn is owed, once, however many
+    // the pause skips — so the pause ends in one read per subscriber, the same
+    // as a tab switch, not in everything it skipped.
+    if (budget && budget.pausedForMs() > 0) {
+      subscriber.owed = true
+      armCatchUp()
+      return
+    }
+    subscriber.owed = false
     subscriber.lastAt = now
     try {
       // A rejected refresh is the caller's to report; it must not become an
@@ -357,6 +435,7 @@ export function createRefreshScheduler(options: RefreshSchedulerOptions): Refres
         lastAt: 0,
         joinedAt: clock.now(),
         intervalMs: interval ? intervalMs : undefined,
+        owed: false,
       }
       subscribers.add(subscriber)
       if (interval) join(subscriber, intervalMs)
@@ -367,15 +446,30 @@ export function createRefreshScheduler(options: RefreshSchedulerOptions): Refres
         window.addEventListener('focus', fanOut)
         attached = true
       }
-      return () => {
+      const unsubscribe = () => {
         if (!subscribers.delete(subscriber)) return
         leave(subscriber)
+        if (subscribers.size === 0) disarmCatchUp()
         if (subscribers.size === 0 && attached) {
           document.removeEventListener('visibilitychange', onVisibility)
           window.removeEventListener('focus', fanOut)
           attached = false
         }
       }
+      return Object.assign(unsubscribe, {
+        owe() {
+          if (!subscribers.has(subscriber) || !budget) return
+          // The wait is already over: the transport retried quietly and the
+          // caller heard of the refusal seconds late. Read now, in a visible
+          // tab; a hidden one reads when it is shown.
+          if (budget.pausedForMs() === 0) {
+            if (visible()) tick(subscriber)
+            return
+          }
+          subscriber.owed = true
+          armCatchUp()
+        },
+      })
     },
   }
 }
