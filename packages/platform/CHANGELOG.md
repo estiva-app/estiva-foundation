@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.24.0
+
+A device copy past its cap forgets every question an event it trims had
+answered, so a reopen asks the relay for it instead of answering it short
+from the copy with nothing said missing. Before, a trimmed event's question
+was answered without it. This lets an app keep its copy smaller than the
+20,000 default: Miky's Ship copy had grown to 15,177 events (20 MB), and
+reading and folding it at every open was most of a 3.5 s reload.
+
 ## 0.23.0
 
 The page timer's `steps(ready)` is given the page's own clock when the page
