@@ -56,6 +56,8 @@ export interface PageTimingBody {
   askMs?: number
   /** Page loads only: when the relay's first answer arrived. */
   answerMs?: number
+  /** Page loads only: when the relay's last answer before the page was ready arrived. */
+  lastMs?: number
 }
 
 /** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
@@ -63,12 +65,15 @@ export interface OpenSteps {
   copy?: number
   ask?: number
   answer?: number
+  /** The relay's last answer before the page was ready (`steps(ready)`). */
+  last?: number
 }
 
 const STEP_FIELDS = [
   ['copy', 'copyMs'],
   ['ask', 'askMs'],
   ['answer', 'answerMs'],
+  ['last', 'lastMs'],
 ] as const
 
 /** An open carried to the tab's next page across a sign-in pass, in that page's own clock. */
@@ -124,11 +129,13 @@ export interface PageTimerOptions {
   picture?: () => number | undefined
   /**
    * The steps this page load reached, on the page's own clock: read when the
-   * load's open is sent, and sent beside the wait as `copyMs`, `askMs` and
-   * `answerMs`. A step outside the wait is left out.
+   * load's open is sent, given when the page was ready, and sent beside the
+   * wait as `copyMs`, `askMs`, `answerMs` and `lastMs`. A step outside the wait
+   * is left out.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-the-relays-last-answer-before-the-screen-was-current.md
    * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-when-the-copy-was-read-and-the-relay-asked-and-answered.md
    */
-  steps?: () => OpenSteps | undefined
+  steps?: (ready: number) => OpenSteps | undefined
   /** At most this many timings per tab in an hour. Default 120. */
   maxPerHour?: number
   /** How long no placeholder may be back before the page counts as ready. Default 1000 ms. */
@@ -233,7 +240,8 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         body.pictureMs = Math.round(shown - done.start)
       let steps: OpenSteps | undefined
       try {
-        steps = done.fresh ? options.steps?.() : undefined
+        // The page's own clock when it was ready: an app names its last answer before then.
+        steps = done.fresh ? options.steps?.(at) : undefined
       } catch {
         // A step the app could not read is left out; the wait still goes.
       }

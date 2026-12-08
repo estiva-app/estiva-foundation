@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.23.0
+
+The page timer's `steps(ready)` is given the page's own clock when the page
+was ready, and a step may name `last`, the relay's last answer before then. It
+is sent as `lastMs`, like the other steps. A reload had its first answer at
+1.6 s and was ready at 4.1 s, and the steps could not say whether those 2.5 s
+were more relay rounds or work on the device. Decision record:
+`a-page-open-timing-also-carries-the-relays-last-answer-before-the-screen-was-current`.
+
 ## 0.22.0
 
 The page timer takes an optional `steps()`: when a page load had read its copy

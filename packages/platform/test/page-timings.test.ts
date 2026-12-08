@@ -508,6 +508,18 @@ test('a step not reached, past the live page, or on an open inside the app is no
   )
 })
 
+test('a page load sends the relay’s last answer before it was ready, named by the app from the ready time it is given', async () => {
+  const answers = [300, 900, 1700, 2600]
+  const h = harness({ steps: (ready) => ({ answer: 300, last: Math.max(...answers.filter((t) => t <= ready)) }) })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(2000)
+  h.placeholders(0) // ready at 2000; the answer at 2600 came in the quiet spell after
+  h.advance(1000)
+  await flush()
+  assert.deepEqual(h.bodies().map((b) => [b.waitMs, b.answerMs, b.lastMs]), [[2000, 300, 1700]])
+})
+
 test('steps the app cannot read leave the wait to be sent without them', async () => {
   const h = harness({
     steps: () => {
