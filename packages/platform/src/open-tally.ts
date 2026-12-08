@@ -37,7 +37,17 @@ const noop: WaitDone = () => {}
 export function waitingOn(kind: Waiting): WaitDone {
   try {
     const sink = (globalThis as Record<symbol, TallySink | undefined>)[KEY]
-    return sink ? sink.waiting(kind) : noop
+    const done = sink?.waiting(kind)
+    // Whatever another copy of the tally hands back, ending the wait never breaks the app's request.
+    return typeof done === 'function'
+      ? () => {
+          try {
+            done()
+          } catch {
+            // The tally loses one wait; the request goes on.
+          }
+        }
+      : noop
   } catch {
     return noop
   }

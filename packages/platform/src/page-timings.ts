@@ -258,6 +258,13 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
   function finish(ready: OpenReady, at: number): void {
     const done = open
     if (!done) return
+    let steps: OpenSteps | undefined
+    try {
+      // The page's own clock when it was ready: an app names its last answer before then.
+      steps = done.fresh ? options.steps?.(at) : undefined
+    } catch {
+      // A step the app could not read is left out; the wait still goes.
+    }
     let spent: ReturnType<NonNullable<typeof tally>['finish']>
     let kept: boolean | undefined
     try {
@@ -267,7 +274,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
           // A start before this page's own is the pass through Estiva ID's sign-in pages.
           if (done.start < 0) marks.signIn = [done.start, 0]
           if (codeAt !== undefined) marks.code = [0, codeAt]
-          const copied = options.steps?.(at)?.copy
+          const copied = steps?.copy
           if (codeAt !== undefined && typeof copied === 'number' && copied > codeAt) marks.copy = [codeAt, copied]
           const k = options.tally?.kept?.()
           if (typeof k === 'boolean') kept = k
@@ -289,13 +296,6 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
       const shown = done.fresh ? options.picture?.() : undefined
       if (typeof shown === 'number' && Number.isFinite(shown) && shown >= done.start && shown <= at)
         body.pictureMs = Math.round(shown - done.start)
-      let steps: OpenSteps | undefined
-      try {
-        // The page's own clock when it was ready: an app names its last answer before then.
-        steps = done.fresh ? options.steps?.(at) : undefined
-      } catch {
-        // A step the app could not read is left out; the wait still goes.
-      }
       for (const [step, field] of STEP_FIELDS) {
         const t = steps?.[step]
         if (typeof t === 'number' && Number.isFinite(t) && t >= done.start && t <= at)
@@ -460,6 +460,8 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     },
     stop() {
       end()
+      // A timer created after this one (a hot reload) keeps its own hook: only this one's is removed.
+      tally?.uninstall()
     },
     sent,
   }

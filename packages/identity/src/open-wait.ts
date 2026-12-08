@@ -11,7 +11,17 @@ const noop = () => {}
 export function waitingOn(kind: 'id' | 'relay'): () => void {
   try {
     const sink = (globalThis as Record<symbol, { waiting(kind: 'id' | 'relay'): () => void } | undefined>)[KEY]
-    return sink ? sink.waiting(kind) : noop
+    const done = sink?.waiting(kind)
+    // Whatever another copy of the tally hands back, ending the wait never breaks a sign or a read.
+    return typeof done === 'function'
+      ? () => {
+          try {
+            done()
+          } catch {
+            // The tally loses one wait; the request goes on.
+          }
+        }
+      : noop
   } catch {
     return noop
   }

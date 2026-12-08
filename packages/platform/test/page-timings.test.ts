@@ -653,6 +653,26 @@ test('an open carried across the sign-in pass counts the pass as sign-in', async
   assert.equal(addsUp(body), 5000)
 })
 
+test('a request whose end was never told stops counting as a wait once it began over a minute before the open', async () => {
+  const h = harness({ tally: {} })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(100)
+  h.placeholders(0)
+  h.advance(1000) // the page load is sent; now 1100
+  waitingOn('relay') // never ended
+  h.advance(61_000)
+  h.timer.opened()
+  h.placeholders(1)
+  h.advance(400)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[1] as Record<string, unknown>
+  assert.equal(body.spentRelayMs, 0)
+  assert.equal(body.spentWorkMs, 400)
+})
+
 test('an app that keeps no tally sends none of it, whatever requests it makes', async () => {
   const h = harness({ steps: () => ({ copy: 50 }) })
   h.timer.loaded()
