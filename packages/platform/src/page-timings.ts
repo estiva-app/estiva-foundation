@@ -231,7 +231,12 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
       const shown = done.fresh ? options.picture?.() : undefined
       if (typeof shown === 'number' && Number.isFinite(shown) && shown >= done.start && shown <= at)
         body.pictureMs = Math.round(shown - done.start)
-      const steps = done.fresh ? options.steps?.() : undefined
+      let steps: OpenSteps | undefined
+      try {
+        steps = done.fresh ? options.steps?.() : undefined
+      } catch {
+        // A step the app could not read is left out; the wait still goes.
+      }
       for (const [step, field] of STEP_FIELDS) {
         const t = steps?.[step]
         if (typeof t === 'number' && Number.isFinite(t) && t >= done.start && t <= at)

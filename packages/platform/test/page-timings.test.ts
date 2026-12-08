@@ -508,6 +508,21 @@ test('a step not reached, past the live page, or on an open inside the app is no
   )
 })
 
+test('steps the app cannot read leave the wait to be sent without them', async () => {
+  const h = harness({
+    steps: () => {
+      throw new Error('no marks in this browser')
+    },
+  })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(400)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.deepEqual(h.bodies().map((b) => [b.waitMs, 'copyMs' in b]), [[400, false]])
+})
+
 test('a picture number later than the live page is not sent', async () => {
   const h = harness({ picture: () => 5000 })
   h.timer.loaded()
