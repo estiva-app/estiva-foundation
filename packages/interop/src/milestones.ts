@@ -9,7 +9,7 @@
  * - `milestones:<id>` — `true` while it is on the project's list, `false` once removed;
  * - `milestone-name:<id>` — its name;
  * - `milestone-note:<id>` — a short plain-text note (§6.12), written only when there is one;
- * - `milestone-order:<id>` — its place, a §6.14 key, written only when it is moved.
+ * - `milestone-order:<id>` — its place, a §6.14 key, written only when it is moved or removed.
  *
  * Its order is §6.14's: placed milestones by key (equal keys by the lower id),
  * then the rest, oldest listed first (equal times by the lower id). A place
