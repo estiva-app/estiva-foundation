@@ -872,7 +872,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
         } else if (Array.isArray(filter.kinds)) maybe = (filter.kinds as number[]).flatMap((kind) => goneByKind.get(kind) ?? [])
         else maybe = gone
       }
-      if (!maybe.some(snapshotMatcher(filter))) continue
+      if (!maybe.length || !maybe.some(snapshotMatcher(filter))) continue
       filters.delete(key)
       if (whole.delete(key)) covers = undefined
       filtersDirty = true
