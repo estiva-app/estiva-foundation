@@ -535,6 +535,8 @@ describe('listFolderRecords: a Folder by its own records, without the files’ c
     assert.deepEqual(await titles([inside, shared, teamState, frontState]), [['Budget 2027', TEAM], ['Ask Leadership', FRONT]])
     // Someone outside holds only the front's, and reads only what is on the front.
     assert.deepEqual(await titles([shared, frontState]), [['Ask Leadership', FRONT]])
+    // A member of a team whose front lists nothing yet still reads the team's own.
+    assert.deepEqual(await titles([inside, teamState]), [['Budget 2027', TEAM]])
   })
 })
 
