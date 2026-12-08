@@ -129,7 +129,9 @@ export const refreshScheduler = createRefreshScheduler({ document, window, budge
 if (status === 429 || isRateLimited(body)) relayBudget.noteRateLimited(body)
 
 // In a hook: focus, becoming visible, and every 30 s while visible. A tab
-// switch raises two events and costs one read; nothing runs while paused.
+// switch raises two events and costs one read; nothing runs while paused, and a
+// turn the pause skipped runs once, a second after it ends. `stop.owe()` asks
+// for the same after a read of yours was refused outside the timer.
 useEffect(() => refreshScheduler.subscribe(reload, { interval: !live }), [live])
 
 // Before retrying a refused read: every waiter goes after the longest pause
