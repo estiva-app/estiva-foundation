@@ -832,7 +832,51 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   function trim() {
     if (events.size <= maxEvents) return
     const oldest = [...events.values()].sort((a, b) => a.seenAt - b.seenAt)
-    for (const stored of oldest.slice(0, events.size - maxEvents)) drop(stored.event.id)
+    const gone = oldest.slice(0, events.size - maxEvents).map((stored) => stored.event)
+    forgetAnswersHolding(gone)
+    for (const event of gone) drop(event.id)
+  }
+
+  /**
+   * A question the copy answered no longer has its whole answer once an event it matched is trimmed: answered from
+   * the copy, it would come back without that event and say nothing was missing. So it is forgotten, and the next
+   * open asks the relay instead. Lists need nothing: `heldList` leaves a trimmed id out and a catch-up fetches it.
+   */
+  function forgetAnswersHolding(gone: SignedEvent[]) {
+    if (!gone.length || !filters.size) return
+    const goneIds = new Map(gone.map((event) => [event.id, event]))
+    const goneByKind = new Map<number, SignedEvent[]>()
+    const goneByTag = new Map<string, SignedEvent[]>()
+    for (const event of gone) {
+      const ofKind = goneByKind.get(event.kind) ?? []
+      ofKind.push(event)
+      goneByKind.set(event.kind, ofKind)
+      for (const key of tagKeys(event)) {
+        const ofTag = goneByTag.get(key) ?? []
+        ofTag.push(event)
+        goneByTag.set(key, ofTag)
+      }
+    }
+    for (const key of [...filters]) {
+      const filter = Object.fromEntries(JSON.parse(key) as [string, unknown][]) as SnapshotFilter
+      // The key keeps every list's values as text, sorted; a kind is matched as a number.
+      if (Array.isArray(filter.kinds)) filter.kinds = (filter.kinds as unknown[]).map(Number)
+      // The trimmed events this question could have held, found the way `candidates` finds held ones.
+      let maybe: SignedEvent[]
+      if (Array.isArray(filter.ids)) maybe = (filter.ids as string[]).flatMap((id) => goneIds.get(id) ?? [])
+      else {
+        const tagged = Object.entries(filter).filter(([field, value]) => field.startsWith('#') && Array.isArray(value))
+        if (tagged.length) {
+          const [field, values] = tagged[0]
+          maybe = (values as unknown[]).flatMap((v) => goneByTag.get(`${field.slice(1)}:${String(v)}`) ?? [])
+        } else if (Array.isArray(filter.kinds)) maybe = (filter.kinds as number[]).flatMap((kind) => goneByKind.get(kind) ?? [])
+        else maybe = gone
+      }
+      if (!maybe.some(snapshotMatcher(filter))) continue
+      filters.delete(key)
+      if (whole.delete(key)) covers = undefined
+      filtersDirty = true
+    }
   }
 
   /**

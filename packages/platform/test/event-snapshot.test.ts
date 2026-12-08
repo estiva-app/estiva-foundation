@@ -169,7 +169,23 @@ test('past the cap the least recently seen go first', async () => {
   snap.absorb([{ ids: [b.id] }], [b])
   snap.absorb([{ ids: [c.id] }], [c])
   assert.equal(snap.size(), 2)
-  assert.equal(snap.answer([{ ids: [a.id] }])?.length, 0)
+  // Trimmed, and no longer answered from the copy: the relay is asked for it again.
+  assert.equal(snap.answer([{ ids: [a.id] }]), null)
+})
+
+test('past the cap, a question that held a trimmed event is asked of the relay again, not answered short from the copy', async () => {
+  let clock = 0
+  const snap = createEventSnapshot({ storage: memorySnapshotStorage(), scope: 's', version: 1, maxEvents: 2, timers: still, now: () => ++clock })
+  await snap.ready
+  const a = ev(9, 10, [['h', 'a']])
+  const b = ev(9, 11, [['h', 'b']])
+  const c = ev(9, 12, [['h', 'c']])
+  snap.absorb([{ kinds: [9], '#h': ['a'] }], [a])
+  snap.absorb([{ kinds: [9], '#h': ['b'] }], [b])
+  snap.absorb([{ kinds: [9], '#h': ['c'] }], [c])
+  assert.equal(snap.answer([{ kinds: [9], '#h': ['a'] }]), null, 'the trimmed one is not answered empty')
+  // Negative control: a question whose events are all still held keeps its answer.
+  assert.deepEqual(snap.answer([{ kinds: [9], '#h': ['b'] }])?.map((e) => e.id), [b.id])
 })
 
 test('an unreadable store is no copy, not a failure', async () => {
@@ -258,7 +274,7 @@ test('at the cap, an event seen again a moment ago is kept over one seen before 
   clock = 4_000
   snap.absorb([{ kinds: [9], '#h': ['c'] }], [c])
   assert.deepEqual(snap.answer([{ kinds: [9], '#h': ['a'] }])?.map((e) => e.id), [a.id])
-  assert.deepEqual(snap.answer([{ kinds: [9], '#h': ['b'] }]), [], 'the least recently seen went')
+  assert.equal(snap.answer([{ kinds: [9], '#h': ['b'] }]), null, 'the least recently seen went, and its question is asked again')
 })
 
 test('a kind:5 naming an address drops that file, if its author signed it', async () => {
