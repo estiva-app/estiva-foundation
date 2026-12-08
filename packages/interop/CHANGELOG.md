@@ -6,6 +6,20 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.135.0 — 2026-12-08
+
+**Manifest: no change.** Nothing a manifest may declare, or how one is read,
+moved.
+
+- **A milestone removed and put back is in its old place again** (ISSU-9).
+  A milestone never moved has no place and sorts by when it was listed, so
+  `planRestoreMilestone` put it back last. `planRemoveMilestone` now writes
+  its place, and the places of the unplaced milestones above it, in the same
+  change as the removal (the same `milestone-order:<id>` fields a move
+  writes); a restore writes that place again. Removing an unplaced milestone
+  is now one change of several fields (`set` tags) instead of one field.
+  Older readers read the same plan.
+
 ## 0.134.0 — 2026-12-07
 
 **Manifest: no change.** Nothing a manifest may declare, or how one is read,

@@ -169,6 +169,29 @@ describe('removing and restoring', () => {
     assert.equal(issueMilestone(issue, fold(events))?.number, 1)
   })
 
+  it('a milestone never moved, removed and put back, is in its old place again, whether it was first, between or after a moved one', () => {
+    const events = [projectRoot(PROJECT_D)]
+    for (const [i, name] of ['One', 'Two', 'Three', 'Four'].entries()) {
+      events.push(signed(planAddMilestone(QA1, MS + i * 1000, { ...holder(events), name, id: `${i + 1}`.repeat(12) }).change))
+    }
+    const roundTrip = (id: string, at: number) => {
+      events.push(signed(planRemoveMilestone(QA1, at, { ...holder(events), id })))
+      events.push(signed(planRestoreMilestone(QA1, at + 1000, { ...holder(events), id })))
+    }
+    roundTrip('222222222222', MS + 10_000)
+    assert.deepEqual(plan(events), ['1. One', '2. Two', '3. Three', '4. Four'])
+    roundTrip('111111111111', MS + 20_000)
+    assert.deepEqual(plan(events), ['1. One', '2. Two', '3. Three', '4. Four'])
+    // One moved first, so the rest sort after it; the third of them still comes back third.
+    events.push(signed(planMoveMilestone(QA1, MS + 30_000, { ...holder(events), id: '444444444444', after: null })!))
+    assert.deepEqual(plan(events), ['1. Four', '2. One', '3. Two', '4. Three'])
+    roundTrip('333333333333', MS + 40_000)
+    assert.deepEqual(plan(events), ['1. Four', '2. One', '3. Two', '4. Three'])
+    // A milestone added after it goes last, as every new one does.
+    events.push(signed(planAddMilestone(QA1, MS + 50_000, { ...holder(events), name: 'Five', id: '555555555555' }).change))
+    assert.deepEqual(plan(events).at(-1), '5. Five')
+  })
+
   it('a place older than the milestone’s newest listing is ignored', () => {
     const events = [projectRoot(PROJECT_D)]
     events.push(signed(planAddMilestone(QA1, MS, { ...holder(events), name: 'One', id: '111111111111' }).change))
