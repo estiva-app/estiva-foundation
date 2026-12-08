@@ -460,6 +460,54 @@ test('an open carried from inside the app sees the placeholders the new page dre
   assert.deepEqual(h.bodies().map((b) => [b.how, b.waitMs, b.ready]), [['in-app', 800, 'placeholder-gone']])
 })
 
+test('a page load sends when it read its copy, first asked the relay and had its first answer, from the same start as the wait', async () => {
+  const h = harness(
+    { picture: () => 900, steps: () => ({ copy: 500, ask: 700, answer: 1600 }) },
+    { carried: { how: 'new-tab', start: -300 } },
+  )
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(2000)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.deepEqual(h.bodies(), [
+    {
+      release: 'ded93b9c',
+      screen: 'issue',
+      how: 'new-tab',
+      waitMs: 2300,
+      ready: 'placeholder-gone',
+      pictureMs: 1200,
+      copyMs: 800,
+      askMs: 1000,
+      answerMs: 1900,
+    },
+  ])
+})
+
+test('a step not reached, past the live page, or on an open inside the app is not sent', async () => {
+  const h = harness({ steps: () => ({ copy: 100, answer: 5000 }) })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(400)
+  h.placeholders(0)
+  h.advance(1000)
+  h.timer.opened()
+  h.placeholders(1)
+  h.advance(300)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.deepEqual(
+    h.bodies().map((b) => [b.how, b.copyMs, 'askMs' in b, 'answerMs' in b]),
+    [
+      ['new-tab', 100, false, false],
+      ['in-app', undefined, false, false],
+    ],
+  )
+})
+
 test('a picture number later than the live page is not sent', async () => {
   const h = harness({ picture: () => 5000 })
   h.timer.loaded()

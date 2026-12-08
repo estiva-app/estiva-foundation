@@ -1,5 +1,15 @@
 # @estiva-app/platform
 
+## 0.22.0
+
+The page timer takes an optional `steps()`: when a page load had read its copy
+on the device, first asked the relay and had the relay's first answer, each on
+the page's own clock. They are sent beside the wait as `copyMs`, `askMs` and
+`answerMs`, from the same start, only for the open the page loaded with, and
+only when they fall inside the wait. A one-number timing could not say whether
+a slow reopen lost its time on the device or at the relay. Decision record:
+`a-page-open-timing-also-carries-when-the-copy-was-read-and-the-relay-asked-and-answered`.
+
 ## 0.21.0
 
 A NIP-77 comparison waits for a slot among the comparisons, not among the

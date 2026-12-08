@@ -193,6 +193,7 @@ export {
   type CarriedOpen,
   type OpenHow,
   type OpenReady,
+  type OpenSteps,
   type PageTimer,
   type PageTimerOptions,
   type PageTimerTimers,
