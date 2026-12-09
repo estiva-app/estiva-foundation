@@ -4,6 +4,22 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.77.0 — 2026-12-09
+
+**Wire bytes: new, for a highlight with sources.** A highlight made from a
+file holds its passages of that one file in its `sources` field (SPEC §6.1):
+`highlightSourceTags({ file, passages })` writes `["o", <file d>]` and
+`["set", "sources", <JSON list>]`, each passage a run of blocks with the save
+it was read in (`{ blocks, pin, quote? }`) or a comment on the file
+(`{ comment, quote? }`), `quote` being a comment's. `withPassage(current,
+passage)` is the value a change writes to add one: the list only grows.
+`passagesOf(value)` and `highlightSourceOf(root)` read them back exactly as the
+relay checks them, and `undefined` for anything it would refuse;
+`highlightsMarkedFromFilter(ids)` is a file's read for the highlights marked
+from it. The relay stores the highlight only when everyone who reads it can
+read the file (`restricted: source-readers`) and every passage is in it
+(`invalid: bad-source`). Nothing already written changes.
+
 ## 0.76.0 — 2026-12-08
 
 **Wire bytes: unchanged.** The live relay tells the page's open tally (in

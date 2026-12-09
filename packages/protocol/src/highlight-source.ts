@@ -1,0 +1,138 @@
+/**
+ * Where a highlight was marked from (SPEC §6.1, §13.6.1; TYPES `osnova.highlight`).
+ *
+ * A highlight made from a file holds its passages in its `sources` field, a
+ * list, all in that one file. The first record names the file once, by id, in
+ * `o` (so the file finds the highlights marked from it) and sets the first
+ * list. A passage is added by a change that writes the whole list again with
+ * it at the end: the list only grows, and the relay refuses one that drops or
+ * changes a passage. Each passage points as a comment does: a run of the
+ * file's blocks pinned to the save the person was reading, or a comment on the
+ * file, with the words it quotes. The relay stores the highlight only when
+ * everyone who reads it can read the file (`restricted: source-readers`), and
+ * only with passages in that file (`invalid: bad-source`).
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-points-into-a-document-as-a-comment-does-and-keeps-the-words-it-quotes.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-item-shows-its-source-as-marked-and-the-relay-refuses-one-its-readers-cannot-read.md
+ */
+import { QUOTE_WHOLE_MAX, readRunIds, type Quote } from './comment-anchor.js'
+
+/** A highlight's type. */
+export const HIGHLIGHT_SOURCE_TYPE = 'osnova.highlight'
+
+/** The field that holds a highlight's passages. */
+export const SOURCES_FIELD = 'sources'
+
+/** The most passages one highlight holds. */
+export const MAX_PASSAGES = 50
+
+/** One passage of a highlight: a run of the file's blocks and the save they were read in, or a comment on the file. */
+export type Passage =
+  | { blocks: string[]; pin: string; quote?: Quote }
+  | { comment: string; quote?: Quote }
+
+/** A highlight's sources: the file they are all in, by id, and its passages in the order they were added. */
+export interface HighlightSources {
+  file: string
+  passages: Passage[]
+}
+
+const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const EVENT_ID = /^[0-9a-f]{64}$/
+const QUOTE_KEYS = ['start', 'end', 'prefix', 'suffix'] as const
+
+function quoteOk(quote: unknown): quote is Quote {
+  if (typeof quote !== 'object' || quote === null || Array.isArray(quote)) return false
+  const q = quote as Record<string, unknown>
+  if (!Object.keys(q).every((k) => (QUOTE_KEYS as readonly string[]).includes(k))) return false
+  if (typeof q.start !== 'string' || !q.start) return false
+  return QUOTE_KEYS.every((k) => q[k] === undefined || (typeof q[k] === 'string' && (q[k] as string).length <= QUOTE_WHOLE_MAX))
+}
+
+/** One passage as it goes on the wire, or why it cannot. */
+function wirePassage(p: Passage): Record<string, unknown> {
+  if ('comment' in p) {
+    if (!EVENT_ID.test(p.comment)) throw new Error('a passage of a comment names it by its event id')
+    if (p.quote && !quoteOk(p.quote)) throw new Error("a passage's quote is a comment's quote")
+    return { comment: p.comment, ...(p.quote ? { quote: p.quote } : {}) }
+  }
+  const blocks = readRunIds(p.blocks)
+  if (!blocks || blocks.length !== p.blocks.length) throw new Error('a passage names its blocks by valid, distinct ids')
+  if (!EVENT_ID.test(p.pin)) throw new Error('a passage pins a save by its event id')
+  if (p.quote && !quoteOk(p.quote)) throw new Error("a passage's quote is a comment's quote")
+  return { part: blocks, pin: p.pin, ...(p.quote ? { quote: p.quote } : {}) }
+}
+
+/** The value of a `sources` field for `passages`. */
+export function sourcesValue(passages: Passage[]): string {
+  if (passages.length < 1 || passages.length > MAX_PASSAGES) throw new Error('a highlight holds 1 to 50 passages')
+  return JSON.stringify(passages.map(wirePassage))
+}
+
+/** The tags a highlight's first record carries for `sources`, beside its `d`, `k`, `h` and other first values. */
+export function highlightSourceTags(sources: HighlightSources): string[][] {
+  if (!FILE_ID.test(sources.file)) throw new Error('a highlight names its file by id')
+  return [
+    ['o', sources.file],
+    ['set', SOURCES_FIELD, sourcesValue(sources.passages)],
+  ]
+}
+
+/** The `sources` value with `passage` added at its end: the value a change writes to add it. */
+export function withPassage(current: Passage[], passage: Passage): string {
+  return sourcesValue([...current, passage])
+}
+
+/** A `sources` value read as its passages, as the relay checks it; `undefined` when malformed. */
+export function passagesOf(value: string): Passage[] | undefined {
+  let list: unknown
+  try {
+    list = JSON.parse(value)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_PASSAGES) return undefined
+  const out: Passage[] = []
+  for (const entry of list) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return undefined
+    const { quote, ...at } = entry as Record<string, unknown>
+    if (quote !== undefined && !quoteOk(quote)) return undefined
+    const keys = Object.keys(at).sort().join(',')
+    if (keys === 'comment' && typeof at.comment === 'string' && EVENT_ID.test(at.comment)) {
+      out.push({ comment: at.comment, ...(quote ? { quote } : {}) })
+    } else if (keys === 'part,pin' && Array.isArray(at.part) && typeof at.pin === 'string' && EVENT_ID.test(at.pin)) {
+      const blocks = at.part.every((b) => typeof b === 'string') ? readRunIds(at.part as string[]) : null
+      if (!blocks || blocks.length !== at.part.length) return undefined
+      out.push({ blocks, pin: at.pin, ...(quote ? { quote } : {}) })
+    } else return undefined
+  }
+  return out
+}
+
+/**
+ * The sources a highlight's first record carries, read as the relay checks
+ * them; `undefined` for one with none, of another type or kind (the relay
+ * checks sources only on a `kind:30852`), or malformed. Passages added later
+ * are the `sources` field's current value, folded as any field is.
+ */
+export function highlightSourceOf(root: { kind: number; tags: string[][] }): HighlightSources | undefined {
+  if (root.kind !== 30852) return undefined
+  if (!root.tags.some((t) => t[0] === 'k' && t[1] === HIGHLIGHT_SOURCE_TYPE)) return undefined
+  const ids = root.tags.filter((t) => t[0] === 'o').map((t) => t[1])
+  // Set once, with `set`: the relay refuses a `field` naming them, or two values.
+  const sets = root.tags.filter((t) => t[0] === 'set' && t[1] === SOURCES_FIELD)
+  if (sets.length !== 1 || root.tags.some((t) => t[0] === 'field' && t[1] === SOURCES_FIELD)) return undefined
+  const value = sets[0][2]
+  if (ids.length !== 1 || !FILE_ID.test(ids[0] ?? '') || value === undefined) return undefined
+  const passages = passagesOf(value)
+  return passages ? { file: ids[0], passages } : undefined
+}
+
+/** The read a file makes for the highlights marked from it (TYPES `osnova.highlight`). */
+export function highlightsMarkedFromFilter(fileIds: readonly string[]): {
+  kinds: number[]
+  '#k': string[]
+  '#o': string[]
+} {
+  return { kinds: [30852], '#k': [HIGHLIGHT_SOURCE_TYPE], '#o': [...fileIds] }
+}

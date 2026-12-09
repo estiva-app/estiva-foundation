@@ -47,7 +47,7 @@
 /** Bumped by hand with the version in package.json — `test/version.test.ts`
  * pins the two together. It exists so "the upgrade reached the app" can be
  * checked by grepping a built bundle rather than by trusting a lockfile. */
-export const PROTOCOL_VERSION = '0.76.0'
+export const PROTOCOL_VERSION = '0.77.0'
 
 export {
   // types
@@ -336,6 +336,19 @@ export {
   resolveCommentAnchor,
   selectionAnchorTags,
 } from './comment-anchor.js'
+export {
+  HIGHLIGHT_SOURCE_TYPE,
+  MAX_PASSAGES,
+  SOURCES_FIELD,
+  highlightSourceOf,
+  highlightSourceTags,
+  highlightsMarkedFromFilter,
+  passagesOf,
+  sourcesValue,
+  withPassage,
+  type HighlightSources,
+  type Passage,
+} from './highlight-source.js'
 export {
   type DocumentLineDraw,
   type Embed,
