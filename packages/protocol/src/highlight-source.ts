@@ -197,6 +197,7 @@ export interface MarkHighlight {
  */
 export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
   if (!FILE_ID.test(mark.d)) throw new Error('a highlight is named by a file id')
+  if (!FILE_ID.test(mark.team)) throw new Error('a highlight is filed in a team, named by its id')
   const title = mark.title.trim()
   if (!title) throw new Error('a highlight has a title')
   const word = mark.word?.trim()
@@ -227,7 +228,10 @@ export interface HighlightChange {
  */
 export function highlightChangeEvent(change: HighlightChange, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
   if (change.tell?.length && change.field !== 'deleted') throw new Error('only a delete tells people')
-  const tell = [...new Set(change.tell ?? [])].filter((p) => /^[0-9a-f]{64}$/.test(p))
+  if (!EVENT_ID.test(change.prev)) throw new Error('a change follows a change, named by its event id')
+  // A key that is not one is refused, never dropped: a delete that names nobody tells nobody.
+  if ((change.tell ?? []).some((p) => !/^[0-9a-f]{64}$/.test(p))) throw new Error('a delete names people by their public key')
+  const tell = [...new Set(change.tell ?? [])]
   return {
     kind: 1851,
     created_at: Math.floor(createdAtMs / 1000),

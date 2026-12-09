@@ -148,4 +148,9 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
     ])
     assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'title', value: 'x', prev: SAVE, tell: [MARKER] }, 0))
   })
+
+  it('refuses a delete naming someone by anything but their public key, rather than telling nobody', () => {
+    const addr = `30852:${MARKER}:${D}`
+    assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: ['npub1qqqq'] }, 0))
+  })
 })
