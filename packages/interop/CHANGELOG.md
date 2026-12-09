@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.137.0 — 2026-12-09
+
+**Manifest: how a declaration is read changes for one case.** A highlight
+marked from a file (its `sources` field holds a passage) resolves with no
+`status` and no `about` slot, whatever changes say, and is offered no status
+action: it is never shown as Proposed and never offers Accept (SPEC §6.1;
+record a-highlight-is-made-on-one-side-and-used-on-the-other; HIGH-4). A
+Journal entry, which has no sources, reads as before. `sources` is now read as
+a highlight's first value beside its title and word.
+
 ## 0.136.0 — 2026-12-08
 
 **Manifest: no change.** Nothing a manifest may declare, or how one is read,

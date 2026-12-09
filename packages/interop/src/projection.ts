@@ -1131,6 +1131,8 @@ function resolveActions(
     // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
+    // Marked from a file: no status to answer where it is read (SPEC §6.1, the two-sides record).
+    if (action === HIGHLIGHT_STATUS_ACTION && markedFromAFile(folded)) continue
     if (action === HIGHLIGHT_DECIDER_ACTION && !HIGHLIGHT_DECIDER_WORDS.has(word)) continue
     /*
       Three shapes now, where there were two.
@@ -1879,7 +1881,10 @@ export const HIGHLIGHT_TYPE = 'osnova.highlight'
 export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 
 /** The fields a highlight's first record may carry (TYPES.md `osnova.highlight`). */
-const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word']
+const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word', 'sources']
+
+/** A highlight marked from a file: its `sources` (a first value, grown by changes) holds a passage (SPEC §6.1). */
+const markedFromAFile = (folded: Record<string, { value: string }>) => !!folded.sources?.value && folded.sources.value !== '[]'
 
 /** The words TYPES.md gives a highlight; any other word, a company's own, reads as a plain highlight. */
 const HIGHLIGHT_WORDS: readonly string[] = ['decision', 'update', 'insight', 'concern', 'question', 'blocker', 'todo']
@@ -3659,6 +3664,10 @@ function resolveSlot(
   manifest: Manifest,
   name?: string,
 ): ResolvedSlot | null {
+  // A highlight marked from a file carries no status and no `about`: a reader ignores either change on one and never
+  // shows it as Proposed (SPEC §6.1). Each app that uses it answers for itself.
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
+  if ((name === STATUS_SLOT || name === 'about') && manifest.projections === HIGHLIGHT_MANIFEST.projections && markedFromAFile(folded)) return null
   const source = rawSlotValue(spec, root, folded, name === BODY_SLOT)
 
   if (source === undefined || source.value === '') return null

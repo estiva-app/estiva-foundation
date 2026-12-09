@@ -174,6 +174,15 @@ export function isNewHighlight(
   return (streamMarkerOf(merged, highlight.address) ?? 0) < highlight.createdAt
 }
 
+/**
+ * Has `P` not yet opened a highlight drawn on the file it was marked from (§11.1, HIGH-4): `P`'s file marker for it
+ * (§11.6) is short of its `created_at`. No first look is needed: a run that marks a page before `P` ever opened it
+ * still leaves its marks new to `P` until opened (Miky, 9 Dec). Opening it writes the marker, which is private (§12.4).
+ */
+export function isUnopenedHighlight(merged: Readonly<Record<string, number>>, highlight: { address: string; createdAt: number }): boolean {
+  return (streamMarkerOf(merged, highlight.address) ?? 0) < highlight.createdAt
+}
+
 const EVENT_ID_RE = /^[0-9a-f]{64}$/
 const SLOT_ID_RE = /^[0-9a-f]{32}$/
 

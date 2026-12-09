@@ -224,6 +224,51 @@ describe('a team lists no highlight among its files', () => {
   })
 })
 
+describe('a highlight marked from a page has no status anywhere it opens', () => {
+  /*
+    HIGH-4. A highlight marked from a page (it carries `sources`) is made on one side and answered for by each app that
+    uses it: no reader shows it Proposed or offers Accept, and a status or `about` someone writes on it is ignored
+    (SPEC §6.1).
+
+    why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
+  */
+  const PAGE_ID = '5d1f7a8e-3c2b-4e6f-9a01-b2c3d4e5f607'
+  const SOURCES = JSON.stringify([{ part: ['b1'], pin: 'f'.repeat(64), quote: { start: 'the Desk comes first' } }])
+  const marked = (extra: string[][] = []) =>
+    event({
+      kind: 30852,
+      pubkey: MIKY,
+      tags: [['d', ENTRY_ID], ['k', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'The Desk comes first'], ['set', 'word', 'decision'], ['o', PAGE_ID], ['set', 'sources', SOURCES], ...extra],
+    })
+  const MARKED = `30852:${MIKY}:${ENTRY_ID}`
+
+  it('shows no status and offers no Accept on a decision marked from a page', async () => {
+    const found = await resolveForeignObject(MARKED, relay([marked()]))
+    assert.equal(found?.slots.title?.value, 'The Desk comes first')
+    assert.equal(found?.slots.status, undefined)
+    assert.equal(found?.actions.find((a) => a.id === 'set-highlight-status'), undefined)
+  })
+
+  it('ignores a status and an about someone wrote on one', async () => {
+    const root = marked()
+    const change = event({
+      kind: 1851,
+      pubkey: QA2,
+      tags: [['a', MARKED], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'status', 'accepted', root.id], ['set', 'about', PROJECT_ID, root.id], ['stage', 'status', 'accepted']],
+    })
+    const found = await resolveForeignObject(MARKED, relay([root, change]))
+    assert.equal(found?.slots.status, undefined)
+    assert.equal(found?.slots.about, undefined)
+  })
+
+  it('still shows a Journal entry, which has no sources, at Proposed with its answers', async () => {
+    const [root, change] = decision()
+    const unanswered = { ...change!, tags: change!.tags.filter((t) => t[1] !== 'status' && t[0] !== 'stage') }
+    const found = await resolveForeignObject(ENTRY, relay([root!, unanswered]))
+    assert.equal(found?.slots.status?.stored, 'proposed')
+  })
+})
+
 describe('the person a decision names corrects it wherever it opens', () => {
   /*
     THE-26. Being named as a Decision's decider makes you a member of it, as an

@@ -235,6 +235,7 @@ export {
   highlightsStartContext,
   highlightsFirstLook,
   isNewHighlight,
+  isUnopenedHighlight,
   reactionsSeenOf,
   loadSlotIdentity,
   rotateSlotId,

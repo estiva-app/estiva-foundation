@@ -2,7 +2,7 @@
 // forward, never advanced, and what makes a highlight created after it new until it is opened.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { advanceContexts, fileContext, highlightsFirstLook, isNewHighlight } from '../dist/index.js'
+import { advanceContexts, fileContext, highlightsFirstLook, isNewHighlight, isUnopenedHighlight } from '../dist/index.js'
 
 const PROJECT = '636ba7cd-9100-42cd-94c6-793eda3eb2fc'
 const ISSUE = 'c85c9f3d-2d94-4929-8f3f-ff7fc20394fa'
@@ -49,5 +49,16 @@ describe('is a highlight new (§11.1)', () => {
   })
   it('it is judged by the list it is drawn in: new on the project, not on an issue never looked at', () => {
     assert.equal(isNewHighlight(start, entry(LOOK + 60), ISSUE), false)
+  })
+})
+
+describe('a highlight drawn on the page it was marked from is new until you open it (HIGH-4)', () => {
+  const mark = { address: ENTRY, createdAt: LOOK + 60 }
+  it('is new to someone who never looked at the page before the run marked it', () => {
+    assert.equal(isUnopenedHighlight({}, mark), true)
+  })
+  it('stops being new once they open it, and only then', () => {
+    assert.equal(isUnopenedHighlight({ [fileContext(ENTRY)!]: LOOK + 59 }, mark), true)
+    assert.equal(isUnopenedHighlight({ [fileContext(ENTRY)!]: LOOK + 60 }, mark), false)
   })
 })

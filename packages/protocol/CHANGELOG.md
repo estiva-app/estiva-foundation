@@ -4,6 +4,19 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.79.0 — 2026-12-09
+
+**Wire bytes: new, for writers that call them.** Marking a passage, and a
+highlight's changes (SPEC §6.1, §6.2, §11.8; HIGH-4). `markHighlightEvent(mark,
+createdAtMs)` is a highlight's first record marked from a file: `d`, `k`, `h`
+(the file's own team), its title, its word when it has one (none: not sorted
+yet), and `o` plus `sources`; never a status or an `about`.
+`highlightChangeEvent(change, createdAtMs)` is a change to one of its fields;
+a `deleted` change may carry `p` for the people it tells (whoever marked it),
+which places nobody on it (record
+a-delete-names-the-people-it-tells-and-places-them-on-nothing). No existing
+writer changes.
+
 ## 0.78.0 — 2026-12-09
 
 **Wire bytes: none.** Reading a page's highlights (SPEC §6.1, 589dd295).
