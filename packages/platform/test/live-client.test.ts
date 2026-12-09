@@ -300,6 +300,23 @@ test('does not guess the Folder of a deletion with no h tag on a watch of severa
   await waitFor(() => assert.deepEqual(got, [{ folder: OTHER, id: 'm1' }]))
 })
 
+test('watch sends the filter as it is, with no h, and hands over what matches from any team', async () => {
+  const h = harness()
+  const socket = await reachLive(h)
+  const got: string[] = []
+  const filter = { kinds: [30852], '#k': ['osnova.highlight'], '#o': ['page-id'] }
+  h.client.watch([filter], (event) => got.push(event.id))
+  await waitFor(() => assert.equal(socket.reqs().length, 1))
+  assert.deepEqual(socket.reqs()[0], [filter])
+
+  socket.deliver([
+    'EVENT',
+    socket.subIdOf(0),
+    { id: 'hl1', kind: 30852, pubkey: PUBKEY, created_at: 1, tags: [['h', OTHER], ['o', 'page-id']], content: '', sig: '' },
+  ])
+  await waitFor(() => assert.deepEqual(got, ['hl1']))
+})
+
 test('stopping a folder watch is idempotent', async () => {
   const h = harness()
   await reachLive(h)

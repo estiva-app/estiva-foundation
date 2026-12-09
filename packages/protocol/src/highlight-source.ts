@@ -15,7 +15,8 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-points-into-a-document-as-a-comment-does-and-keeps-the-words-it-quotes.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-item-shows-its-source-as-marked-and-the-relay-refuses-one-its-readers-cannot-read.md
  */
-import { QUOTE_WHOLE_MAX, readRunIds, type Quote } from './comment-anchor.js'
+import { QUOTE_WHOLE_MAX, blockRunTag, quoteTag, readRunIds, resolveCommentAnchor, type CommentAnchor, type Quote } from './comment-anchor.js'
+import type { ContentFormat } from './render.js'
 
 /** A highlight's type. */
 export const HIGHLIGHT_SOURCE_TYPE = 'osnova.highlight'
@@ -126,6 +127,57 @@ export function highlightSourceOf(root: { kind: number; tags: string[][] }): Hig
   if (ids.length !== 1 || !FILE_ID.test(ids[0] ?? '') || value === undefined) return undefined
   const passages = passagesOf(value)
   return passages ? { file: ids[0], passages } : undefined
+}
+
+/**
+ * Where a passage of blocks sits in the file's text as it is now (`value`, the
+ * folded `description`, and its `format`): a comment anchor's states (§13.6),
+ * since a passage points as a comment does. `detached` is the passage gone
+ * (cut from the page); `reworded` is not gone. A comment passage is not in the
+ * text: undefined.
+ */
+export function resolvePassage(passage: Passage, value: string, format: ContentFormat): CommentAnchor | undefined {
+  if ('comment' in passage) return undefined
+  const tags = [blockRunTag(passage.blocks), ...(passage.quote ? [quoteTag(passage.quote)] : [])]
+  return resolveCommentAnchor({ kind: 1111, tags }, value, format)
+}
+
+/**
+ * Whether a person marked a highlight: its first record's signer is a person,
+ * or a person added a passage to it (a `sources` change they signed). Adding a
+ * passage is marking it (Miky, 9 Dec, 589dd295 kickoff); editing its title or
+ * word, or commenting, steers it and is not marking. `isPerson` says whether a
+ * key is a person's: its profile does not say `bot` (NIP-24) and the roster
+ * does not mark it `service` (§3.4).
+ */
+export function markedByPerson(
+  root: { pubkey: string },
+  sourcesSigners: Iterable<string>,
+  isPerson: (pubkey: string) => boolean,
+): boolean {
+  if (isPerson(root.pubkey)) return true
+  for (const pubkey of sourcesSigners) if (isPerson(pubkey)) return true
+  return false
+}
+
+/**
+ * What a reader does with a highlight that has sources, from each passage's
+ * state (`gone[i]`: a cut passage, a deleted comment) and whether a person
+ * marked it (`keptByPerson`, {@link markedByPerson}; an app's add counts too once SPEC says how the using side writes
+ * one, and the caller passes it in the same flag) (SPEC §6.1):
+ * - `standing` while any passage is left: drawn at each one left;
+ * - `kept` with every passage gone, when a person marked it or an app added
+ *   it: it stays and says its passage is no longer in the file;
+ * - `gone` with every passage gone otherwise: no reader draws or lists it, and
+ *   it is back once a passage is (an undo). A rule every reader applies; no app
+ *   writes a delete for it.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-can-have-several-sources-all-in-one-file.md
+ */
+export function highlightStanding(gone: readonly boolean[], keptByPerson: boolean): 'standing' | 'kept' | 'gone' {
+  // No passages read (none, or a value that would not parse): not a highlight this rule is for; it keeps its own status.
+  if (gone.length === 0 || gone.some((g) => !g)) return 'standing'
+  return keptByPerson ? 'kept' : 'gone'
 }
 
 /** The read a file makes for the highlights marked from it (TYPES `osnova.highlight`). */

@@ -159,6 +159,14 @@ export interface LiveClient {
     listener: (folder: string, event?: SignedEvent) => void,
     options?: { kinds?: number[]; since?: number },
   ): FolderWatch
+  /**
+   * Hear what matches `filters`, stored and live, on the tab's one connection: a read that is not
+   * by Folder, such as the highlights marked from a page, which may be filed in another team
+   * (`#o`), and their changes (`#O`). One REQ per call, so not per item: grow the filter and call
+   * again, stopping the old one. Stored events arrive too, and again on every reconnect, so the
+   * listener must be idempotent by event id.
+   */
+  watch(filters: Record<string, unknown>[], listener: (event: SignedEvent) => void): FolderWatch
   /** Watch one Folder by name. The refcounted half of {@link watchFolders}. */
   onFolderActivity(folder: string, listener: FolderListener): () => void
   /** Release everything and stop reconnecting. */
@@ -258,6 +266,17 @@ export function createLiveClient(options: LiveClientOptions): LiveClient {
       return () => stateListeners.delete(listener)
     },
     onFolderActivity: (folder, listener) => activity.watch(folder, listener),
+    watch(filters, listener) {
+      const sub = relay.subscribe(filters, listener, { onClosed: (reason) => options.log?.('subscription closed', { reason }) })
+      let stopped = false
+      return {
+        stop() {
+          if (stopped) return
+          stopped = true
+          sub.close()
+        },
+      }
+    },
     watchFolders(folders, listener, watchOptions) {
       const unwatch = folders.map((folder) => activity.watch(folder, (event) => listener(folder, event)))
       const subs = chunk([...new Set(folders)], MAX_FOLDERS_PER_SUBSCRIPTION).map((group) =>

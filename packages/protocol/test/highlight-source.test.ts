@@ -2,7 +2,7 @@
 // what an app writes is what the relay accepts and every reader reads back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { highlightSourceOf, highlightSourceTags, passagesOf, withPassage } from '../dist/index.js'
+import { highlightSourceOf, highlightSourceTags, highlightStanding, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
 
 const PAGE = 'a78e60b1-0000-4000-8000-000000000002'
 const SAVE = '63b4ae0c5ac75a748c4602727a01e468b6abfa84dfddd1535b58ec20dc682dda'
@@ -71,5 +71,45 @@ describe('a highlight with several sources', () => {
     assert.throws(write([{ comment: 'x' }]), /names it by its event id/)
     assert.throws(write([{ comment: NOTE, quote: { start: '' } }]), /a comment's quote/)
     assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, passages: [{ comment: NOTE }] }), /by id/)
+  })
+})
+
+describe('a page draws the highlights marked from it', () => {
+  const para = (id: string, text: string) => ({ type: 'paragraph', id, content: [{ type: 'text', text }] })
+  const page = (...blocks: object[]) => JSON.stringify({ type: 'doc', content: blocks })
+  const TEXT = page(para('b1', 'they are kind of lost in the conversation'), para('b2', 'then we keep notes out'))
+  const said = { blocks: ['b1'], pin: SAVE, quote: { start: 'kind of lost' } }
+
+  it('finds the quoted words in their block, and keeps the passage when its words were reworded', () => {
+    const at = resolvePassage(said, TEXT, 'blocks')
+    assert.equal(at?.state, 'resolved')
+    assert.deepEqual(at?.state === 'resolved' ? at.words : undefined, { start: { block: 'b1', offset: 9 }, end: { block: 'b1', offset: 21 } })
+    assert.equal(resolvePassage(said, page(para('b1', 'they seem lost'), para('b2', 'x')), 'blocks')?.state, 'reworded')
+    assert.equal(resolvePassage({ blocks: ['b2'], pin: SAVE }, TEXT, 'blocks')?.state, 'resolved')
+  })
+
+  it('reads a passage whose blocks were all cut as detached, and a comment passage as not in the text', () => {
+    assert.equal(resolvePassage(said, page(para('b2', 'then we keep notes out')), 'blocks')?.state, 'detached')
+    assert.equal(resolvePassage({ comment: NOTE }, TEXT, 'blocks'), undefined)
+  })
+
+  it('stands while any passage is left, and with every one gone stays only when a person marked it', () => {
+    assert.equal(highlightStanding([true, false], false), 'standing')
+    assert.equal(highlightStanding([true, true], false), 'gone')
+    assert.equal(highlightStanding([true], true), 'kept')
+  })
+
+  it('never takes away a highlight it read no passage of: one without sources keeps its own status', () => {
+    assert.equal(highlightStanding([], false), 'standing')
+  })
+
+  it('counts a person who added a passage as marking it, and a bot or service key as nobody', () => {
+    const BOT = 'b'.repeat(64)
+    const PERSON = 'c'.repeat(64)
+    const isPerson = (pk: string) => pk === PERSON
+    assert.equal(markedByPerson({ pubkey: BOT }, [], isPerson), false)
+    assert.equal(markedByPerson({ pubkey: BOT }, [BOT], isPerson), false)
+    assert.equal(markedByPerson({ pubkey: BOT }, [PERSON], isPerson), true)
+    assert.equal(markedByPerson({ pubkey: PERSON }, [], isPerson), true)
   })
 })
