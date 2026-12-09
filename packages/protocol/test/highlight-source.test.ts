@@ -75,21 +75,21 @@ describe('a highlight with several sources', () => {
 })
 
 describe('a page draws the highlights marked from it', () => {
-  const para = (id, text) => ({ type: 'paragraph', id, content: [{ type: 'text', text }] })
-  const page = (...blocks) => JSON.stringify({ type: 'doc', content: blocks })
+  const para = (id: string, text: string) => ({ type: 'paragraph', id, content: [{ type: 'text', text }] })
+  const page = (...blocks: object[]) => JSON.stringify({ type: 'doc', content: blocks })
   const TEXT = page(para('b1', 'they are kind of lost in the conversation'), para('b2', 'then we keep notes out'))
   const said = { blocks: ['b1'], pin: SAVE, quote: { start: 'kind of lost' } }
 
   it('finds the quoted words in their block, and keeps the passage when its words were reworded', () => {
     const at = resolvePassage(said, TEXT, 'blocks')
-    assert.equal(at.state, 'resolved')
-    assert.deepEqual(at.words, { start: { block: 'b1', offset: 9 }, end: { block: 'b1', offset: 21 } })
-    assert.equal(resolvePassage(said, page(para('b1', 'they seem lost'), para('b2', 'x')), 'blocks').state, 'reworded')
-    assert.equal(resolvePassage({ blocks: ['b2'], pin: SAVE }, TEXT, 'blocks').state, 'resolved')
+    assert.equal(at?.state, 'resolved')
+    assert.deepEqual(at?.state === 'resolved' ? at.words : undefined, { start: { block: 'b1', offset: 9 }, end: { block: 'b1', offset: 21 } })
+    assert.equal(resolvePassage(said, page(para('b1', 'they seem lost'), para('b2', 'x')), 'blocks')?.state, 'reworded')
+    assert.equal(resolvePassage({ blocks: ['b2'], pin: SAVE }, TEXT, 'blocks')?.state, 'resolved')
   })
 
   it('reads a passage whose blocks were all cut as detached, and a comment passage as not in the text', () => {
-    assert.equal(resolvePassage(said, page(para('b2', 'then we keep notes out')), 'blocks').state, 'detached')
+    assert.equal(resolvePassage(said, page(para('b2', 'then we keep notes out')), 'blocks')?.state, 'detached')
     assert.equal(resolvePassage({ comment: NOTE }, TEXT, 'blocks'), undefined)
   })
 
@@ -106,7 +106,7 @@ describe('a page draws the highlights marked from it', () => {
   it('counts a person who added a passage as marking it, and a bot or service key as nobody', () => {
     const BOT = 'b'.repeat(64)
     const PERSON = 'c'.repeat(64)
-    const isPerson = (pk) => pk === PERSON
+    const isPerson = (pk: string) => pk === PERSON
     assert.equal(markedByPerson({ pubkey: BOT }, [], isPerson), false)
     assert.equal(markedByPerson({ pubkey: BOT }, [BOT], isPerson), false)
     assert.equal(markedByPerson({ pubkey: BOT }, [PERSON], isPerson), true)
