@@ -4,6 +4,18 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.78.0 — 2026-12-09
+
+**Wire bytes: none.** Reading a page's highlights (SPEC §6.1, 589dd295).
+`resolvePassage(passage, value, format)` places a passage of blocks in the
+file's current text with a comment anchor's states (§13.6): `resolved` with
+its words, `reworded` (not gone), `detached` (cut). `markedByPerson(root,
+sourcesSigners, isPerson)` is whether a person marked a highlight, adding a
+passage counting as marking. `highlightStanding(gone, keptByPerson)` is what a
+reader does with it: `standing` while any passage is left, else `kept` when a
+person marked it or an app added it, else `gone` (drawn and listed by no
+reader, back when a passage is).
+
 ## 0.77.0 — 2026-12-09
 
 **Wire bytes: new, for a highlight with sources.** A highlight made from a
