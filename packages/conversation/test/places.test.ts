@@ -164,10 +164,10 @@ describe('§11.8 a private team’s Everyone topic, listed on its front (PRI-13)
   const frontMark = (at: number) => event({ kind: 1852, pubkey: ALICE, created_at: at, tags: [['h', FRONT], ['op', 'add'], ['a', EVERYONE, '', 'space']] })
   const frontList = (at: number) => event({ kind: 30890, pubkey: RELAY, created_at: at, tags: [['d', FRONT], ['a', EVERYONE, '', 'space']] })
   const insideList = (at: number) => event({ kind: 30890, pubkey: RELAY, created_at: at, tags: [['d', TEAM]] })
-  const facts = { events: [frontRoot()], roster: [roster(T0 + 60, ALICE, BOB), joinTeam(BOB, T0 + 50)], listing: [insideList(T0 + 90), frontMark(T0 + 100), frontList(T0 + 100)] }
+  const facts = { events: [frontRoot()], roster: [roster(T0 + 60, ALICE, BOB), joinTeam(BOB, T0 + 50)], listing: [insideList(T0 + 90), frontMark(T0 + 100), frontList(T0 + 200)] }
   const everyone = { address: EVERYONE, team: TEAM, front: FRONT }
 
-  it('reaches a member of the team at Important from the later of their join and the front’s mark, as the team’s own spaces do', () => {
+  it('reaches a member of the team at Important from the later of their join and the front’s mark (not its list’s last rewrite), as the team’s own spaces do', () => {
     const f = followingOf(everyone, BOB, facts)
     assert.deepEqual({ kind: f.kind, ways: f.ways, ...brief(f) }, { kind: 'space', ways: ['team'], in: true, level: 'important', since: T0 + 100 })
   })
