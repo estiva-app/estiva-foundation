@@ -5,7 +5,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
-import { buildMembershipChange, mentionAddsFor, membershipOf, peopleNamedInText, personOfFrom } from '../dist/index.js'
+import { buildMembershipChange, mentionAddsFor, membershipOf, peopleNamedInText } from '../dist/index.js'
+import * as conversation from '../dist/index.js'
 
 const ALICE = 'a'.repeat(64)
 const BOB = 'b'.repeat(64)
@@ -105,12 +106,16 @@ describe('C28 — naming a person’s agent in a file’s text', () => {
   const BOBS_AGENT = 'd'.repeat(64)
   const ALICES_AGENT = 'e'.repeat(64)
   const RELAY_BOT = 'f'.repeat(64)
-  const personOf = personOfFrom([
+  const PROFILES = [
     { pubkey: BOBS_AGENT, bot: true, owner: BOB },
     { pubkey: ALICES_AGENT, bot: true, owner: ALICE },
     { pubkey: RELAY_BOT, bot: true },
     { pubkey: CAROL },
-  ])
+  ]
+  // Who each key stands for, as the profiles say; written out here so each case below fails on its own assertion
+  // where the helper ignores it. `personOfFrom` is checked against it at the end.
+  const STANDS: Record<string, string | null> = { [BOBS_AGENT]: BOB, [ALICES_AGENT]: ALICE, [RELAY_BOT]: null }
+  const personOf = (key: string) => (key in STANDS ? STANDS[key] : key)
   const saveAs = (writer: string, at: number, saved: ReturnType<typeof text>, editedFrom: ReturnType<typeof text> | null) =>
     mentionAddsFor(writer, at * 1000, { file: ISSUE, folder: FOLDER, saved, editedFrom, personOf }).map((e) => signed(e, at))
   const added = (events: SignedEvent[]) => events.map((e) => e.tags.find((t) => t[0] === 'p')?.[1])
@@ -145,6 +150,11 @@ describe('C28 — naming a person’s agent in a file’s text', () => {
   it('a key whose profile the writer does not hold is read as a person', () => {
     const stranger = '9'.repeat(64)
     assert.deepEqual(added(saveAs(ALICE, T0 + 10, text(stranger), text())), [stranger])
+  })
+
+  it('personOfFrom reads an agent’s owner from its profile, a bot with none as nobody, anyone else as themselves', () => {
+    const fromProfiles = conversation.personOfFrom(PROFILES)
+    for (const key of [BOBS_AGENT, ALICES_AGENT, RELAY_BOT, CAROL, '9'.repeat(64)]) assert.equal(fromProfiles(key), personOf(key), key)
   })
 })
 
