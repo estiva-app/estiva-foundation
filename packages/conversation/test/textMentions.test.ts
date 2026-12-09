@@ -147,6 +147,13 @@ describe('C28 — naming a person’s agent in a file’s text', () => {
     assert.equal(bobIsMember([root, ...first, leave(BOB, T0 + 20), ...swapped]), false)
   })
 
+  it('Bob leaves; a save that swaps his agent’s name for his own writes no Add, and he stays out', () => {
+    const first = saveAs(ALICE, T0 + 10, text(BOBS_AGENT), text())
+    const swapped = saveAs(CAROL, T0 + 30, text(BOB), text(BOBS_AGENT))
+    assert.deepEqual(swapped, [])
+    assert.equal(bobIsMember([root, ...first, leave(BOB, T0 + 20), ...swapped]), false)
+  })
+
   it('a key whose profile the writer does not hold is read as a person', () => {
     const stranger = '9'.repeat(64)
     assert.deepEqual(added(saveAs(ALICE, T0 + 10, text(stranger), text())), [stranger])
