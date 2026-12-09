@@ -5,7 +5,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { highlightSourceOf, highlightSourceTags, highlightsMarkedFromFilter } from '../dist/index.js'
+import { highlightSourceOf, highlightSourceTags } from '../dist/index.js'
 
 const PAGE = '43141b84-9a55-46f6-b85c-33d18d8a7c4b'
 const OTHER = 'd2c1dda2-7d48-4c6e-a465-d3d9ab139c67'
@@ -51,9 +51,8 @@ describe('a highlight source', () => {
     assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, blocks: ['b1'], pin: SAVE }))
     assert.throws(() => highlightSourceTags({ file: PAGE, blocks: [], pin: SAVE }))
     assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1'], pin: 'not-an-id' }))
-  })
-
-  it("is found from its file by the file's id", () => {
-    assert.deepEqual(highlightsMarkedFromFilter([PAGE]), { kinds: [30852], '#k': ['osnova.highlight'], '#o': [PAGE] })
+    // A run a reader would read otherwise: a duplicate, or an id no reader keeps.
+    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1', 'b1'], pin: SAVE }))
+    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1', 'x y'], pin: SAVE }))
   })
 })

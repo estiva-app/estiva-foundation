@@ -40,11 +40,12 @@ const EVENT_ID = /^[0-9a-f]{64}$/
 /** The tags a highlight's first record carries for `source`, beside its `d`, `k`, `h` and first values. */
 export function highlightSourceTags(source: HighlightSource): string[][] {
   if (!FILE_ID.test(source.file)) throw new Error('a source names its file by id')
-  if (!readRunIds(source.blocks)) throw new Error('a source names at least one block')
+  const blocks = readRunIds(source.blocks)
+  if (!blocks || blocks.length !== source.blocks.length) throw new Error('a source names its blocks by valid, distinct ids')
   if (!EVENT_ID.test(source.pin)) throw new Error('a source pins a save by its event id')
   return [
     ['o', source.file],
-    [PART_TAG, source.file, ...source.blocks],
+    [PART_TAG, source.file, ...blocks],
     ...(source.quote ? [quoteTag(source.quote)] : []),
     ['e', source.pin, '', MARKED_MARKER],
   ]
