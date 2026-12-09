@@ -2,7 +2,7 @@
 // what an app writes is what the relay accepts and every reader reads back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { highlightSourceOf, highlightSourceTags, highlightStanding, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
+import { highlightChangeEvent, highlightSourceOf, highlightSourceTags, highlightStanding, markHighlightEvent, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
 
 const PAGE = 'a78e60b1-0000-4000-8000-000000000002'
 const SAVE = '63b4ae0c5ac75a748c4602727a01e468b6abfa84dfddd1535b58ec20dc682dda'
@@ -111,5 +111,46 @@ describe('a page draws the highlights marked from it', () => {
     assert.equal(markedByPerson({ pubkey: BOT }, [BOT], isPerson), false)
     assert.equal(markedByPerson({ pubkey: BOT }, [PERSON], isPerson), true)
     assert.equal(markedByPerson({ pubkey: PERSON }, [], isPerson), true)
+  })
+})
+
+describe('a person marks a passage, and someone deletes the highlight (HIGH-4)', () => {
+  const D = 'a78e60b1-0000-4000-8000-000000000001'
+  const TEAM = 'a78e60b1-0000-4000-8000-0000000000ff'
+  const MARKER = 'b'.repeat(64)
+  const passage = { blocks: ['b1'], pin: SAVE, quote: { start: 'the Desk comes first' } }
+
+  it('writes a sorted mark with its title, word and passage, filed in the page team, with no status or about', () => {
+    const e = markHighlightEvent({ d: D, team: TEAM, title: ' The Desk comes first ', word: 'decision', sources: { file: PAGE, passages: [passage] } }, 1_765_000_000_123)
+    assert.equal(e.kind, 30852)
+    assert.equal(e.created_at, 1_765_000_000)
+    assert.deepEqual(e.tags, [
+      ['d', D], ['k', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'The Desk comes first'], ['set', 'word', 'decision'],
+      ['o', PAGE], ['set', 'sources', JSON.stringify([{ part: ['b1'], pin: SAVE, quote: { start: 'the Desk comes first' } }])],
+    ])
+    assert.ok(!e.tags.some((t) => t[1] === 'status' || t[1] === 'about'))
+  })
+
+  it('writes a mark not sorted yet with no word', () => {
+    const e = markHighlightEvent({ d: D, team: TEAM, title: 'Worth keeping', sources: { file: PAGE, passages: [passage] } }, 1_765_000_000_000)
+    assert.ok(!e.tags.some((t) => t[1] === 'word'))
+  })
+
+  it('refuses a mark with no title', () => {
+    assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: '  ', sources: { file: PAGE, passages: [passage] } }, 0))
+  })
+
+  it('names whoever marked it on a delete, once, and on no other change', () => {
+    const addr = `30852:${MARKER}:${D}`
+    const del = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: [MARKER, MARKER] }, 1_765_000_000_500)
+    assert.deepEqual(del.tags, [
+      ['a', addr], ['O', D], ['K', 'osnova.highlight'], ['field', 'deleted'], ['value', 'true'], ['h', TEAM], ['ts', '1765000000500'], ['prev', SAVE], ['p', MARKER],
+    ])
+    assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'title', value: 'x', prev: SAVE, tell: [MARKER] }, 0))
+  })
+
+  it('refuses a delete naming someone by anything but their public key, rather than telling nobody', () => {
+    const addr = `30852:${MARKER}:${D}`
+    assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: ['npub1qqqq'] }, 0))
   })
 })

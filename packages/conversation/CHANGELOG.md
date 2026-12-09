@@ -6,6 +6,22 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.59.0 — 2026-12-09
+
+**SPEC: §11.8, a changed reading.** A `deleted` change places nobody, whatever
+`p` it carries: a delete names the people it tells (whoever marked a
+highlight), and naming them places them on nothing (record
+a-delete-names-the-people-it-tells-and-places-them-on-nothing). Before, the
+fold read its `p` as a placement, so someone who had left a highlight's
+conversation would have been back in it after its delete. Found by /land's
+security review of HIGH-4, before any app wrote such a delete.
+
+**SPEC: §11.1, a new reading, nothing written differently.**
+`isUnopenedHighlight(merged, {address, createdAt})`: a highlight drawn on the
+file it was marked from is new to `P` until `P`'s file marker for it reaches
+its `created_at`, with no first look needed (Miky, 9 Dec, HIGH-4). Opening it
+writes the same private file marker as today.
+
 ## 0.58.0 — 2026-12-09
 
 **SPEC: §11.8 *A mention in a file's text*, C28 — naming a person's agent adds

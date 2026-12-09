@@ -180,6 +180,76 @@ export function highlightStanding(gone: readonly boolean[], keptByPerson: boolea
   return keptByPerson ? 'kept' : 'gone'
 }
 
+/** What a person marks: the highlight's own id, the team of the file it is marked from, its title, its word (none: a
+ * highlight not sorted yet), and where it was marked from. */
+export interface MarkHighlight {
+  d: string
+  team: string
+  title: string
+  word?: string
+  sources: HighlightSources
+}
+
+/**
+ * The first record of a highlight marked from a file (SPEC §6.1): no status and no `about`, which each app that uses
+ * it answers for itself. Filed in the file's own team, the one place the relay takes it (`restricted: source-readers`).
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
+ */
+export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
+  if (!FILE_ID.test(mark.d)) throw new Error('a highlight is named by a file id')
+  if (!FILE_ID.test(mark.team)) throw new Error('a highlight is filed in a team, named by its id')
+  const title = mark.title.trim()
+  if (!title) throw new Error('a highlight has a title')
+  const word = mark.word?.trim()
+  return {
+    kind: 30852,
+    created_at: Math.floor(createdAtMs / 1000),
+    content: '',
+    tags: [['d', mark.d], ['k', HIGHLIGHT_SOURCE_TYPE], ['h', mark.team], ['set', 'title', title], ...(word ? [['set', 'word', word]] : []), ...highlightSourceTags(mark.sources)],
+  }
+}
+
+/** One field of a highlight changed (SPEC §6.2): its title, its word, `sources` grown, or `deleted`. */
+export interface HighlightChange {
+  address: string
+  d: string
+  team: string
+  field: string
+  value: string
+  prev: string
+  /** People the change tells, never placing them on it: on a `deleted` change, whoever marked it (§11.8). */
+  tell?: readonly string[]
+}
+
+/**
+ * The change to one field of a highlight. A delete names the people it tells: whoever marked it, or for one a run
+ * made, whoever started the run; naming them places them on nothing.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-delete-names-the-people-it-tells-and-places-them-on-nothing.md
+ */
+export function highlightChangeEvent(change: HighlightChange, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
+  if (change.tell?.length && change.field !== 'deleted') throw new Error('only a delete tells people')
+  if (!EVENT_ID.test(change.prev)) throw new Error('a change follows a change, named by its event id')
+  // A key that is not one is refused, never dropped: a delete that names nobody tells nobody.
+  if ((change.tell ?? []).some((p) => !/^[0-9a-f]{64}$/.test(p))) throw new Error('a delete names people by their public key')
+  const tell = [...new Set(change.tell ?? [])]
+  return {
+    kind: 1851,
+    created_at: Math.floor(createdAtMs / 1000),
+    content: '',
+    tags: [
+      ['a', change.address],
+      ['O', change.d],
+      ['K', HIGHLIGHT_SOURCE_TYPE],
+      ['field', change.field],
+      ['value', change.value],
+      ['h', change.team],
+      ['ts', String(createdAtMs)],
+      ['prev', change.prev],
+      ...tell.map((p) => ['p', p]),
+    ],
+  }
+}
+
 /** The read a file makes for the highlights marked from it (TYPES `osnova.highlight`). */
 export function highlightsMarkedFromFilter(fileIds: readonly string[]): {
   kinds: number[]
