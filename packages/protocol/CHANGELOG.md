@@ -4,6 +4,19 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.77.0 — 2026-12-09
+
+**Wire bytes: new, for a highlight that carries a source.** A highlight made
+from a document names where it was marked on its first record (SPEC §6.1,
+§13.6.1): `highlightSourceTags({ file, blocks, quote?, pin })` writes `["o",
+<file d>]`, `["part", <file d>, <block>…]`, the comment's `quote` and `["e",
+<save id>, "", "marked"]`; `highlightSourceOf(root)` reads one back exactly as
+the relay checks it, and `undefined` for anything it would refuse;
+`highlightsMarkedFromFilter(ids)` is a file's read for the highlights marked
+from it. The relay stores the highlight only when everyone who reads it can
+read the file (`restricted: source-readers`) and the pin is one of the file's
+saves (`invalid: bad-source`). Nothing already written changes.
+
 ## 0.76.0 — 2026-12-08
 
 **Wire bytes: unchanged.** The live relay tells the page's open tally (in

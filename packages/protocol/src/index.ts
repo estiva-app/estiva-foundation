@@ -337,6 +337,14 @@ export {
   selectionAnchorTags,
 } from './comment-anchor.js'
 export {
+  HIGHLIGHT_SOURCE_TYPE,
+  MARKED_MARKER,
+  highlightSourceOf,
+  highlightSourceTags,
+  highlightsMarkedFromFilter,
+  type HighlightSource,
+} from './highlight-source.js'
+export {
   type DocumentLineDraw,
   type Embed,
   type EmbedLayout,
