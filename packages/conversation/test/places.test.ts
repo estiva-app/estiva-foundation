@@ -178,6 +178,15 @@ describe('§11.8 a private team’s Everyone topic, listed on its front (PRI-13)
     assert.equal(followingOf(everyone, CAROL, outside).in, false)
   })
 
+  it('takes a level filed on the front when the topic’s own record was not read', () => {
+    const chosen = event({ ...buildLevelChange(CAROL, (T0 + 130) * 1000, { place: EVERYONE, folder: FRONT, level: 'all' }), created_at: T0 + 130 })
+    assert.equal(followingOf(everyone, CAROL, { ...facts, events: [chosen] }).level, 'all')
+  })
+
+  it('a member who turned its default off is not in it, as on the team’s own spaces', () => {
+    assert.equal(followingOf(everyone, BOB, { ...facts, teams: teams({}, [D]) }).in, false)
+  })
+
   it('lists the team’s members on it, as on the team’s own spaces', () => {
     assert.deepEqual(placeListing(everyone, facts).map((l) => l.pubkey).sort(), [ALICE, BOB].sort())
   })

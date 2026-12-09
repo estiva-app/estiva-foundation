@@ -150,8 +150,9 @@ function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?
   // Its author, and the person its author works for: both are in it from its creation (THEJ-2).
   const creator = versions[0]?.pubkey
   if (creator !== undefined && (creator === person || ownerOf?.(creator) === person)) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
-  // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`.
-  const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? place.team) : place.team
+  // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`,
+  // and with no root read, the group whose list holds it: an Everyone topic's home is its team's front (PRI-13).
+  const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? listIdOf(place)) : listIdOf(place)
   for (const change of events) {
     if (change.kind !== KIND_CHANGE || tag(change, 'a') !== place.address || tag(change, 'h') !== folder) continue
     const O = tag(change, 'O')
