@@ -6,6 +6,22 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.58.0 — 2026-12-09
+
+**SPEC: §11.8 *A mention in a file's text*, C28 — naming a person's agent adds
+its person, never the agent** (Miky, 9 Dec, CLAU-7; record
+naming-a-persons-agent-places-its-person):
+
+- `mentionAddsFor(…, { personOf })` and `newlyNamedPeople(saved, editedFrom,
+  personOf)`: each named key stands for a person — itself, an agent's owner,
+  or nobody for an agent with no owner — and "named anew" compares people, so
+  somebody who left stays out when the text swaps their name for their agent's.
+  Naming the writer's own agent adds nobody. Without `personOf`, every key is
+  read as a person, as before.
+- `personOfFrom(profiles)`: that lookup from the profiles a writer holds
+  (`namedProfilesOf`, `parseProfile`). A key whose profile it lacks is read as
+  a person; the relay refuses the Add if it is an agent.
+
 ## 0.57.0 — 2026-12-08
 
 **SPEC: §2.1 — a person's own agent has no entry of its own on the roster.**

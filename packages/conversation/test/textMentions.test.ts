@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
 import { buildMembershipChange, mentionAddsFor, membershipOf, peopleNamedInText } from '../dist/index.js'
+import * as conversation from '../dist/index.js'
 
 const ALICE = 'a'.repeat(64)
 const BOB = 'b'.repeat(64)
@@ -98,6 +99,69 @@ describe('C28 — a mention in a file’s text', () => {
   it('a creation naming Bob adds him; one naming only its writer adds nobody', () => {
     assert.deepEqual(save(ALICE, T0, text(BOB), null).map((e) => e.tags.find((t) => t[0] === 'p')?.[1]), [BOB])
     assert.deepEqual(save(ALICE, T0, text(ALICE), null), [])
+  })
+})
+
+describe('C28 — naming a person’s agent in a file’s text', () => {
+  const BOBS_AGENT = 'd'.repeat(64)
+  const ALICES_AGENT = 'e'.repeat(64)
+  const RELAY_BOT = 'f'.repeat(64)
+  const PROFILES = [
+    { pubkey: BOBS_AGENT, bot: true, owner: BOB },
+    { pubkey: ALICES_AGENT, bot: true, owner: ALICE },
+    { pubkey: RELAY_BOT, bot: true },
+    { pubkey: CAROL },
+  ]
+  // Who each key stands for, as the profiles say; written out here so each case below fails on its own assertion
+  // where the helper ignores it. `personOfFrom` is checked against it at the end.
+  const STANDS: Record<string, string | null> = { [BOBS_AGENT]: BOB, [ALICES_AGENT]: ALICE, [RELAY_BOT]: null }
+  const personOf = (key: string) => (key in STANDS ? STANDS[key] : key)
+  const saveAs = (writer: string, at: number, saved: ReturnType<typeof text>, editedFrom: ReturnType<typeof text> | null) =>
+    mentionAddsFor(writer, at * 1000, { file: ISSUE, folder: FOLDER, saved, editedFrom, personOf }).map((e) => signed(e, at))
+  const added = (events: SignedEvent[]) => events.map((e) => e.tags.find((t) => t[0] === 'p')?.[1])
+
+  it('naming Bob’s agent writes the Add for Bob, and none for the agent', () => {
+    const adds = saveAs(ALICE, T0 + 10, text(BOBS_AGENT), text())
+    assert.deepEqual(added(adds), [BOB])
+    assert.deepEqual(adds[0].tags.find((t) => t[0] === 'field'), ['field', `member:${BOB}`])
+    assert.equal(bobIsMember([root, ...adds]), true)
+    assert.equal(membershipOf(ISSUE, BOBS_AGENT, [root, ...adds]).member, false)
+  })
+
+  it('naming Bob and his agent in one save adds Bob once', () => {
+    assert.deepEqual(added(saveAs(ALICE, T0 + 10, text(BOB, BOBS_AGENT), text())), [BOB])
+  })
+
+  it('naming the writer’s own agent adds nobody', () => {
+    assert.deepEqual(saveAs(ALICE, T0 + 10, text(ALICES_AGENT), text()), [])
+  })
+
+  it('naming an agent whose profile names no person adds nobody', () => {
+    assert.deepEqual(saveAs(ALICE, T0 + 10, text(RELAY_BOT), text()), [])
+  })
+
+  it('Bob leaves; a save that swaps his name for his agent’s writes no Add, and he stays out', () => {
+    const first = saveAs(ALICE, T0 + 10, text(BOB), text())
+    const swapped = saveAs(CAROL, T0 + 30, text(BOBS_AGENT), text(BOB))
+    assert.deepEqual(swapped, [])
+    assert.equal(bobIsMember([root, ...first, leave(BOB, T0 + 20), ...swapped]), false)
+  })
+
+  it('Bob leaves; a save that swaps his agent’s name for his own writes no Add, and he stays out', () => {
+    const first = saveAs(ALICE, T0 + 10, text(BOBS_AGENT), text())
+    const swapped = saveAs(CAROL, T0 + 30, text(BOB), text(BOBS_AGENT))
+    assert.deepEqual(swapped, [])
+    assert.equal(bobIsMember([root, ...first, leave(BOB, T0 + 20), ...swapped]), false)
+  })
+
+  it('a key whose profile the writer does not hold is read as a person', () => {
+    const stranger = '9'.repeat(64)
+    assert.deepEqual(added(saveAs(ALICE, T0 + 10, text(stranger), text())), [stranger])
+  })
+
+  it('personOfFrom reads an agent’s owner from its profile, a bot with none as nobody, anyone else as themselves', () => {
+    const fromProfiles = conversation.personOfFrom(PROFILES)
+    for (const key of [BOBS_AGENT, ALICES_AGENT, RELAY_BOT, CAROL, '9'.repeat(64)]) assert.equal(fromProfiles(key), personOf(key), key)
   })
 })
 
