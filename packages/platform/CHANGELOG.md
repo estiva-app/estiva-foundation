@@ -1,5 +1,11 @@
 # @estiva-app/platform
 
+## 0.27.0 — 2026-12-09
+
+**`LiveClient.watch(filters, listener)`**: hear what matches a filter, stored and live, on the tab's one connection,
+for a read that is not by Folder (589dd295: the highlights marked from a page by `#o`, which may be filed in another
+team, and their changes by `#O`). One REQ per call. Additive; no caller changes.
+
 ## 0.26.0 — 2026-12-08
 
 A page-open timing can say where its wait went (EVE-1; record
