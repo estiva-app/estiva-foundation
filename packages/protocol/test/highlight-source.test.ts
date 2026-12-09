@@ -99,6 +99,10 @@ describe('a page draws the highlights marked from it', () => {
     assert.equal(highlightStanding([true], true), 'kept')
   })
 
+  it('never takes away a highlight it read no passage of: one without sources keeps its own status', () => {
+    assert.equal(highlightStanding([], false), 'standing')
+  })
+
   it('counts a person who added a passage as marking it, and a bot or service key as nobody', () => {
     const BOT = 'b'.repeat(64)
     const PERSON = 'c'.repeat(64)
