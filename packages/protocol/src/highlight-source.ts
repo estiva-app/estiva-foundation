@@ -119,7 +119,10 @@ export function highlightSourceOf(root: { kind: number; tags: string[][] }): Hig
   if (root.kind !== 30852) return undefined
   if (!root.tags.some((t) => t[0] === 'k' && t[1] === HIGHLIGHT_SOURCE_TYPE)) return undefined
   const ids = root.tags.filter((t) => t[0] === 'o').map((t) => t[1])
-  const value = root.tags.find((t) => t[0] === 'set' && t[1] === SOURCES_FIELD)?.[2]
+  // Set once, with `set`: the relay refuses a `field` naming them, or two values.
+  const sets = root.tags.filter((t) => t[0] === 'set' && t[1] === SOURCES_FIELD)
+  if (sets.length !== 1 || root.tags.some((t) => t[0] === 'field' && t[1] === SOURCES_FIELD)) return undefined
+  const value = sets[0][2]
   if (ids.length !== 1 || !FILE_ID.test(ids[0] ?? '') || value === undefined) return undefined
   const passages = passagesOf(value)
   return passages ? { file: ids[0], passages } : undefined

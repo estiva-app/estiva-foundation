@@ -47,6 +47,12 @@ describe('a highlight with several sources', () => {
       'a comment and a part at once': value([{ comment: NOTE, part: ['b1'], pin: SAVE }]),
       'a stranger key': value([{ comment: NOTE, file: PAGE }]),
       'a quote as plain words': value([{ comment: NOTE, quote: 'agreed' }]),
+      'the same block twice': value([{ part: ['b1', 'b1'], pin: SAVE }]),
+      'a run of 65 blocks': value([{ part: Array.from({ length: 65 }, (_, i) => `b${i}`), pin: SAVE }]),
+      // 501 characters outside the BMP: 1,002 UTF-16 units, as the relay counts.
+      'a quote long in UTF-16': value([{ comment: NOTE, quote: { start: '😀'.repeat(501) } }]),
+      'sources as field and value': [['o', PAGE], ['field', 'sources'], ['value', ok[1][2]]],
+      'sources set twice': [...ok, ok[1]],
     }
     for (const [name, tags] of Object.entries(cases)) {
       assert.equal(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), undefined, name)
@@ -58,12 +64,12 @@ describe('a highlight with several sources', () => {
 
   it('refuses to write a passage the relay would refuse', () => {
     const write = (passages: unknown[]) => () => highlightSourceTags({ file: PAGE, passages: passages as never })
-    assert.throws(write([]))
-    assert.throws(write([{ blocks: [], pin: SAVE }]))
-    assert.throws(write([{ blocks: ['b1', 'b1'], pin: SAVE }]))
-    assert.throws(write([{ blocks: ['b1'], pin: 'not-an-id' }]))
-    assert.throws(write([{ comment: 'x' }]))
-    assert.throws(write([{ comment: NOTE, quote: { start: '' } }]))
-    assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, passages: [{ comment: NOTE }] }))
+    assert.throws(write([]), /1 to 50 passages/)
+    assert.throws(write([{ blocks: [], pin: SAVE }]), /valid, distinct ids/)
+    assert.throws(write([{ blocks: ['b1', 'b1'], pin: SAVE }]), /valid, distinct ids/)
+    assert.throws(write([{ blocks: ['b1'], pin: 'not-an-id' }]), /pins a save/)
+    assert.throws(write([{ comment: 'x' }]), /names it by its event id/)
+    assert.throws(write([{ comment: NOTE, quote: { start: '' } }]), /a comment's quote/)
+    assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, passages: [{ comment: NOTE }] }), /by id/)
   })
 })
