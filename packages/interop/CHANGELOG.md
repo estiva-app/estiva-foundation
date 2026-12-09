@@ -6,6 +6,17 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.138.0 — 2026-12-09
+
+**Manifest: how a declaration is read changes back for one slot.** A highlight
+marked from a file shows its "Decided by" again, and is offered the decider
+action again; it still resolves with no `status` and no `about`, and is still
+offered no status action. Who decided is a fact about the words marked, which
+every app reads (record
+every-app-reads-an-items-category-severity-blocker-decider-and-wait-and-each-company-names-their-values),
+and the two-sides record takes away only the status. 0.137.0 hid it without
+that call being made (HIGH-4 /land).
+
 ## 0.137.0 — 2026-12-09
 
 **Manifest: how a declaration is read changes for one case.** A highlight

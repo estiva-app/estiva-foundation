@@ -249,7 +249,7 @@ describe('a highlight marked from a page has no status anywhere it opens', () =>
     assert.equal(found?.actions.find((a) => a.id === 'set-highlight-status'), undefined)
   })
 
-  it('ignores a status, an about and a decider someone wrote on one, and offers no Decided by', async () => {
+  it('ignores a status and an about someone wrote on one, and still shows and offers who decided it', async () => {
     const root = marked()
     const change = event({
       kind: 1851,
@@ -259,8 +259,9 @@ describe('a highlight marked from a page has no status anywhere it opens', () =>
     const found = await resolveForeignObject(MARKED, relay([root, change]))
     assert.equal(found?.slots.status, undefined)
     assert.equal(found?.slots.about, undefined)
-    assert.deepEqual(found?.meta.map((m) => m.label), ['Written by'])
-    assert.equal(found?.actions.find((a) => a.id === 'set-decider'), undefined)
+    // Who decided is a fact about the words marked, read by every app (record every-app-reads-…-decider-…).
+    assert.deepEqual(found?.meta.map((m) => [m.label, m.value]), [['Decided by', QA2], ['Written by', root.pubkey]])
+    assert.ok(found?.actions.find((a) => a.id === 'set-decider'))
   })
 
   it('still shows a Journal entry, which has no sources, at Proposed with its answers', async () => {
