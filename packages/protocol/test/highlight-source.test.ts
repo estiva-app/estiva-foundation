@@ -22,10 +22,10 @@ describe('a highlight source', () => {
       ['quote', 'kind of lost'],
       ['e', SAVE, '', 'marked'],
     ])
-    assert.deepEqual(highlightSourceOf({ tags: [...head, ...tags] }), source)
+    assert.deepEqual(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), source)
     // Whole blocks marked carry no quote.
     const whole = highlightSourceTags({ file: PAGE, blocks: ['b1'], pin: SAVE })
-    assert.deepEqual(highlightSourceOf({ tags: [...head, ...whole] }), { file: PAGE, blocks: ['b1'], pin: SAVE })
+    assert.deepEqual(highlightSourceOf({ kind: 30852, tags: [...head, ...whole] }), { file: PAGE, blocks: ['b1'], pin: SAVE })
   })
 
   it('is read from no stranger tags the relay would refuse, and from no other type', () => {
@@ -42,9 +42,11 @@ describe('a highlight source', () => {
       'two quotes': [...ok, ['quote', 'a'], ['quote', 'b']],
     }
     for (const [name, tags] of Object.entries(cases)) {
-      assert.equal(highlightSourceOf({ tags: [...head, ...tags] }), undefined, name)
+      assert.equal(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), undefined, name)
     }
-    assert.equal(highlightSourceOf({ tags: [head[0], ['k', 'osnova.issue'], head[2], ...ok] }), undefined)
+    assert.equal(highlightSourceOf({ kind: 30852, tags: [head[0], ['k', 'osnova.issue'], head[2], ...ok] }), undefined)
+    // A page that names the type: the relay never checked its source.
+    assert.equal(highlightSourceOf({ kind: 30842, tags: [...head, ...ok] }), undefined)
   })
 
   it('refuses to write a source the relay would refuse', () => {

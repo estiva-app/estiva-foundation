@@ -53,10 +53,12 @@ export function highlightSourceTags(source: HighlightSource): string[][] {
 
 /**
  * The source a highlight's first record carries, read as the relay checks it;
- * `undefined` for one with none, of another type, or malformed (two parts, an
- * `o` that is not the part's id, two quotes, no single marked pin).
+ * `undefined` for one with none, of another type or kind (the relay checks a
+ * source only on a `kind:30852`), or malformed (two parts, an `o` that is not
+ * the part's id, two quotes, no single marked pin).
  */
-export function highlightSourceOf(root: { tags: string[][] }): HighlightSource | undefined {
+export function highlightSourceOf(root: { kind: number; tags: string[][] }): HighlightSource | undefined {
+  if (root.kind !== 30852) return undefined
   const named = (name: string) => root.tags.filter((t) => t[0] === name)
   if (!named('k').some((t) => t[1] === HIGHLIGHT_SOURCE_TYPE)) return undefined
   const parts = named(PART_TAG)
