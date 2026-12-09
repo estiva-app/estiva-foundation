@@ -1,60 +1,69 @@
-/**
- * A highlight's source on its first record — SPEC §6.1, §13.6.1; TYPES `osnova.highlight`.
- * What goes on the wire, and what a reader takes back from a stranger's tags,
- * read as the relay checks them.
- */
+// A highlight's sources on the wire (SPEC §6.1, TYPES `osnova.highlight`):
+// what an app writes is what the relay accepts and every reader reads back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { highlightSourceOf, highlightSourceTags } from '../dist/index.js'
+import { highlightSourceOf, highlightSourceTags, passagesOf, withPassage } from '../dist/index.js'
 
-const PAGE = '43141b84-9a55-46f6-b85c-33d18d8a7c4b'
-const OTHER = 'd2c1dda2-7d48-4c6e-a465-d3d9ab139c67'
+const PAGE = 'a78e60b1-0000-4000-8000-000000000002'
 const SAVE = '63b4ae0c5ac75a748c4602727a01e468b6abfa84dfddd1535b58ec20dc682dda'
-const head = [['d', '7d42e43d-0000-4000-8000-000000000001'], ['k', 'osnova.highlight'], ['h', 'a78e60b1-a41f-48c9-bcb0-6ceacdee8c69']]
+const NOTE = '1111ae0c5ac75a748c4602727a01e468b6abfa84dfddd1535b58ec20dc682dda'
+const head = [['d', 'a78e60b1-0000-4000-8000-000000000001'], ['k', 'osnova.highlight'], ['h', 'a78e60b1-0000-4000-8000-0000000000ff']]
 
-describe('a highlight source', () => {
-  it('goes on the wire as o, part, quote and the marked save, and reads back the same', () => {
-    const source = { file: PAGE, blocks: ['b1', 'b2'], quote: { start: 'kind of lost' }, pin: SAVE }
-    const tags = highlightSourceTags(source)
+describe('a highlight with several sources', () => {
+  it('goes on the wire as its file in o and its passages in one sources value, and reads back the same', () => {
+    const sources = {
+      file: PAGE,
+      passages: [
+        { blocks: ['b1', 'b2'], pin: SAVE, quote: { start: 'kind of lost', end: 'conversation' } },
+        { comment: NOTE, quote: { start: 'agreed' } },
+      ],
+    }
+    const tags = highlightSourceTags(sources)
     assert.deepEqual(tags, [
       ['o', PAGE],
-      ['part', PAGE, 'b1', 'b2'],
-      ['quote', 'kind of lost'],
-      ['e', SAVE, '', 'marked'],
+      ['set', 'sources', JSON.stringify([
+        { part: ['b1', 'b2'], pin: SAVE, quote: { start: 'kind of lost', end: 'conversation' } },
+        { comment: NOTE, quote: { start: 'agreed' } },
+      ])],
     ])
-    assert.deepEqual(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), source)
-    // Whole blocks marked carry no quote.
-    const whole = highlightSourceTags({ file: PAGE, blocks: ['b1'], pin: SAVE })
-    assert.deepEqual(highlightSourceOf({ kind: 30852, tags: [...head, ...whole] }), { file: PAGE, blocks: ['b1'], pin: SAVE })
+    assert.deepEqual(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), sources)
   })
 
-  it('is read from no stranger tags the relay would refuse, and from no other type', () => {
-    const ok = highlightSourceTags({ file: PAGE, blocks: ['b1'], pin: SAVE })
-    const without = (name: string) => ok.filter((t) => t[0] !== name)
+  it('adds a passage by writing the whole list again with it at the end', () => {
+    const first = [{ blocks: ['b1'], pin: SAVE }]
+    assert.deepEqual(passagesOf(withPassage(first, { comment: NOTE })), [...first, { comment: NOTE }])
+  })
+
+  it('is read from no value the relay would refuse, and from no other type or kind', () => {
+    const ok = highlightSourceTags({ file: PAGE, passages: [{ blocks: ['b1'], pin: SAVE }] })
+    const value = (v: unknown) => [['o', PAGE], ['set', 'sources', JSON.stringify(v)]]
     const cases: Record<string, string[][]> = {
-      'no o': without('o'),
-      'o elsewhere': [['o', OTHER], ...without('o')],
-      'two o': [['o', OTHER], ...ok],
-      'two parts': [...ok, ['part', PAGE, 'b2']],
-      'an address in part': [['o', PAGE], ['part', `30842:${'ab'.repeat(32)}:${PAGE}`, 'b1'], ['e', SAVE, '', 'marked']],
-      'no pin': without('e'),
-      'an e without its marker': [...without('e'), ['e', SAVE]],
-      'two quotes': [...ok, ['quote', 'a'], ['quote', 'b']],
+      'no o': ok.filter((t) => t[0] !== 'o'),
+      'two o': [['o', PAGE], ...ok],
+      'not JSON': [['o', PAGE], ['set', 'sources', 'b1']],
+      'no passages': value([]),
+      'a part with no pin': value([{ part: ['b1'] }]),
+      'a block id no reader keeps': value([{ part: ['x y'], pin: SAVE }]),
+      'a comment and a part at once': value([{ comment: NOTE, part: ['b1'], pin: SAVE }]),
+      'a stranger key': value([{ comment: NOTE, file: PAGE }]),
+      'a quote as plain words': value([{ comment: NOTE, quote: 'agreed' }]),
     }
     for (const [name, tags] of Object.entries(cases)) {
       assert.equal(highlightSourceOf({ kind: 30852, tags: [...head, ...tags] }), undefined, name)
     }
     assert.equal(highlightSourceOf({ kind: 30852, tags: [head[0], ['k', 'osnova.issue'], head[2], ...ok] }), undefined)
-    // A page that names the type: the relay never checked its source.
+    // A page that names the type: the relay never checked its sources.
     assert.equal(highlightSourceOf({ kind: 30842, tags: [...head, ...ok] }), undefined)
   })
 
-  it('refuses to write a source the relay would refuse', () => {
-    assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, blocks: ['b1'], pin: SAVE }))
-    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: [], pin: SAVE }))
-    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1'], pin: 'not-an-id' }))
-    // A run a reader would read otherwise: a duplicate, or an id no reader keeps.
-    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1', 'b1'], pin: SAVE }))
-    assert.throws(() => highlightSourceTags({ file: PAGE, blocks: ['b1', 'x y'], pin: SAVE }))
+  it('refuses to write a passage the relay would refuse', () => {
+    const write = (passages: unknown[]) => () => highlightSourceTags({ file: PAGE, passages: passages as never })
+    assert.throws(write([]))
+    assert.throws(write([{ blocks: [], pin: SAVE }]))
+    assert.throws(write([{ blocks: ['b1', 'b1'], pin: SAVE }]))
+    assert.throws(write([{ blocks: ['b1'], pin: 'not-an-id' }]))
+    assert.throws(write([{ comment: 'x' }]))
+    assert.throws(write([{ comment: NOTE, quote: { start: '' } }]))
+    assert.throws(() => highlightSourceTags({ file: `30842:${'ab'.repeat(32)}:${PAGE}`, passages: [{ comment: NOTE }] }))
   })
 })

@@ -338,11 +338,16 @@ export {
 } from './comment-anchor.js'
 export {
   HIGHLIGHT_SOURCE_TYPE,
-  MARKED_MARKER,
+  MAX_PASSAGES,
+  SOURCES_FIELD,
   highlightSourceOf,
   highlightSourceTags,
   highlightsMarkedFromFilter,
-  type HighlightSource,
+  passagesOf,
+  sourcesValue,
+  withPassage,
+  type HighlightSources,
+  type Passage,
 } from './highlight-source.js'
 export {
   type DocumentLineDraw,
