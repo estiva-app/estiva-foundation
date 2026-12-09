@@ -13,7 +13,7 @@
  * | its author works for `P` | the root, by an agent whose profile names `P` as its owner (§6.5); ordered as the creation, and only the creation: nothing the agent writes later brings back an owner who left |
  * | took part | a message in the stream, by `P` |
  * | was mentioned | a message in the stream whose content names `P` (`nostr:npub…`) |
- * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`), with a non-empty `value`, carrying `["p", P]` |
+ * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`) and not `deleted`, with a non-empty `value`, carrying `["p", P]` |
  * | was added, or joined | a `kind:1851` setting `member:<P>` to `true`, by anyone |
  *
  * A **leave** is a `member:<P>` = `false` signed by `P`; one signed by anybody
@@ -176,6 +176,9 @@ function stepsOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map
     // A level (`follow:<P>`) is read by the places fold, not here. A change with an empty
     // value takes someone off (an unassign) and places nobody, whatever `p` it carries.
     if (isMembershipField(field) || !value) continue
+    // A delete names the people it tells and places them on nothing (§11.8): its `p` is a line for them, never a join.
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-delete-names-the-people-it-tells-and-places-them-on-nothing.md
+    if (field === 'deleted') continue
     addNamed(change)
   }
   return steps

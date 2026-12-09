@@ -102,6 +102,12 @@ describe('C17 — membership fold', () => {
     assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, 'assignee', '', [['p', BOB]])]).member, false)
   })
 
+  it('a delete naming someone tells them and places them on nothing: one who left stays out (HIGH-4)', () => {
+    assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, 'deleted', 'true', [['p', BOB]])]).member, false)
+    const left = [change(BOB, T0 + 10, `member:${BOB}`, 'true'), change(BOB, T0 + 20, `member:${BOB}`, 'false'), change(ALICE, T0 + 30, 'deleted', 'true', [['p', BOB]])]
+    assert.equal(membershipOf(ISSUE, BOB, left).member, false)
+  })
+
   it('orders by trusted ts inside one second', () => {
     const at = T0 + 500
     const join = event({ ...buildMembershipChange(BOB, at * 1000 + 100, { file: ISSUE, folder: FOLDER, person: BOB, member: true }), created_at: at })
