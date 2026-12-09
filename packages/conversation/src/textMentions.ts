@@ -95,9 +95,42 @@ export function peopleNamedInText(text: FileText): Set<string> {
  * names them. `editedFrom` is `null` for a creation, which is edited from
  * nothing.
  */
-export function newlyNamedPeople(saved: FileText, editedFrom: FileText | null): string[] {
-  const before = editedFrom ? peopleNamedInText(editedFrom) : new Set<string>()
-  return [...peopleNamedInText(saved)].filter((person) => !before.has(person))
+export function newlyNamedPeople(saved: FileText, editedFrom: FileText | null, personOf: PersonOf = (key) => key): string[] {
+  const persons = (text: FileText) => {
+    const out = new Set<string>()
+    for (const key of peopleNamedInText(text)) {
+      const person = personOf(key)
+      if (person) out.add(person)
+    }
+    return out
+  }
+  const before = editedFrom ? persons(editedFrom) : new Set<string>()
+  return [...persons(saved)].filter((person) => !before.has(person))
+}
+
+/**
+ * Who a key named in a file's text stands for (§11.8): a person stands for
+ * themselves, a person's own agent for its person, and a key that is nobody's
+ * — an agent whose profile names no person, such as the relay's own — for
+ * nobody (`null`).
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/naming-a-persons-agent-places-its-person.md
+ */
+export type PersonOf = (key: string) => string | null
+
+/**
+ * {@link PersonOf} from profiles as `namedProfilesOf` or protocol's
+ * `parseProfile` read them: every agent with a verified owner stands for that
+ * owner, a `bot` with none for nobody. A key whose profile the writer does not
+ * hold is read as a person; the relay refuses the Add if it is an agent.
+ */
+export function personOfFrom(profiles: Iterable<{ pubkey: string; bot?: boolean; owner?: string }>): PersonOf {
+  const stands = new Map<string, string | null>()
+  for (const p of profiles) {
+    if (p.owner && p.owner !== p.pubkey) stands.set(p.pubkey, p.owner)
+    else if (p.bot) stands.set(p.pubkey, null)
+  }
+  return (key) => (stands.has(key) ? (stands.get(key) as string | null) : key)
 }
 
 /**
@@ -107,6 +140,11 @@ export function newlyNamedPeople(saved: FileText, editedFrom: FileText | null): 
  * {@link MAX_MENTIONED_PEOPLE}. None for the writer, whose own Add would be a
  * Join, and none when nobody is named anew — a typo fix writes nothing.
  *
+ * Naming a person's agent adds its person and never the agent, and "anew" is
+ * by person, so somebody who left stays out when the text swaps their name for
+ * their agent's ({@link PersonOf}). Naming the writer's own agent adds nobody.
+ * Without `personOf` every key is read as a person.
+ *
  * The save itself carries no `p` for these people (§13.1). Publish each Add
  * with the save; an Add the relay refuses is the person not being told, and is
  * surfaced like any failed write (C9).
@@ -114,9 +152,16 @@ export function newlyNamedPeople(saved: FileText, editedFrom: FileText | null): 
 export function mentionAddsFor(
   writer: string,
   createdAtMs: number,
-  args: { file: string; folder: string; saved: FileText; editedFrom: FileText | null; /** A named-type file's type, the `k` of its first record (§6.2). */ type?: string },
+  args: {
+    file: string
+    folder: string
+    saved: FileText
+    editedFrom: FileText | null
+    /** A named-type file's type, the `k` of its first record (§6.2). */ type?: string
+    /** Who each named key stands for; {@link personOfFrom} over the profiles the writer holds. */ personOf?: PersonOf
+  },
 ): UnsignedEvent[] {
-  return newlyNamedPeople(args.saved, args.editedFrom)
+  return newlyNamedPeople(args.saved, args.editedFrom, args.personOf)
     .filter((person) => person !== writer)
     .slice(0, MAX_MENTIONED_PEOPLE)
     .map((person) => buildMembershipChange(writer, createdAtMs, { file: args.file, folder: args.folder, person, member: true, ...(args.type !== undefined ? { type: args.type } : {}) }))

@@ -302,7 +302,7 @@ export {
   type MembershipRead,
 } from './streamUnread.js'
 
-export { peopleNamedInText, newlyNamedPeople, mentionAddsFor, type FileText } from './textMentions.js'
+export { peopleNamedInText, newlyNamedPeople, mentionAddsFor, personOfFrom, type PersonOf, type FileText } from './textMentions.js'
 
 export { KIND_MEMBERSHIP_LIST, namedProfilesOf, ownAgentsOf, ownersOf, ownerOfAgents, type OwnerOf, rosterOf, byName, mentionablePeople, withAgentsOf, type NamedProfile } from './people.js'
 

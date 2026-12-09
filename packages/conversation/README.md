@@ -45,7 +45,7 @@ pass, the clock is a `createdAtMs` you pass, and drafts take their storage.
 | places and following | §11.8 *Places and following* | `followingOf`, `placeKindOf`, `placeFilters`, `unreadOnPlace`, `isUnreadOnPlace`, `buildLevelChange`, `parseTeamsBlob`, `serializeTeamsBlob`, `buildTeamsEvent`, `teamsFilter` |
 | read state | §11.1–§11.6 | `channelContext`, `fileContext`, `threadContext`, `loadSlotIdentity`, `advanceContexts`, `fetchReadState`, `publishReadState`, `createReadStateQueue`, `watchDwell`, `mergeSlots`, `effectiveReadAt`, `THREAD_RULE_FROM`, `REPLY_FLOOR_CONTEXT`, `capReadStateContexts`, `reactionsContext`, `REACTIONS_FLOOR_CONTEXT`, `reactionsSeenOf`, `isCarriedContextId` |
 | unread | §11.3, §11.8 | `unreadIn`, `isUnread` |
-| a mention in a file's text | §11.8, §13.1 | `mentionAddsFor`, `newlyNamedPeople`, `peopleNamedInText` |
+| a mention in a file's text | §11.8, §13.1 | `mentionAddsFor`, `newlyNamedPeople`, `peopleNamedInText`, `personOfFrom` |
 
 Chat, an edit, a reaction and a deletion are built with
 `@estiva-app/protocol`'s `buildMessage`, `buildEdit`, `buildReaction` and
