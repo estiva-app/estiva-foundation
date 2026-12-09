@@ -93,7 +93,9 @@ export function peopleNamedInText(text: FileText): Set<string> {
 /**
  * The people `saved` names and `editedFrom` did not, in the order `saved`
  * names them. `editedFrom` is `null` for a creation, which is edited from
- * nothing.
+ * nothing. Each named key is read through `personOf` first, so the answer is
+ * people, not keys: an agent's key gives its person, and a person named in
+ * either version by their own key or their agent's counts as named there.
  */
 export function newlyNamedPeople(saved: FileText, editedFrom: FileText | null, personOf: PersonOf = (key) => key): string[] {
   const persons = (text: FileText) => {
