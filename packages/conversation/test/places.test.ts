@@ -157,6 +157,48 @@ describe('§11.8 ways in — a level, an Add, the author', () => {
   })
 })
 
+describe('§11.8 a private team’s Everyone topic, listed on its front (PRI-13)', () => {
+  const FRONT = '3f1c9a2e-7b4d-4e8f-9a6b-1c2d3e4f5a6b'
+  const EVERYONE = `30840:${ALICE}:${D}`
+  const frontRoot = () => event({ kind: 30840, pubkey: ALICE, created_at: T0, tags: [['d', D], ['h', FRONT]] })
+  const frontMark = (at: number) => event({ kind: 1852, pubkey: ALICE, created_at: at, tags: [['h', FRONT], ['op', 'add'], ['a', EVERYONE, '', 'space']] })
+  const frontList = (at: number) => event({ kind: 30890, pubkey: RELAY, created_at: at, tags: [['d', FRONT], ['a', EVERYONE, '', 'space']] })
+  const insideList = (at: number) => event({ kind: 30890, pubkey: RELAY, created_at: at, tags: [['d', TEAM]] })
+  const facts = { events: [frontRoot()], roster: [roster(T0 + 60, ALICE, BOB), joinTeam(BOB, T0 + 50)], listing: [insideList(T0 + 90), frontMark(T0 + 100), frontList(T0 + 200)] }
+  const everyone = { address: EVERYONE, team: TEAM, front: FRONT }
+
+  it('reaches a member of the team at Important from the later of their join and the front’s mark (not its list’s last rewrite), as the team’s own spaces do', () => {
+    const f = followingOf(everyone, BOB, facts)
+    assert.deepEqual({ kind: f.kind, ways: f.ways, ...brief(f) }, { kind: 'space', ways: ['team'], in: true, level: 'important', since: T0 + 100 })
+  })
+
+  it('reaches someone outside who follows the team, and nobody outside who does not (Miky, 9 Dec 2026)', () => {
+    const outside = { ...facts, roster: [roster(T0 + 60, ALICE)] }
+    assert.deepEqual(brief(followingOf(everyone, CAROL, { ...outside, teams: teams({ [TEAM]: (T0 + 120) * 1000 }) })), { in: true, level: 'important', since: T0 + 120 })
+    assert.equal(followingOf(everyone, CAROL, outside).in, false)
+  })
+
+  it('takes a level filed on the front when the topic’s own record was not read', () => {
+    const chosen = event({ ...buildLevelChange(CAROL, (T0 + 130) * 1000, { place: EVERYONE, folder: FRONT, level: 'all' }), created_at: T0 + 130 })
+    assert.equal(followingOf(everyone, CAROL, { ...facts, events: [chosen] }).level, 'all')
+  })
+
+  it('a member who turned its default off is not in it, as on the team’s own spaces', () => {
+    assert.equal(followingOf(everyone, BOB, { ...facts, teams: teams({}, [D]) }).in, false)
+  })
+
+  it('lists the team’s members on it, as on the team’s own spaces', () => {
+    assert.deepEqual(placeListing(everyone, facts).map((l) => l.pubkey).sort(), [ALICE, BOB].sort())
+  })
+
+  it('reads the front’s list and the team’s roster', () => {
+    const filters = placeFilters(everyone, BOB, []) as { kinds: number[]; '#d'?: string[]; '#h'?: string[] }[]
+    assert.deepEqual(filters.find((f) => f.kinds.includes(30890))?.['#d'], [FRONT])
+    assert.deepEqual(filters.find((f) => f.kinds.includes(39002))?.['#d'], [TEAM])
+    assert.deepEqual(filters.find((f) => f.kinds.includes(9021))?.['#h'], [TEAM])
+  })
+})
+
 describe('§11.8 ways in — a team default', () => {
   const spaceListing = [markSpace(T0 + 100), teamList(T0 + 100)]
 

@@ -85,7 +85,17 @@ export interface Place {
   address: string
   /** The uuid of the team the place is in: the one whose list names the topic, or the team itself for its chat. */
   team: string
+  /**
+   * A private team's front (§3), when the place is listed there: an Everyone topic. The front's
+   * list then says whether it is a space and since when, and the team's members and followers
+   * are reached by its default as on the team's own spaces (PRI-13; Miky, 9 Dec 2026). `team`
+   * stays the team, never the front, which has no members of its own.
+   */
+  front?: string
 }
+
+/** The group whose list holds the place: a private team's front for a place listed there, else the team. */
+const listIdOf = (place: Place): string => place.front ?? place.team
 
 /** What the caller read for one place, with {@link placeFilters}. */
 export interface PlaceFacts {
@@ -140,8 +150,9 @@ function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?
   // Its author, and the person its author works for: both are in it from its creation (THEJ-2).
   const creator = versions[0]?.pubkey
   if (creator !== undefined && (creator === person || ownerOf?.(creator) === person)) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
-  // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`.
-  const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? place.team) : place.team
+  // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`,
+  // and with no root read, the group whose list holds it: an Everyone topic's home is its team's front (PRI-13).
+  const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? listIdOf(place)) : listIdOf(place)
   for (const change of events) {
     if (change.kind !== KIND_CHANGE || tag(change, 'a') !== place.address || tag(change, 'h') !== folder) continue
     const O = tag(change, 'O')
@@ -188,7 +199,7 @@ function markOf(event: Event, address: string): 'space' | 'plain' | undefined {
 
 /** Whether the team's current list marks the place one of its spaces (§3.3). A list naming it without the role too keeps it plain. */
 function isSpace(place: Place, listing: readonly Event[]): boolean {
-  const state = latest(listing.filter((e) => e.kind === KIND_FOLDER_STATE && tag(e, 'd') === place.team))
+  const state = latest(listing.filter((e) => e.kind === KIND_FOLDER_STATE && tag(e, 'd') === listIdOf(place)))
   return !!state && markOf(state, place.address) === 'space'
 }
 
@@ -207,14 +218,15 @@ export function placeKindOf(place: Place, listing: readonly Event[] = []): Place
  */
 function spaceStartOf(place: Place, listing: readonly Event[]): number | undefined {
   let start: number | undefined
+  const list = listIdOf(place)
   const commands = listing.filter((e) => e.kind === KIND_FOLDER_COMMAND).sort(byOrder)
   for (const command of commands) {
     const op = tag(command, 'op')
-    const into = tag(command, 'h') === place.team
+    const into = tag(command, 'h') === list
     const mark = markOf(command, place.address)
     if (!into) {
       // A move out of the team takes the mark with it.
-      if (op === 'move' && tag(command, 'from') === place.team && mark) start = undefined
+      if (op === 'move' && tag(command, 'from') === list && mark) start = undefined
       continue
     }
     if (op === 'remove' && mark) start = undefined
@@ -225,7 +237,7 @@ function spaceStartOf(place: Place, listing: readonly Event[]): number | undefin
     }
   }
   if (start !== undefined) return start
-  return latest(listing.filter((e) => e.kind === KIND_FOLDER_STATE && tag(e, 'd') === place.team))?.created_at
+  return latest(listing.filter((e) => e.kind === KIND_FOLDER_STATE && tag(e, 'd') === list))?.created_at
 }
 
 /** Whether the team's current roster lists the person. */
@@ -558,6 +570,7 @@ export function placeFilters(place: Place, person: string, people: readonly stri
   if (!PUBKEY.test(person)) throw new Error(`not a lowercase hex pubkey: ${JSON.stringify(person)}`)
   if (!FILE_ADDRESS.test(place.address)) throw new Error(`not a place address: ${JSON.stringify(place.address)}`)
   if (!FOLDER_ID.test(place.team)) throw new Error(`not a team id (lowercase UUID v4): ${JSON.stringify(place.team)}`)
+  if (place.front !== undefined && !FOLDER_ID.test(place.front)) throw new Error(`not a front id (lowercase UUID v4): ${JSON.stringify(place.front)}`)
   const [kind, author, d] = [Number(place.address.split(':')[0]), place.address.split(':')[1], dOf(place.address)]
   const id = fileIdOf(place.address)
   // A key that does not read as one (another form, a typo) names nobody.
@@ -571,7 +584,8 @@ export function placeFilters(place: Place, person: string, people: readonly stri
     ...(kind === KIND_TEAM
       ? []
       : [
-          { kinds: [KIND_FOLDER_STATE], '#d': [place.team] },
+          // A private team's front holds the list that names an Everyone topic; the roster above stays the team's.
+          { kinds: [KIND_FOLDER_STATE], '#d': [listIdOf(place)] },
           { kinds: [KIND_FOLDER_COMMAND], '#a': [place.address] },
           ...(id !== undefined ? [{ kinds: [KIND_FOLDER_COMMAND], '#o': [id] }] : []),
         ]),

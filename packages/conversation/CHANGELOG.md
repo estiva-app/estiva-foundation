@@ -6,6 +6,19 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.60.0 — 2026-12-09
+
+**SPEC: §11.8, a changed reading, nothing written differently.** A `Place`
+takes an optional `front`: a private team's front, when the place is listed
+there (an Everyone topic, SPEC §3). The front's list then says whether it is a
+space and since when, and `placeFilters` reads that list; the roster stays the
+team's. So a team's members, and someone outside who follows it, are in its
+Everyone topics by the team's default as in its own spaces, and
+`placeListing` names its members there (PRI-13; Miky, 9 Dec 2026: "Yes,
+followers too"). Before, an Everyone topic read as a topic the team leads when
+the caller passed the team, and reached nobody when it passed the front. A
+caller that passes no `front` reads exactly as before.
+
 ## 0.59.0 — 2026-12-09
 
 **SPEC: §11.8, a changed reading.** A `deleted` change places nobody, whatever
