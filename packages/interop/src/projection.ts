@@ -1132,7 +1132,7 @@ function resolveActions(
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
     // Marked from a file: no status to answer where it is read (SPEC §6.1, the two-sides record).
-    if (action === HIGHLIGHT_STATUS_ACTION && markedFromAFile(folded)) continue
+    if ((action === HIGHLIGHT_STATUS_ACTION || action === HIGHLIGHT_DECIDER_ACTION) && markedFromAFile(folded)) continue
     if (action === HIGHLIGHT_DECIDER_ACTION && !HIGHLIGHT_DECIDER_WORDS.has(word)) continue
     /*
       Three shapes now, where there were two.
@@ -3664,10 +3664,11 @@ function resolveSlot(
   manifest: Manifest,
   name?: string,
 ): ResolvedSlot | null {
-  // A highlight marked from a file carries no status and no `about`: a reader ignores either change on one and never
-  // shows it as Proposed (SPEC §6.1). Each app that uses it answers for itself.
+  // A highlight marked from a file carries no status, no `about` and no decider: a reader ignores those changes on one
+  // and never shows it as Proposed (SPEC §6.1). Each app that uses it answers for itself; where it is made, people steer
+  // it by editing, commenting or deleting.
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
-  if ((name === STATUS_SLOT || name === 'about') && manifest.projections === HIGHLIGHT_MANIFEST.projections && markedFromAFile(folded)) return null
+  if ((name === STATUS_SLOT || name === 'about' || spec.fold === 'decider') && manifest.projections === HIGHLIGHT_MANIFEST.projections && markedFromAFile(folded)) return null
   const source = rawSlotValue(spec, root, folded, name === BODY_SLOT)
 
   if (source === undefined || source.value === '') return null

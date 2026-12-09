@@ -10,8 +10,8 @@ manifests already published still mean what they meant.
 
 **Manifest: how a declaration is read changes for one case.** A highlight
 marked from a file (its `sources` field holds a passage) resolves with no
-`status` and no `about` slot, whatever changes say, and is offered no status
-action: it is never shown as Proposed and never offers Accept (SPEC §6.1;
+`status`, no `about` and no "Decided by" slot, whatever changes say, and is offered no status
+or decider action: it is never shown as Proposed and never offers Accept (SPEC §6.1;
 record a-highlight-is-made-on-one-side-and-used-on-the-other; HIGH-4). A
 Journal entry, which has no sources, reads as before. `sources` is now read as
 a highlight's first value beside its title and word.

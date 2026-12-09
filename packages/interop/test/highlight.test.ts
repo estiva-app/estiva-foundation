@@ -249,16 +249,18 @@ describe('a highlight marked from a page has no status anywhere it opens', () =>
     assert.equal(found?.actions.find((a) => a.id === 'set-highlight-status'), undefined)
   })
 
-  it('ignores a status and an about someone wrote on one', async () => {
+  it('ignores a status, an about and a decider someone wrote on one, and offers no Decided by', async () => {
     const root = marked()
     const change = event({
       kind: 1851,
       pubkey: QA2,
-      tags: [['a', MARKED], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'status', 'accepted', root.id], ['set', 'about', PROJECT_ID, root.id], ['stage', 'status', 'accepted']],
+      tags: [['a', MARKED], ['O', ENTRY_ID], ['K', 'osnova.highlight'], ['h', TEAM], ['set', 'status', 'accepted', root.id], ['set', 'about', PROJECT_ID, root.id], ['set', 'decider', QA2, root.id], ['stage', 'status', 'accepted']],
     })
     const found = await resolveForeignObject(MARKED, relay([root, change]))
     assert.equal(found?.slots.status, undefined)
     assert.equal(found?.slots.about, undefined)
+    assert.deepEqual(found?.meta.map((m) => m.label), ['Written by'])
+    assert.equal(found?.actions.find((a) => a.id === 'set-decider'), undefined)
   })
 
   it('still shows a Journal entry, which has no sources, at Proposed with its answers', async () => {
