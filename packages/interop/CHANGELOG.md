@@ -6,6 +6,19 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.140.0 — 2026-12-10
+
+**Manifest: what a manifest may declare is unchanged; the built-in reading of
+`osnova.highlight` is now named `Signal`, its noun is `signal`, and its
+`comment` and `set-highlight-status` descriptions say signal.** What every app
+called a highlight is called a signal (record
+what-every-app-called-a-highlight-is-called-a-signal). A row, a `[` or ⌘K
+caption and a Desk line for one with no word, or a word the reader does not
+know, now read "Signal" where they read "Highlight". Its words ("decision",
+"to-do") are unchanged. Nothing on the wire changes: the type stays
+`osnova.highlight`, the built-in's address stays `spec:6.1/osnova.highlight`,
+the action ids stay, and the reference type `[` gives it stays `highlight`.
+
 ## 0.139.0 — 2026-12-10
 
 **Manifest: nothing changes.** `[` and ⌘K offer a highlight (kind 30852 —
