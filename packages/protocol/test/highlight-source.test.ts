@@ -141,6 +141,8 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
     assert.deepEqual(e.tags.at(-1), ['p', MARKER])
     assert.equal(e.tags.filter((t) => t[0] === 'p').length, 1)
     assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: 'Katerina' }, 0), /public key/)
+    assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: MARKER + 'ab' }, 0), /public key/)
+    assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: 'B'.repeat(64) }, 0), /public key/)
     const own = markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] } }, 0)
     assert.ok(!own.tags.some((t) => t[0] === 'p'))
   })
