@@ -263,4 +263,4 @@ Your freshness states and their copy are product voice and stay in your app.
 
 ## License
 
-MIT
+Apache-2.0
