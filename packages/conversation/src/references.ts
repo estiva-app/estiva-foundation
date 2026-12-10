@@ -28,7 +28,7 @@ import { messageReference } from './compose.js'
 import { messageWords, openingWords, type OpeningWordsOptions } from './openingWords.js'
 
 /** What a reference names, as the row's type word says it (label objects by type, not app). */
-export type ReferenceType = 'message' | 'issue' | 'project' | 'topic' | 'document'
+export type ReferenceType = 'message' | 'issue' | 'project' | 'topic' | 'document' | 'highlight'
 
 /** Something `[` can offer. */
 export interface ReferenceCandidate {

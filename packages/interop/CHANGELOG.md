@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.139.0 — 2026-12-10
+
+**Manifest: nothing changes.** `[` and ⌘K offer a highlight (kind 30852 —
+a Decision, a To-do, a passage marked in a page) as a file of type
+`highlight`, its row captioned with its word ("Decision", "To-do"), when the
+app's `byFields` names kind 30852: only the relay's search of current fields
+finds one, since that kind holds every named type and the relay indexes only
+highlights. The title search never asks for kind 30852 (HIGH-4, Miky
+2026-12-10). Needs `@estiva-app/conversation` 0.61.0 for the new type.
+
 ## 0.138.0 — 2026-12-09
 
 **Manifest: how a declaration is read changes back for one slot.** A highlight
