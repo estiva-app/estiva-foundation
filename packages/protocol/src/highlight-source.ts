@@ -188,12 +188,19 @@ export interface MarkHighlight {
   title: string
   word?: string
   sources: HighlightSources
+  /**
+   * Whose file an agent's mark is on, when that is not the agent's own person (SPEC §6.1): whoever made the file, or
+   * the person the agent that made it works for. It tells them and places them on nothing (§11.8). A person's own
+   * mark, and a run the file's maker started, name nobody: leave it out.
+   */
+  tell?: string
 }
 
 /**
  * The first record of a highlight marked from a file (SPEC §6.1): no status and no `about`, which each app that uses
  * it answers for itself. Filed in the file's own team, the one place the relay takes it (`restricted: source-readers`).
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-mark-on-a-page-someone-else-made-names-them-and-places-them-on-nothing.md
  */
 export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
   if (!FILE_ID.test(mark.d)) throw new Error('a highlight is named by a file id')
@@ -201,11 +208,15 @@ export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { 
   const title = mark.title.trim()
   if (!title) throw new Error('a highlight has a title')
   const word = mark.word?.trim()
+  if (mark.tell !== undefined && !/^[0-9a-f]{64}$/.test(mark.tell)) throw new Error('a mark names whose file it is by their public key')
   return {
     kind: 30852,
     created_at: Math.floor(createdAtMs / 1000),
     content: '',
-    tags: [['d', mark.d], ['k', HIGHLIGHT_SOURCE_TYPE], ['h', mark.team], ['set', 'title', title], ...(word ? [['set', 'word', word]] : []), ...highlightSourceTags(mark.sources)],
+    tags: [
+      ['d', mark.d], ['k', HIGHLIGHT_SOURCE_TYPE], ['h', mark.team], ['set', 'title', title], ...(word ? [['set', 'word', word]] : []), ...highlightSourceTags(mark.sources),
+      ...(mark.tell ? [['p', mark.tell]] : []),
+    ],
   }
 }
 

@@ -4,6 +4,17 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.80.0 — 2026-12-10
+
+**Wire bytes: new, for writers that pass it.** An agent's mark names whose file
+it is on (SPEC §6.1, §11.8; HIGH-5). `markHighlightEvent` takes `tell`, one
+public key, and writes it as the first record's one `p`: whoever made the file
+(or the person the agent that made it works for), when that is not the agent's
+own person. It tells them and places them on nothing (record
+an-agents-mark-on-a-page-someone-else-made-names-them-and-places-them-on-nothing);
+they read such marks with `"#p"`. Without `tell` the bytes are unchanged, so no
+existing writer changes.
+
 ## 0.79.0 — 2026-12-09
 
 **Wire bytes: new, for writers that call them.** Marking a passage, and a
