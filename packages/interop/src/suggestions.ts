@@ -24,6 +24,8 @@ export const KIND_SUGGESTION = 1853
 const KIND_CHANGE = 1851
 /** A statement about another event (SPEC §6.4); with `t` = `suggestion` it turns one down. */
 const KIND_ASSERTION = 9101
+/** A deletion (§6.5): its signer's `kind:5` of their own no undoes it (§6.16). */
+const KIND_DELETION = 5
 /** The field whose value is a file's current form (§6.15). */
 const FORM_FIELD = 'form'
 
@@ -81,6 +83,26 @@ export interface Suggestion {
   file: SuggestedFile
   answer: SuggestedAnswer
   reason: string
+}
+
+const LISTS = 'lists:'
+/** The ids a set of answers would list on the file (§6.14). */
+const listedIn = (sets: readonly SuggestedSet[]) => sets.filter((s) => s.field.startsWith(LISTS) && s.field.length > LISTS.length).map((s) => s.field.slice(LISTS.length))
+
+/**
+ * The answer that a file add another to its list, such as a project adding a
+ * signal (SPEC §6.14, §6.16, *added 2026-12-10*). `basedOn` is the current
+ * `lists:<d>` change on the file, `''` for none.
+ */
+export function listAnswer(listed: string, basedOn = ''): SuggestedAnswer {
+  return { sets: [{ field: `${LISTS}${listed}`, value: 'true', basedOn }] }
+}
+
+/** The file a suggestion would list, when that is its whole answer: the signal a project is offered. */
+export function listedBy(suggestion: Suggestion): string | undefined {
+  const { sets = [], form } = suggestion.answer
+  if (form || sets.length !== 1 || sets[0].value !== 'true') return undefined
+  return listedIn(sets)[0]
 }
 
 const tagsNamed = (event: { tags: string[][] }, name: string) => event.tags.filter((t) => t[0] === name)
@@ -141,6 +163,8 @@ export function buildSuggestion(input: {
   }
   for (const set of sets) if (set.stage) tags.push(['stage', set.field, set.stage])
   for (const b of also) tags.push(['based', b.field, b.basedOn])
+  // A suggestion that the file list another carries its `o`, as the entry would (§6.14, §6.16).
+  for (const d of listedIn(sets)) tags.push(['o', d])
   return { pubkey: input.pubkey, created_at: Math.floor(input.createdAtMs / 1000), kind: KIND_SUGGESTION, tags, content: reason }
 }
 
@@ -164,6 +188,9 @@ export function suggestionOf(event: SignedEvent): Suggestion | undefined {
   }
   const forms = tagsNamed(event, 'form')
   if (forms.length > 1 || (forms.length === 0 && sets.length === 0)) return undefined
+  // A `lists:<d>` answer without its `o` is not one, as an entry without it is not (§6.14).
+  const os = new Set(tagsNamed(event, 'o').map((t) => t[1]))
+  if (listedIn(sets).some((d) => !os.has(d))) return undefined
   const alsoBasedOn = tagsNamed(event, 'based')
     .filter((t) => t[1])
     .map((t) => ({ field: t[1], basedOn: t[2] ?? '' }))
@@ -330,11 +357,17 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
         mayAnswer(e) &&
         e.tags.some((t) => t[0] === 'e' && t[1] === suggestion.id && t[3] === marker),
     )
-  /** A `9101` about this suggestion, filed in its team, with that action. */
+  /** Ids a `kind:5` in the read deletes, by their own signer: an undone no (§6.16, *added 2026-12-10*). */
+  const undone = new Set(
+    events.filter((e) => e.kind === KIND_DELETION).flatMap((e) => tagsNamed(e, 'e').map((t) => `${e.pubkey}:${t[1]}`)),
+  )
+  /** A `9101` about this suggestion, filed in its team, with that action, not deleted by its signer. */
   const stated = (action: string) =>
     events.filter(
       (e) =>
         e.kind === KIND_ASSERTION &&
+        // Only a no is undone so (§6.16); a withdrawal is a statement, never a deletion.
+        !(action === 'declined' && undone.has(`${e.pubkey}:${e.id}`)) &&
         tagValue(e, 'h') === suggestion.file.team &&
         tagValue(e, 't') === 'suggestion' &&
         tagValue(e, 'action') === action &&
@@ -359,6 +392,15 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   if (stated('withdrawn').some((e) => e.pubkey === suggestion.by)) return { state: 'withdrawn' }
 
   const self = events.find((e) => e.id === suggestion.id)
+  // Replaced only by a newer one about the same fields (§6.16, per field since 2026-12-10): a project offered two
+  // signals by one writer keeps both.
+  const fieldsOf = (s: Suggestion) =>
+    new Set([...(s.answer.sets ?? []).map((x) => x.field), ...(s.answer.alsoBasedOn ?? []).map((x) => x.field), ...(s.answer.form ? [FORM_FIELD] : [])])
+  const mine = fieldsOf(suggestion)
+  const overlaps = (e: SignedEvent) => {
+    const other = suggestionOf(e)
+    return other !== undefined && [...fieldsOf(other)].some((f) => mine.has(f))
+  }
   const newer = events.find(
     (e) =>
       e.kind === KIND_SUGGESTION &&
@@ -366,7 +408,7 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
       e.pubkey === suggestion.by &&
       tagValue(e, 'O') === suggestion.file.id &&
       tagValue(e, 'h') === suggestion.file.team &&
-      suggestionOf(e) !== undefined &&
+      overlaps(e) &&
       (self ? later(e, self) : msOf(e) > suggestion.at || (msOf(e) === suggestion.at && e.id > suggestion.id)),
   )
   if (newer) return { state: 'replaced', by: newer.id }
@@ -398,6 +440,57 @@ export function suggestionsFor(
     out.push({ suggestion, state })
   }
   return out.sort((a, b) => b.suggestion.at - a.suggestion.at || (a.suggestion.id < b.suggestion.id ? 1 : -1))
+}
+
+/**
+ * The unsigned `kind:5` that undoes a no: whoever turned the suggestion down
+ * deletes their own `9101`, and the suggestion reads as if it were never
+ * declined (§6.16, *added 2026-12-10*).
+ */
+export function buildUndoDecline(input: { pubkey: string; decline: { id: string; pubkey: string }; team: string; createdAtMs: number }): UnsignedEvent | string {
+  if (input.decline.pubkey !== input.pubkey) return 'Only whoever said no can undo it.'
+  return {
+    pubkey: input.pubkey,
+    created_at: Math.floor(input.createdAtMs / 1000),
+    kind: KIND_DELETION,
+    tags: [
+      ['e', input.decline.id],
+      ['k', String(KIND_ASSERTION)],
+      ['h', input.team],
+    ],
+    content: '',
+  }
+}
+
+// ── A signal that fades for agents (§6.1) ───────────────────────────────────
+
+/** 30 days: a signal no person marked or touched for this long fades for agents (§6.1). */
+export const SIGNAL_FADE_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * Whether a signal fades for an agent reading it as context, now (§6.1, *added 2026-12-10*): one with sources that
+ * no person marked, and that no person touched (a `1851` or `1111` on it, signed by a person) in 30 days. A person's
+ * entry listing it on a file the reader can read (an app's add, §6.14) keeps it for as long as it stands, as a
+ * person's mark does. `isPerson` tells a person's key from an agent's. Ask it only of a signal with sources (a mark
+ * on a page): a written entry without any, such as a Journal Decision, never fades, and this does not check.
+ */
+export function signalFades(input: {
+  /** Who marked it: its first record's signer. */
+  markedBy: string
+  /** When it was marked, in ms. */
+  markedAt: number
+  /** The changes and comments on it that the read returned. */
+  touches: readonly SignedEvent[]
+  /** Whether a person's add of it stands on a file this reader can read. */
+  added: boolean
+  isPerson: (pubkey: string) => boolean
+  now: number
+}): boolean {
+  if (input.isPerson(input.markedBy) || input.added) return false
+  const last = input.touches
+    .filter((e) => (e.kind === KIND_CHANGE || e.kind === 1111) && input.isPerson(e.pubkey))
+    .reduce((at, e) => Math.max(at, msOf(e)), input.markedAt)
+  return input.now - last > SIGNAL_FADE_MS
 }
 
 // ── A To-do's suggestion (TYPES.md, `osnova.highlight`) ─────────────────────
