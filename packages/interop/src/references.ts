@@ -25,6 +25,7 @@ import {
 import {
   isClosedStatus,
   KIND_BARE_FILE,
+  KIND_NAMED_FILE,
   projectListedFiles,
   resolveForeignRoots,
   type ForeignObject,
@@ -47,7 +48,17 @@ export const REFERENCE_FILE_TYPES: Readonly<Record<number, ReferenceType>> = {
   [KIND_ISSUE]: 'issue',
   [KIND_BARE_FILE]: 'topic',
   [KIND_DOCUMENT]: 'document',
+  // A highlight (a Decision, a To-do, a passage marked in a page) is found only by the relay's search of its title,
+  // never by the title search of every named file (HIGH-4, Miky 2026-12-10).
+  [KIND_NAMED_FILE]: 'highlight',
 }
+
+/** Kinds found only by the words of their current fields: kind 30852 holds every named type, and only highlights are indexed. */
+const FIELDS_ONLY: ReadonlySet<number> = new Set([KIND_NAMED_FILE])
+
+/** A highlight's row says its word ("Decision", "To-do"), as the word is read now. */
+const wordOf = (object: ForeignObject): string | undefined =>
+  object.kind === KIND_NAMED_FILE && object.noun ? object.noun[0]!.toUpperCase() + object.noun.slice(1) : undefined
 
 /** A file's summary as a row's second line: plain text, never a body declared into the slot. */
 const summaryOf = (object: ForeignObject): string | undefined => {
@@ -140,7 +151,7 @@ export async function fileCandidates(
       kind: o.kind,
       title: o.slots.title!.value,
       // An issue reads "CON-33 · Conversation standard": the ref first, so a hit by ref shows it (Miky, 2026-10-05).
-      caption: [ref, parent?.slots.title?.value].filter(Boolean).join(' · '),
+      caption: [wordOf(o), ref, parent?.slots.title?.value].filter(Boolean).join(' · '),
       ...(summary ? { summary } : {}),
       tier,
       ...(ref ? { search: ref } : {}),
@@ -224,7 +235,7 @@ async function searchByTitle(
   skip: ReadonlySet<number>,
   options: Omit<FileCandidatesOptions, 'at'>,
 ): Promise<ReferenceCandidate[]> {
-  const kinds = Object.keys(REFERENCE_FILE_TYPES).map(Number).filter((kind) => !skip.has(kind))
+  const kinds = Object.keys(REFERENCE_FILE_TYPES).map(Number).filter((kind) => !skip.has(kind) && !FIELDS_ONLY.has(kind))
   if (!kinds.length) return []
   const asked = { search: wanted, search_mode: 'prefix', limit }
   const hits = await query([
@@ -238,7 +249,7 @@ async function searchByTitle(
         ? searchedChange(tagOf(hit, 'field'), tagOf(hit, 'a'))
         : typeOf(hit.kind) && `${hit.kind}:${hit.pubkey}:${tagOf(hit, 'd') ?? ''}`
     const kind = Number(address?.split(':')[0])
-    if (!address || !typeOf(kind) || skip.has(kind)) continue
+    if (!address || !typeOf(kind) || skip.has(kind) || FIELDS_ONLY.has(kind)) continue
     at.set(address, Math.max(at.get(address) ?? 0, hit.created_at))
   }
   if (at.size === 0) return []

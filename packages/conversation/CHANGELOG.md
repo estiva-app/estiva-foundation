@@ -6,6 +6,12 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.61.0 — 2026-12-10
+
+**SPEC: none.** `ReferenceType` gains `'highlight'`: `[` and ⌘K can offer a
+highlight as a file (HIGH-4). A consumer that switches over every type names
+the new one.
+
 ## 0.60.0 — 2026-12-09
 
 **SPEC: §11.8, a changed reading, nothing written differently.** A `Place`

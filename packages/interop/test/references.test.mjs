@@ -246,6 +246,19 @@ describe('searchFileReferences by fields (ALO-5)', () => {
     assert.ok(relay.own().flat().every((f) => !f.kinds?.includes(PROJECT) && !f['#a']?.includes(P1)))
   })
 
+  test('finds a highlight by its title, its row saying its word; the title search never asks for named files (HIGH-4)', async () => {
+    const mark = event({ kind: 30852, tags: [['d', 'm1'], ['k', 'osnova.highlight'], ['h', 'f1'], ['set', 'title', 'The Desk comes first'], ['set', 'word', 'todo']] })
+    const M1 = `30852:${AUTHOR}:m1`
+    const relay = searchingRelay([manifest, project])
+    const search = listSearch({ events: [mark], matches: [{ a: M1, match: { fields: ['title'] } }] })
+    const found = await searchFileReferences('desk', relay.query, { byFields: { kinds: [PROJECT, 30852], query: search.query } })
+    assert.deepEqual(found.map((c) => [c.id, c.type, c.title, c.caption]), [[M1, 'highlight', 'The Desk comes first', 'To-do']])
+    // Without the relay's search of highlights, a named file is never offered by its title: a candidate or any other named type is not words.
+    const plain = searchingRelay([manifest, project, mark])
+    assert.deepEqual(await searchFileReferences('desk', plain.query), [])
+    assert.ok(plain.own().flat().every((f) => !f.kinds?.includes(30852)))
+  })
+
   test('a project found by its summary keeps its own summary, and is offered in the relay\'s order ahead of title hits', async () => {
     const other = event({ kind: PROJECT, tags: [['d', 'p2'], ['title', 'Roadmap'], ['h', 'f1']] })
     const P2 = `${PROJECT}:${AUTHOR}:p2`
