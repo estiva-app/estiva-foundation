@@ -10,9 +10,11 @@ manifests already published still mean what they meant.
 
 **Manifest: nothing changes in what a manifest may declare or how it is read.**
 Undo after Add (HIGH-6, SPEC §6.16; Miky 2026-12-10): `buildUndoAdd` builds the
-`kind:5` of a person's own list entry, and `suggestionState` reads a suggestion
-that only lists a file as waiting again once its accepting change is deleted by
-its signer. A reader leaves that entry out of the list's heads too.
+change that takes the file off again and names the add `undoes` (the history
+keeps both; record a-file-keeps-every-change-for-good). `suggestionState` reads a
+suggestion that only lists a file as waiting again once its accepting change is
+undone so by its signer, and `listHeads` gives the list's current entries with
+such a pair left out, for the suggestion's `based`.
 
 ## 0.141.0 — 2026-12-10
 

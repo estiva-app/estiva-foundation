@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
 
-const { buildSuggestion, suggestionOf, suggestionsFor, answering, buildDecline, buildUndoDecline, buildUndoAdd, listAnswer, listedBy, signalFades, SIGNAL_FADE_MS } = interop
+const { buildSuggestion, suggestionOf, suggestionsFor, answering, buildDecline, buildUndoDecline, buildUndoAdd, listHeads, listAnswer, listedBy, signalFades, SIGNAL_FADE_MS } = interop
 
 const CLAUDE = 'c'.repeat(64)
 const MIKY = 'a'.repeat(64)
@@ -70,15 +70,19 @@ describe('a project offered a signal', () => {
     assert.deepEqual([read.state.state, read.state.by], ['accepted', MIKY])
   })
 
-  test("Undo after Add, a kind:5 of that entry by its signer, makes the suggestion wait again; anyone else's does not", () => {
+  test("Undo after Add is a change taking it off that names the add: the suggestion waits again and the list reads as before; anyone else's does not", () => {
     const s = offer(S1)
     const add = signed(answering(entry(MIKY, S1, T0 + 5000), s.id, 'accepts'))
-    const undo = signed(buildUndoAdd({ pubkey: MIKY, add, team: TEAM, createdAtMs: T0 + 6000 }))
-    assert.deepEqual(undo.tags, [['e', add.id], ['k', '1851'], ['h', TEAM]])
-    assert.equal(states([s, add, undo])[S1], 'waiting')
-    const theirs = signed({ pubkey: KATERINA, created_at: Math.floor((T0 + 6000) / 1000), kind: 5, tags: [['e', add.id]], content: '' })
-    assert.equal(states([s, add, theirs])[S1], 'accepted')
-    assert.equal(typeof buildUndoAdd({ pubkey: KATERINA, add, team: TEAM, createdAtMs: T0 }), 'string')
+    const undo = signed(buildUndoAdd({ pubkey: MIKY, add, createdAtMs: T0 + 6000 }))
+    assert.equal(undo.kind, 1851)
+    assert.deepEqual(undo.tags.filter((t) => ['field', 'value', 'prev', 'e', 'o'].includes(t[0])), [['field', `lists:${S1}`], ['o', S1], ['value', 'false'], ['prev', add.id], ['e', add.id, '', 'undoes']])
+    const heads = listHeads([add, undo])
+    assert.equal(heads.size, 0, 'the list reads as if neither change was made')
+    const [read] = suggestionsFor(PROJECT, { events: [s, add, undo], heads })
+    assert.equal(read.state.state, 'waiting')
+    const theirs = signed({ ...undo, pubkey: KATERINA })
+    assert.equal(suggestionsFor(PROJECT, { events: [s, add, theirs], heads: listHeads([add, theirs]) })[0].state.state, 'accepted')
+    assert.equal(typeof buildUndoAdd({ pubkey: KATERINA, add, createdAtMs: T0 }), 'string')
   })
 
   test('✕ declines it for this project; Undo, a kind:5 of that no by its signer, makes it wait again', () => {
