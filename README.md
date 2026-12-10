@@ -125,7 +125,7 @@ The ordering is the part that is not obvious, because two of the steps cannot be
 done the other way round — ADR 0002 §7:
 
 1. **Write the package** against `tsconfig.base.json`, with
-   `publishConfig.access: "public"`, MIT, and a `LICENSE` in `files`.
+   `publishConfig.access: "public"`, Apache-2.0, and a `LICENSE` in `files`.
 2. **Publish the first version by hand**, from a maintainer's machine:
 
    ```bash
@@ -183,3 +183,8 @@ npx verdaccio@6 --listen 4873
 then publish and install with `--registry http://localhost:4873`. That exercises
 the client, the tarball, resolution and the upgrade — everything except npm's
 auth and org permissions.
+
+## License
+
+[Apache-2.0](LICENSE). Copyright 2026 Estiva. Package versions already published
+to npm stay under MIT.

@@ -1,6 +1,7 @@
 {
   "name": "estiva-foundation",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "The libraries four Estiva apps inherit. Wire format, identity, platform, UI.",
   "workspaces": [

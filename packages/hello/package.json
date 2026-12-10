@@ -2,7 +2,7 @@
   "name": "@estiva-app/hello",
   "version": "0.0.2",
   "description": "Throwaway package proving the Estiva publish pipeline end to end. Not a library \u2014 do not depend on it.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": {
@@ -15,7 +15,8 @@
   "files": [
     "dist",
     "src",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "sideEffects": false,
   "engines": {
