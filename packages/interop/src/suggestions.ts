@@ -366,7 +366,8 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
     events.filter(
       (e) =>
         e.kind === KIND_ASSERTION &&
-        !undone.has(`${e.pubkey}:${e.id}`) &&
+        // Only a no is undone so (§6.16); a withdrawal is a statement, never a deletion.
+        !(action === 'declined' && undone.has(`${e.pubkey}:${e.id}`)) &&
         tagValue(e, 'h') === suggestion.file.team &&
         tagValue(e, 't') === 'suggestion' &&
         tagValue(e, 'action') === action &&
@@ -470,7 +471,8 @@ export const SIGNAL_FADE_MS = 30 * 24 * 60 * 60 * 1000
  * Whether a signal fades for an agent reading it as context, now (§6.1, *added 2026-12-10*): one with sources that
  * no person marked, and that no person touched (a `1851` or `1111` on it, signed by a person) in 30 days. A person's
  * entry listing it on a file the reader can read (an app's add, §6.14) keeps it for as long as it stands, as a
- * person's mark does. `isPerson` tells a person's key from an agent's.
+ * person's mark does. `isPerson` tells a person's key from an agent's. Ask it only of a signal with sources (a mark
+ * on a page): a written entry without any, such as a Journal Decision, never fades, and this does not check.
  */
 export function signalFades(input: {
   /** Who marked it: its first record's signer. */

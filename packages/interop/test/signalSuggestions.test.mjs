@@ -87,6 +87,13 @@ describe('a project offered a signal', () => {
     assert.equal(states([s, no, theirs])[S1], 'declined')
     assert.equal(typeof buildUndoDecline({ pubkey: MIKY, decline: no, team: TEAM, createdAtMs: T0 }), 'string')
   })
+
+  test('a withdrawal stays withdrawn when its writer deletes it: only a no is undone', () => {
+    const s = offer(S1)
+    const back = signed({ pubkey: CLAUDE, created_at: Math.floor((T0 + 5000) / 1000), kind: 9101, content: '', tags: [['h', TEAM], ['e', s.id], ['t', 'suggestion'], ['action', 'withdrawn']] })
+    const del = signed({ pubkey: CLAUDE, created_at: Math.floor((T0 + 6000) / 1000), kind: 5, tags: [['e', back.id]], content: '' })
+    assert.equal(states([s, back, del])[S1], undefined)
+  })
 })
 
 describe('a signal fades for agents (§6.1)', () => {
