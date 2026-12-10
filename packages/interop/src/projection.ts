@@ -8171,7 +8171,8 @@ function teamArchiversOf(
   const archivers = new Set(people)
   if (isTeam && admins && channel && admins.pubkey === channel.pubkey && !channel.tags.some((tag) => tag[0] === 't' && tag[1] === 'dm')) {
     const personOwner = admins.tags.some((tag) => tag[0] === 'p' && tag[1] && tag.slice(2).includes('owner') && !agentOwner(tag[1]))
-    if (!personOwner) for (const key of workspaceAdminsOf(events, channel.pubkey)) archivers.add(key)
+    // An agent the roster still names holds no workspace role, so it never stands in here.
+    if (!personOwner) for (const key of workspaceAdminsOf(events, channel.pubkey)) if (!agentOwner(key)) archivers.add(key)
   }
   if (channel) {
     const inWorkspace = workspaceMembersOf(events, channel.pubkey)

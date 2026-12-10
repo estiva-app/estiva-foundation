@@ -615,6 +615,16 @@ describe('a Folder is archived the way any file is', () => {
       assert.equal(await listed([teamOf([PERSON, 'owner']), roster, profile({ line: null }), byAgent()]), undefined)
     })
 
+    test('its newest profile decides: a person who disowned their agent since takes its archive away, and one who owned it since gives it', async () => {
+      const owned = profile()
+      const disowned = profile({ bot: false, line: null })
+      const disownedSince = [teamOf([PERSON, 'owner']), roster, owned, disowned, byAgent()]
+      assert.equal(await listed(disownedSince), undefined)
+      assert.equal(await opened(disownedSince), undefined)
+      const unmarked = profile({ bot: false, line: null })
+      assert.equal((await listed([teamOf([PERSON, 'owner']), roster, unmarked, profile(), byAgent()]))?.by, AGENT)
+    })
+
     test('an agent’s own owner row counts for nothing', async () => {
       // Listed before 8 Dec beside a person who is not its own: its archive is not that person's.
       const events = [teamOf([HELPER, 'owner'], [AGENT, 'owner']), roster, profile(), byAgent()]
@@ -633,11 +643,27 @@ describe('a Folder is archived the way any file is', () => {
       assert.equal(await listed([teamOf([HELPER, 'admin']), personAdmin, profile(), byAgent()]), undefined)
     })
 
+    test('an agent the roster still names as an admin never looks after a team with no owner: it holds no workspace role', async () => {
+      const stale = rosterOf([PERSON, 'member'], [AGENT, 'admin'])
+      const events = [teamOf([HELPER, 'admin']), stale, profile(), byAgent()]
+      assert.equal(await listed(events), undefined)
+      assert.equal(await opened(events), undefined)
+    })
+
     test('a team with no archive change reads no profile', async () => {
       const asked = []
       const read = relay([...base, teamOf([PERSON, 'owner']), roster, profile()])
       await listFolders(async (filters) => (asked.push(...filters), read(filters)))
       assert.ok(!asked.some((f) => f.kinds?.includes(0)))
+    })
+
+    test('the profiles read are only the archived team’s owners and admins and who archived it, not every other team’s', async () => {
+      const asked = []
+      const orchardAdmins = event({ kind: 39001, pubkey: RELAY, tags: [['d', ORCHARD], ['p', WORKSPACE_ADMIN, 'owner']] })
+      const read = relay([...base, orchard, stateOf(ORCHARD, 'Orchard', []), orchardAdmins, teamOf([PERSON, 'owner']), roster, profile(), byAgent()])
+      await listFolders(async (filters) => (asked.push(...filters), read(filters)))
+      const authors = asked.filter((f) => f.kinds?.includes(0)).flatMap((f) => f.authors ?? [])
+      assert.deepEqual([...new Set(authors)].sort(), [AGENT, PERSON].sort())
     })
   })
 
