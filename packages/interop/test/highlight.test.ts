@@ -149,11 +149,11 @@ describe('a Journal entry resolves with no app claiming it', () => {
     assert.deepEqual(found?.meta.map((m) => m.label), ['Written by'])
   })
 
-  it('names it by its current word, and a word it does not know as a plain highlight', async () => {
+  it('names it by its current word, and a word it does not know as a plain signal, never "highlight"', async () => {
     const update = await resolveForeignObject(ENTRY, relay(decision('update')))
     assert.equal(update?.noun, 'update')
     const own = await resolveForeignObject(ENTRY, relay(decision('kudos')))
-    assert.equal(own?.noun, 'highlight')
+    assert.equal(own?.noun, 'signal')
   })
 
   it('names a To-do "to-do", not a plain highlight, so a Desk row reads "To-do: …" (SCO-4)', async () => {

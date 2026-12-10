@@ -1903,7 +1903,7 @@ const HIGHLIGHT_STATUS_ACTION: ManifestAction = {
   id: 'set-highlight-status',
   label: 'Status',
   description:
-    'Accept a highlight, turn it down, or set it back to waiting. Anyone who may write in its team may answer, ' +
+    'Accept a signal, turn it down, or set it back to waiting. Anyone who may write in its team may answer, ' +
     'the person named as its decider included.',
   effect: 'writes',
   appliesTo: [String(KIND_NAMED_FILE)],
@@ -1935,13 +1935,15 @@ const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
  */
 const HIGHLIGHT_MANIFEST: Manifest = {
-  name: 'Highlight',
+  // What every app called a highlight is called a signal; the type's name on the wire stays `osnova.highlight`.
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/what-every-app-called-a-highlight-is-called-a-signal.md
+  name: 'Signal',
   about: 'Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.',
   records: BARE_FILE_MANIFEST.records,
   projections: {
     [String(KIND_NAMED_FILE)]: {
       widget: 'card',
-      noun: 'highlight',
+      noun: 'signal',
       slots: {
         title: { fold: 'title' },
         status: { fold: 'status', map: 'highlightStatuses', default: 'proposed' },
@@ -1958,7 +1960,7 @@ const HIGHLIGHT_MANIFEST: Manifest = {
       id: 'comment',
       label: 'Comment',
       description:
-        'Say something about this highlight. The comment lands in the team the highlight is filed in, ' +
+        'Say something about this signal. The comment lands in the team the signal is filed in, ' +
         'and is what every reader of it sees under it.',
       effect: 'writes',
       appliesTo: [String(KIND_NAMED_FILE)],
@@ -2015,7 +2017,7 @@ function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
  */
 function highlightNoun(slots: Record<string, ResolvedSlot | undefined>): string {
   const word = slots.word?.value
-  return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? (HIGHLIGHT_NOUNS[word] ?? word) : 'highlight'
+  return typeof word === 'string' && HIGHLIGHT_WORDS.includes(word) ? (HIGHLIGHT_NOUNS[word] ?? word) : 'signal'
 }
 
 /**
