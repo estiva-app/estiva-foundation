@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.142.0 — 2026-12-10
+
+**Manifest: nothing changes in what a manifest may declare or how it is read.**
+Undo after Add (HIGH-6, SPEC §6.16; Miky 2026-12-10): `buildUndoAdd` builds the
+change that takes the file off again and names the add `undoes` (the history
+keeps both; record a-file-keeps-every-change-for-good). `suggestionState` reads a
+suggestion that only lists a file as waiting again once its accepting change is
+undone so by its signer, and `listHeads` gives the list's current entries with
+such a pair left out, for the suggestion's `based`.
+
 ## 0.141.0 — 2026-12-10
 
 **Manifest: nothing changes in what a manifest may declare or how it is read.**

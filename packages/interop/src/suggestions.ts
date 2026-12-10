@@ -348,6 +348,13 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   const { events } = context
   const mayAnswer = (e: SignedEvent) => context.mayAnswer?.(e.pubkey) ?? true
 
+  /** Ids a `kind:5` in the read deletes, by their own signer: an undone no (§6.16, *added 2026-12-10*). */
+  const undone = new Set(
+    events.filter((e) => e.kind === KIND_DELETION).flatMap((e) => tagsNamed(e, 'e').map((t) => `${e.pubkey}:${t[1]}`)),
+  )
+  // An add that only lists a file, undone by its signer with a change that names it, was never an answer (§6.16,
+  // Miky 2026-12-10): the history keeps both changes.
+  const undoneAdds = listedBy(suggestion) !== undefined ? undoneChanges(events) : new Set<string>()
   const marked = (marker: SuggestionMarker) =>
     events.filter(
       (e) =>
@@ -355,12 +362,9 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
         tagValue(e, 'O') === suggestion.file.id &&
         tagValue(e, 'h') === suggestion.file.team &&
         mayAnswer(e) &&
+        !undoneAdds.has(`${e.pubkey}:${e.id}`) &&
         e.tags.some((t) => t[0] === 'e' && t[1] === suggestion.id && t[3] === marker),
     )
-  /** Ids a `kind:5` in the read deletes, by their own signer: an undone no (§6.16, *added 2026-12-10*). */
-  const undone = new Set(
-    events.filter((e) => e.kind === KIND_DELETION).flatMap((e) => tagsNamed(e, 'e').map((t) => `${e.pubkey}:${t[1]}`)),
-  )
   /** A `9101` about this suggestion, filed in its team, with that action, not deleted by its signer. */
   const stated = (action: string) =>
     events.filter(
@@ -460,6 +464,61 @@ export function buildUndoDecline(input: { pubkey: string; decline: { id: string;
     ],
     content: '',
   }
+}
+
+const UNDOES = 'undoes'
+/** `<signer>:<id>` of each change undone by a later change of its own signer, on the same field, naming it `undoes`. */
+function undoneChanges(events: readonly SignedEvent[]): Set<string> {
+  const byId = new Map(events.filter((e) => e.kind === KIND_CHANGE).map((e) => [e.id, e]))
+  const out = new Set<string>()
+  for (const e of byId.values()) {
+    for (const t of tagsNamed(e, 'e')) {
+      const target = t[3] === UNDOES ? byId.get(t[1]) : undefined
+      if (target && target.pubkey === e.pubkey && tagValue(target, 'field') === tagValue(e, 'field') && msOf(e) >= msOf(target)) out.add(`${target.pubkey}:${target.id}`)
+    }
+  }
+  return out
+}
+
+/**
+ * The change that undoes an add: whoever listed the file takes it off again with a change that follows their entry and
+ * names it `undoes` (§6.16, Miky 2026-12-10). The history keeps both; a reader reads the suggestion as waiting and the
+ * list as it was before the add (`listHeads`).
+ */
+export function buildUndoAdd(input: { pubkey: string; add: SignedEvent; createdAtMs: number }): UnsignedEvent | string {
+  if (input.add.pubkey !== input.pubkey) return 'Only whoever added it can undo it.'
+  if (!tagValue(input.add, 'field')?.startsWith(LISTS) || tagValue(input.add, 'value') !== 'true') return 'Only an add to a list can be undone.'
+  const drop = new Set(['value', 'ts', 'prev', 'e'])
+  return {
+    pubkey: input.pubkey,
+    created_at: Math.floor(input.createdAtMs / 1000),
+    kind: KIND_CHANGE,
+    tags: [
+      ...input.add.tags.filter((t) => !drop.has(t[0])),
+      ['value', 'false'],
+      ['ts', String(input.createdAtMs)],
+      ['prev', input.add.id],
+      ['e', input.add.id, '', UNDOES],
+    ],
+    content: '',
+  }
+}
+
+/**
+ * A list's current entry per `lists:<d>` field, an add and the change undoing it left out as if neither were made
+ * (§6.14, §6.16): what a suggestion that the file list another is `based` on.
+ */
+export function listHeads(entries: readonly SignedEvent[]): Map<string, string> {
+  const undone = undoneChanges(entries)
+  const undoes = new Set(entries.filter((e) => e.tags.some((t) => t[0] === 'e' && t[3] === UNDOES && undone.has(`${e.pubkey}:${t[1]}`))).map((e) => e.id))
+  const best = new Map<string, SignedEvent>()
+  for (const e of entries) {
+    const field = tagValue(e, 'field')
+    if (e.kind !== KIND_CHANGE || !field?.startsWith(LISTS) || undoes.has(e.id) || undone.has(`${e.pubkey}:${e.id}`)) continue
+    const was = best.get(field)
+    if (!was || later(e, was)) best.set(field, e)
+  }
+  return new Map([...best].map(([field, e]) => [field, e.id]))
 }
 
 // ── A signal that fades for agents (§6.1) ───────────────────────────────────
