@@ -6,6 +6,24 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.141.0 — 2026-12-10
+
+**Manifest: nothing changes in what a manifest may declare or how it is read.**
+A project offered signals (HIGH-6, SPEC §6.14, §6.16, §6.1):
+
+- `listAnswer(d)` builds the answer that a file list another, and
+  `buildSuggestion` adds its `o`; `suggestionOf` refuses a `lists:` answer
+  without it. `listedBy(suggestion)` names the file it would list.
+- *Replaced* is per field: a newer suggestion by the same signer about the same
+  file replaces an older one only when they share a field (or both convert),
+  so a project offered two signals keeps both. To-do suggestions are unchanged:
+  theirs all rest on `status` and `form`.
+- An undone no: `buildUndoDecline` is the `kind:5` of one's own `9101`, and a
+  no deleted by its signer no longer declines.
+- `signalFades` and `SIGNAL_FADE_MS`: a signal no person marked or touched in
+  30 days fades for agents; a person's add on a file the reader can read keeps
+  it.
+
 ## 0.140.0 — 2026-12-10
 
 **Manifest: what a manifest may declare is unchanged; the built-in reading of
