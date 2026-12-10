@@ -8127,16 +8127,99 @@ function teamStewardsOf(
   return hasOwner ? own : [...new Set([...own, ...workspaceAdminsOf(events, channel.pubkey)])]
 }
 
+/** The keys the newest relay-signed roster (`kind:13534`) lists: the people in the workspace. Empty with none. */
+function workspaceMembersOf(events: readonly SignedEvent[], relay: string): Set<string> {
+  const roster = events
+    .filter((event) => event.kind === KIND_RELAY_MEMBERS && event.pubkey === relay)
+    .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))[0]
+  return new Set(roster?.tags.filter((tag) => tag[0] === 'member' && tag[1]).map((tag) => tag[1]) ?? [])
+}
+
+/** A team's relay-signed rows, enough to say whose archive of it counts. */
+interface TeamRows {
+  /** Its `kind:39001`. */
+  admins: SignedEvent | undefined
+  /** Its `kind:39000`. */
+  channel: SignedEvent | undefined
+  /** It holds a `kind:30890`: a team, not a DM or another conversation space. */
+  isTeam: boolean
+}
+
+/**
+ * Whose `archived` change counts on a team (SPEC §3.2 `archived`, §3.3): the
+ * people among the owners and admins its relay-signed `kind:39001` lists; a
+ * person's own agent whose person is one of them and is on the relay-signed
+ * roster; and, on a team none of whose listed owners is a person, the
+ * workspace's owners and admins, judged on the signer alone (their agents do
+ * not count). An agent's own row counts for nothing. Whose agent a key is comes
+ * from its newest profile in `profiles` (§6.5: `bot`, the first unconditioned
+ * `auth` tag that verifies); a key with no profile read counts as a person.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/the-relay-reads-whose-agent-a-key-is-from-its-current-profile.md
+ */
+function teamArchiversOf(
+  { admins, channel, isTeam }: TeamRows,
+  events: readonly SignedEvent[],
+  profiles: ReadonlyMap<string, SignedEvent>,
+): Set<string> {
+  const agentOwner = (key: string) => {
+    const profile = profiles.get(key)
+    const owner = profile ? parseProfile(profile).owner : undefined
+    return owner && owner !== key ? owner : undefined
+  }
+  const people = folderAdminsOf(admins, channel).filter((key) => !agentOwner(key))
+  const archivers = new Set(people)
+  if (isTeam && admins && channel && admins.pubkey === channel.pubkey && !channel.tags.some((tag) => tag[0] === 't' && tag[1] === 'dm')) {
+    const personOwner = admins.tags.some((tag) => tag[0] === 'p' && tag[1] && tag.slice(2).includes('owner') && !agentOwner(tag[1]))
+    if (!personOwner) for (const key of workspaceAdminsOf(events, channel.pubkey)) archivers.add(key)
+  }
+  if (channel) {
+    const inWorkspace = workspaceMembersOf(events, channel.pubkey)
+    for (const key of profiles.keys()) {
+      const owner = agentOwner(key)
+      if (owner && people.includes(owner) && inWorkspace.has(owner)) archivers.add(key)
+    }
+  }
+  return archivers
+}
+
+/**
+ * The newest profile of every key whose standing decides a team's archive:
+ * each author of an `archived` change in `changes` on one of `teams`, and each
+ * owner or admin that team lists. One read, and none when no team has a change.
+ */
+async function readArchiverProfiles(
+  changes: readonly SignedEvent[],
+  teams: readonly (TeamRows & { address: string | undefined })[],
+  query: QueryFn,
+): Promise<Map<string, SignedEvent>> {
+  const keys = new Set<string>()
+  for (const team of teams) {
+    if (!team.address) continue
+    const authors = changes.filter((change) => change.kind === ARCHIVE_RULE.changeKind && tagValue(change, ARCHIVE_RULE.targetTag) === team.address)
+    if (!authors.length) continue
+    for (const change of authors) keys.add(change.pubkey)
+    for (const key of folderAdminsOf(team.admins, team.channel)) keys.add(key)
+  }
+  const profiles = new Map<string, SignedEvent>()
+  if (!keys.size) return profiles
+  for (const event of await queryChunked([{ kinds: [0], authors: [...keys], limit: keys.size }], query)) {
+    if (event.kind !== 0) continue
+    const seen = profiles.get(event.pubkey)
+    if (!seen || event.created_at > seen.created_at || (event.created_at === seen.created_at && event.id < seen.id)) profiles.set(event.pubkey, event)
+  }
+  return profiles
+}
+
 /**
  * A Folder's own archive (SPEC §3.2): the `archived` changes on its channel's
- * address, counting only one carrying the Folder's own `h` whose author is in
- * its {@link FolderSummary.admins} (its owners and admins, and on a team with
- * no owner the workspace's too). From anybody else the relay accepts the
- * change, and it means nothing.
+ * address, counting only one carrying the Folder's own `h` whose author is one
+ * of `archivers` ({@link teamArchiversOf}). From anybody else the relay accepts
+ * the change, and it means nothing.
  */
-function folderArchiveOf(changes: SignedEvent[], folder: Pick<FolderSummary, 'id' | 'channel' | 'admins'>): Archive | undefined {
-  // A Folder's own rule (h = the Folder, by its admins) stands in for the root check.
-  return folder.channel ? archiveOf(changes, folder.channel, ARCHIVE_RULE, undefined, new Set(folder.admins ?? [])) : undefined
+function folderArchiveOf(changes: SignedEvent[], folder: Pick<FolderSummary, 'channel'>, archivers: ReadonlySet<string>): Archive | undefined {
+  // A Folder's own rule (h = the Folder, by those who look after it) stands in for the root check.
+  return folder.channel ? archiveOf(changes, folder.channel, ARCHIVE_RULE, undefined, archivers) : undefined
 }
 
 /** One folder, enough to draw a sidebar row. */
@@ -8326,7 +8409,7 @@ export async function listFolders(
     recordChannels?: boolean
   } = {},
 ): Promise<FolderSummary[]> {
-  const { events, byId } = await readFolderRecords(query)
+  const { events, byId, rowsOf } = await readFolderRecords(query)
   /*
     A folder listed in another folder's state is a file there. Read off the
     states already in hand: an `a` naming a `kind:39000` is a channel, and its
@@ -8362,7 +8445,9 @@ export async function listFolders(
     const folder = byId.get(id)
     if (folder) folder.listedIn = containers
   }
-  markArchivedFolders(byId, recordsOf, archives, rootOf)
+  const teams = [...byId.values()].map((folder) => ({ ...rowsOf.get(folder.id)!, address: folder.channel }))
+  const profiles = await readArchiverProfiles(archives, teams, query)
+  markArchivedFolders(byId, recordsOf, archives, rootOf, (folder) => teamArchiversOf(rowsOf.get(folder.id)!, events, profiles))
   return [...byId.values()].sort(byFolderName)
 }
 
@@ -8392,7 +8477,9 @@ export async function listFolderRecords(query: QueryFn): Promise<FolderRecord[]>
 const byFolderName = (a: FolderRecord, b: FolderRecord) => (a.name ?? a.id).localeCompare(b.name ?? b.id)
 
 /** The Folders' own records, read in one request, as summaries without `listedIn` and `archived`. */
-async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[]; byId: Map<string, FolderSummary> }> {
+async function readFolderRecords(
+  query: QueryFn,
+): Promise<{ events: SignedEvent[]; byId: Map<string, FolderSummary>; rowsOf: Map<string, TeamRows> }> {
   const events = await query([
     { kinds: [KIND_FOLDER_STATE], limit: 500 },
     { kinds: [KIND_CHANNEL], limit: 500 },
@@ -8449,7 +8536,9 @@ async function readFolderRecords(query: QueryFn): Promise<{ events: SignedEvent[
     if (admins.length) folder.admins = admins
     folder.channel = pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: id, relays: [] })
   }
-  return { events, byId }
+  const rowsOf = new Map<string, TeamRows>()
+  for (const [id, folder] of byId) rowsOf.set(id, { admins: adminsOf.get(id), channel: channelOf.get(id), isTeam: folder.hasState })
+  return { events, byId, rowsOf }
 }
 
 /**
@@ -8473,9 +8562,11 @@ function markArchivedFolders(
   changes: SignedEvent[],
   /** Each record's newest root, so an archive signed in another Folder is ignored (SPEC §6.2). */
   rootOf: ReadonlyMap<string, SignedEvent>,
+  /** Whose archive of each Folder counts ({@link teamArchiversOf}). */
+  archiversOf: (folder: FolderSummary) => ReadonlySet<string>,
 ): void {
   for (const folder of byId.values()) {
-    const own = folderArchiveOf(changes, folder)
+    const own = folderArchiveOf(changes, folder, archiversOf(folder))
     if (own) {
       folder.archived = own
       continue
@@ -8893,12 +8984,12 @@ export async function resolveFolderContents(
     : undefined
   const state = ownState ?? frontState
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS)
-  const admins = teamStewardsOf(
-    identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === folder),
+  const ownRows: TeamRows = {
+    admins: identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === folder),
     channel,
-    roster,
-    state !== undefined,
-  )
+    isTeam: state !== undefined,
+  }
+  const admins = teamStewardsOf(ownRows.admins, channel, roster, ownRows.isTeam)
   const channelAddress = channel
     ? pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: folder, relays: [] })
     : undefined
@@ -8949,7 +9040,9 @@ export async function resolveFolderContents(
   if (addresses.length === 0) {
     // Nothing listed, so no change query to ride on: the Folder's own archive
     // is one small read of its own.
-    const archived = channelAddress ? folderArchiveOf(await readArchiveChanges([channelAddress], query), summary) : undefined
+    const changes = channelAddress ? await readArchiveChanges([channelAddress], query) : []
+    const profiles = await readArchiverProfiles(changes, [{ ...ownRows, address: channelAddress }], query)
+    const archived = folderArchiveOf(changes, summary, teamArchiversOf(ownRows, roster, profiles))
     return { ...summary, ...(archived ? { archived } : {}), files: [], source: state ? 'state' : 'channel' }
   }
 
@@ -9033,7 +9126,23 @@ export async function resolveFolderContents(
     queryChunked(rootFilters.filter((filter) => 'fields' in filter), query),
   ])
   const events = [...plainEvents, ...listedEvents]
-  const ownArchive = folderArchiveOf(events, summary)
+  // A team listed in this one; a DM listed here is still never looked after.
+  const nestedRows = new Map<string, TeamRows>()
+  for (const { address, pointer } of pointers) {
+    if (pointer.kind !== KIND_CHANNEL) continue
+    nestedRows.set(address, {
+      admins: events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === pointer.identifier),
+      channel: events.find((e) => e.kind === KIND_CHANNEL && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier),
+      isTeam: true,
+    })
+  }
+  // Whose agent signed an archive here, read only when this team or one it lists has an archive change.
+  const profiles = await readArchiverProfiles(
+    events,
+    [{ ...ownRows, address: channelAddress }, ...[...nestedRows].map(([address, rows]) => ({ ...rows, address }))],
+    query,
+  )
+  const ownArchive = folderArchiveOf(events, summary, teamArchiversOf(ownRows, roster, profiles))
   if (ownArchive) summary.archived = ownArchive
 
   // 4. Build each file, in the order the folder listed them. Archived files are
@@ -9067,18 +9176,8 @@ export async function resolveFolderContents(
     if (byFields(pointer.kind)) {
       folded.description = { value: '', by: root.pubkey, at: root.created_at, format: 'marker', id: '' }
     }
-    const nestedAdmins =
-      pointer.kind === KIND_CHANNEL
-        ? new Set(
-            teamStewardsOf(
-              events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue(e, 'd') === pointer.identifier),
-              root,
-              roster,
-              // A team listed in this one; a DM listed here is still never looked after.
-              true,
-            ),
-          )
-        : undefined
+    const nestedRowsHere = nestedRows.get(address)
+    const nestedAdmins = nestedRowsHere ? teamArchiversOf({ ...nestedRowsHere, channel: root }, roster, profiles) : undefined
     const archive = archiveOf(events, address, archiveRuleOf(resolved.manifest), root, nestedAdmins)
     archiveByAddress.set(address, archive)
     const parent = parentRefOf(resolved.manifest, pointer.kind, root, folded)

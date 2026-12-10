@@ -34,6 +34,9 @@ import {
   KIND_FOLDER_STATE,
 } from '../dist/index.js'
 import { FILE_KINDS } from '@estiva-app/protocol'
+import { schnorr } from '@noble/curves/secp256k1'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils'
 import { withListRead } from './list-read.mjs'
 
 /** The fake relay, answering the list and open reads as the relay does (§6.13). */
@@ -555,6 +558,86 @@ describe('a Folder is archived the way any file is', () => {
       assert.equal(folder.archived, undefined)
       assert.deepEqual(folder.admins, [HELPER])
       assert.equal((await opened([ownerless, forged, archive(addressOf(apiary), { by: WORKSPACE_ADMIN })])).archived, undefined)
+    })
+  })
+
+  describe('a team a person’s agent archived counts as its person’s archive (85a28cac)', () => {
+    // Real keys: the agent's profile carries its person's NIP-OA line, which a reader verifies (SPEC §6.5).
+    const personSk = hexToBytes('11'.repeat(32))
+    const PERSON = bytesToHex(schnorr.getPublicKey(personSk))
+    const AGENT = bytesToHex(schnorr.getPublicKey(hexToBytes('22'.repeat(32))))
+    const WORKSPACE_ADMIN = 'd'.repeat(64)
+    const ownerLine = ['auth', PERSON, '', bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${AGENT}:`)), personSk))]
+    const profile = ({ bot = true, line = ownerLine } = {}) =>
+      event({ kind: 0, pubkey: AGENT, tags: line ? [line] : [], content: JSON.stringify({ name: 'Claude (steered by Person)', ...(bot ? { bot: true } : {}) }) })
+    const rosterOf = (...members) => event({ kind: 13534, pubkey: RELAY, tags: [['-'], ...members.map((m) => ['member', ...m])] })
+    const roster = rosterOf([PERSON, 'member'], [HELPER, 'member'], [WORKSPACE_ADMIN, 'admin'])
+    const teamOf = (...rows) => event({ kind: 39001, pubkey: RELAY, tags: [['d', APIARY], ...rows.map(([key, role]) => ['p', key, role])] })
+    const base = [apiary, stateOf(APIARY, 'Apiary', [])]
+    const listed = async (events) => (await listFolders(relay([...base, ...events]))).find((f) => f.id === APIARY).archived
+    const opened = async (events) => (await resolveFolderContents(APIARY, relay([...base, ...events]), noPeople)).archived
+    const nested = async (events) => {
+      const peekLike = event({
+        kind: 31990,
+        pubkey: RELAY,
+        tags: [['d', 'folders'], ['k', '39000']],
+        content: JSON.stringify({ name: 'Folders', projections: { 39000: { widget: 'card', slots: { title: { tag: 'name' } } } } }),
+      })
+      const all = [peekLike, apiary, orchard, stateOf(APIARY, 'Apiary', []), stateOf(ORCHARD, 'Orchard', [addressOf(apiary)]), ...events]
+      return titles(await resolveFolderContents(ORCHARD, relay(all), noPeople))
+    }
+    const byAgent = (archived = true) => archive(addressOf(apiary), { by: AGENT, archived })
+
+    test('an agent not on the list archives a team its person owns: archived, in the sidebar, opened by id and listed in another team', async () => {
+      const events = [teamOf([PERSON, 'owner']), roster, profile(), byAgent()]
+      assert.equal((await listed(events))?.by, AGENT)
+      assert.equal((await opened(events))?.by, AGENT)
+      assert.deepEqual(await nested(events), [], 'the team listing it leaves it out')
+      // Its restore counts the same way.
+      assert.equal(await listed([...events, byAgent(false)]), undefined)
+    })
+
+    test('an agent whose person is an admin of the team counts as well', async () => {
+      assert.equal((await listed([teamOf([HELPER, 'owner'], [PERSON, 'admin']), roster, profile(), byAgent()]))?.by, AGENT)
+    })
+
+    test('it means nothing when its person is not on the team’s list, or has left the workspace, or no relay roster says who is in it', async () => {
+      assert.equal(await listed([teamOf([HELPER, 'owner']), roster, profile(), byAgent()]), undefined, 'person not listed')
+      const left = rosterOf([HELPER, 'member'])
+      assert.equal(await listed([teamOf([PERSON, 'owner']), left, profile(), byAgent()]), undefined, 'person left')
+      assert.equal(await opened([teamOf([PERSON, 'owner']), left, profile(), byAgent()]), undefined, 'person left, opened')
+      const forged = { ...roster, pubkey: KEEPER }
+      assert.equal(await listed([teamOf([PERSON, 'owner']), forged, profile(), byAgent()]), undefined, 'a roster the relay did not sign')
+    })
+
+    test('a profile that is not marked bot, or carries no owner line, names nobody', async () => {
+      assert.equal(await listed([teamOf([PERSON, 'owner']), roster, profile({ bot: false }), byAgent()]), undefined)
+      assert.equal(await listed([teamOf([PERSON, 'owner']), roster, profile({ line: null }), byAgent()]), undefined)
+    })
+
+    test('an agent’s own owner row counts for nothing', async () => {
+      // Listed before 8 Dec beside a person who is not its own: its archive is not that person's.
+      const events = [teamOf([HELPER, 'owner'], [AGENT, 'owner']), roster, profile(), byAgent()]
+      assert.equal(await listed(events), undefined)
+      assert.equal(await opened(events), undefined)
+      assert.deepEqual(await nested(events), ['Apiary'])
+    })
+
+    test('a team whose only owner row is an agent has no owner: the workspace’s admins look after it, and their agents do not', async () => {
+      const agentOwned = teamOf([AGENT, 'owner'])
+      const byWorkspaceAdmin = archive(addressOf(apiary), { by: WORKSPACE_ADMIN })
+      assert.equal((await listed([agentOwned, roster, profile(), byWorkspaceAdmin]))?.by, WORKSPACE_ADMIN)
+      assert.equal((await opened([agentOwned, roster, profile(), byWorkspaceAdmin]))?.by, WORKSPACE_ADMIN)
+      // Its person a workspace admin, not on the team's list: the role is judged on the signer alone (SPEC §3.3).
+      const personAdmin = rosterOf([PERSON, 'admin'], [HELPER, 'member'])
+      assert.equal(await listed([teamOf([HELPER, 'admin']), personAdmin, profile(), byAgent()]), undefined)
+    })
+
+    test('a team with no archive change reads no profile', async () => {
+      const asked = []
+      const read = relay([...base, teamOf([PERSON, 'owner']), roster, profile()])
+      await listFolders(async (filters) => (asked.push(...filters), read(filters)))
+      assert.ok(!asked.some((f) => f.kinds?.includes(0)))
     })
   })
 
