@@ -348,6 +348,12 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
   const { events } = context
   const mayAnswer = (e: SignedEvent) => context.mayAnswer?.(e.pubkey) ?? true
 
+  /** Ids a `kind:5` in the read deletes, by their own signer: an undone no or add (§6.16, *added 2026-12-10*). */
+  const undone = new Set(
+    events.filter((e) => e.kind === KIND_DELETION).flatMap((e) => tagsNamed(e, 'e').map((t) => `${e.pubkey}:${t[1]}`)),
+  )
+  // An add that only lists a file can be undone by its signer, and then was never an answer (§6.16, Miky 2026-12-10).
+  const undoable = listedBy(suggestion) !== undefined
   const marked = (marker: SuggestionMarker) =>
     events.filter(
       (e) =>
@@ -355,12 +361,9 @@ export function suggestionState(suggestion: Suggestion, context: SuggestionConte
         tagValue(e, 'O') === suggestion.file.id &&
         tagValue(e, 'h') === suggestion.file.team &&
         mayAnswer(e) &&
+        !(undoable && undone.has(`${e.pubkey}:${e.id}`)) &&
         e.tags.some((t) => t[0] === 'e' && t[1] === suggestion.id && t[3] === marker),
     )
-  /** Ids a `kind:5` in the read deletes, by their own signer: an undone no (§6.16, *added 2026-12-10*). */
-  const undone = new Set(
-    events.filter((e) => e.kind === KIND_DELETION).flatMap((e) => tagsNamed(e, 'e').map((t) => `${e.pubkey}:${t[1]}`)),
-  )
   /** A `9101` about this suggestion, filed in its team, with that action, not deleted by its signer. */
   const stated = (action: string) =>
     events.filter(
@@ -456,6 +459,25 @@ export function buildUndoDecline(input: { pubkey: string; decline: { id: string;
     tags: [
       ['e', input.decline.id],
       ['k', String(KIND_ASSERTION)],
+      ['h', input.team],
+    ],
+    content: '',
+  }
+}
+
+/**
+ * The unsigned `kind:5` that undoes an add: whoever added the file to the list deletes their own entry, and the
+ * suggestion waits again (§6.16, Miky 2026-12-10). A reader leaves the deleted entry out of the list's heads too.
+ */
+export function buildUndoAdd(input: { pubkey: string; add: { id: string; pubkey: string }; team: string; createdAtMs: number }): UnsignedEvent | string {
+  if (input.add.pubkey !== input.pubkey) return 'Only whoever added it can undo it.'
+  return {
+    pubkey: input.pubkey,
+    created_at: Math.floor(input.createdAtMs / 1000),
+    kind: KIND_DELETION,
+    tags: [
+      ['e', input.add.id],
+      ['k', String(KIND_CHANGE)],
       ['h', input.team],
     ],
     content: '',

@@ -348,6 +348,7 @@ export {
   buildSuggestion,
   buildWithdrawal,
   buildUndoDecline,
+  buildUndoAdd,
   listAnswer,
   listedBy,
   signalFades,

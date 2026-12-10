@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
 
-const { buildSuggestion, suggestionOf, suggestionsFor, answering, buildDecline, buildUndoDecline, listAnswer, listedBy, signalFades, SIGNAL_FADE_MS } = interop
+const { buildSuggestion, suggestionOf, suggestionsFor, answering, buildDecline, buildUndoDecline, buildUndoAdd, listAnswer, listedBy, signalFades, SIGNAL_FADE_MS } = interop
 
 const CLAUDE = 'c'.repeat(64)
 const MIKY = 'a'.repeat(64)
@@ -68,6 +68,17 @@ describe('a project offered a signal', () => {
     assert.deepEqual(add.tags.at(-1), ['e', s.id, '', 'accepts'])
     const [read] = suggestionsFor(PROJECT, { events: [s, add], heads: new Map([[`lists:${S1}`, add.id]]) })
     assert.deepEqual([read.state.state, read.state.by], ['accepted', MIKY])
+  })
+
+  test("Undo after Add, a kind:5 of that entry by its signer, makes the suggestion wait again; anyone else's does not", () => {
+    const s = offer(S1)
+    const add = signed(answering(entry(MIKY, S1, T0 + 5000), s.id, 'accepts'))
+    const undo = signed(buildUndoAdd({ pubkey: MIKY, add, team: TEAM, createdAtMs: T0 + 6000 }))
+    assert.deepEqual(undo.tags, [['e', add.id], ['k', '1851'], ['h', TEAM]])
+    assert.equal(states([s, add, undo])[S1], 'waiting')
+    const theirs = signed({ pubkey: KATERINA, created_at: Math.floor((T0 + 6000) / 1000), kind: 5, tags: [['e', add.id]], content: '' })
+    assert.equal(states([s, add, theirs])[S1], 'accepted')
+    assert.equal(typeof buildUndoAdd({ pubkey: KATERINA, add, team: TEAM, createdAtMs: T0 }), 'string')
   })
 
   test('✕ declines it for this project; Undo, a kind:5 of that no by its signer, makes it wait again', () => {
