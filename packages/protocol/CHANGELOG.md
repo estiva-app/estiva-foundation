@@ -14,7 +14,10 @@ record a-change-that-tells-someone-carries-the-word-told). A reader finds what
 tells it with one read, `toldFilter(me)` =
 `{"kinds": [1851, 30852], "#p": [me], "#t": ["told"]}`, instead of every change
 that names it (a Journal decider, an assignee). A delete or mark that tells
-nobody, and a restore, carry neither. New exports: `TOLD_TAG`, `toldFilter`.
+nobody, and a restore, carry neither; a restore given `tell` is refused. The read
+only finds candidates, since anyone can write `p` and `t`: a reader shows a delete
+only when it marked the signal, its agent did, or it wrote what it marks. New
+exports: `TOLD_TAG`, `toldFilter`.
 
 ## 0.80.0 — 2026-12-10
 

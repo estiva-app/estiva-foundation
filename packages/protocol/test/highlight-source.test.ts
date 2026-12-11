@@ -168,8 +168,20 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
     }
   })
 
-  it('reads what tells a person with one filter: deletes and marks naming them that carry told', () => {
-    assert.deepEqual(toldFilter(MARKER), { kinds: [1851, 30852], '#p': [MARKER], '#t': ['told'] })
+  it('reads what tells a person with one filter: a delete and an agent mark naming them match it, a restore does not', () => {
+    const addr = `30852:${MARKER}:${D}`
+    const filter = toldFilter(MARKER)
+    const matches = (e) =>
+      filter.kinds.includes(e.kind) &&
+      e.tags.some((t) => t[0] === 'p' && filter['#p'].includes(t[1])) &&
+      e.tags.some((t) => t[0] === 't' && filter['#t'].includes(t[1]))
+    const del = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: [MARKER] }, 0)
+    const mark = markHighlightEvent({ d: D, team: TEAM, title: 'Ship the Desk', sources: { file: PAGE, passages: [passage] }, tell: MARKER }, 0)
+    const restore = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: '', prev: SAVE }, 0)
+    assert.deepEqual([del, mark, restore].map(matches), [true, true, false])
+    assert.equal(matches({ ...del, tags: del.tags.filter((t) => t[0] !== 't') }), false)
+    // A restore names nobody, even when asked to.
+    assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: '', prev: SAVE, tell: [MARKER] }, 0), /only a delete/)
   })
 
   it('refuses a delete naming someone by anything but their public key, rather than telling nobody', () => {
