@@ -6,6 +6,16 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.63.0 — 2026-12-11
+
+**SPEC: §11.8, no rule changed (NOA-4).** `foldMemberships` reads the
+viewer's own changes from before the horizon (the unbounded leg 0.62.0 added,
+there so an old leave holds against an agent's later acts) only on a file
+something else found. On their own they found every file the viewer ever
+joined or was assigned, so a person with an agent saw recent comments on
+files they had not touched in over 90 days light up, and a person without
+one did not.
+
 ## 0.62.0 — 2026-12-11
 
 **SPEC: §11.8, §6.5 (NOA-4).** A file's and a place's members are people:

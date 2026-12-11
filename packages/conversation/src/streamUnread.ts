@@ -13,6 +13,7 @@
  */
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
 import { candidateFilesOf, membershipFilters, membershipOf, type Membership } from './membership.js'
+import { KIND_CHANGE } from './kinds.js'
 import { ownerOfAgents } from './people.js'
 import { AGENT_REACHES_FOR_SECONDS, namesMe } from './strength.js'
 import { READ_STATE_HORIZON_DAYS, fileContext } from './readState.js'
@@ -155,15 +156,23 @@ export function foldMemberships(pubkey: string, events: readonly SignedEvent[], 
   const floor = nowSeconds - HORIZON_SECONDS
   const byFile = new Map<string, SignedEvent[]>()
   const mentioned = new Set<string>()
+  // The viewer's own changes from before the horizon come from the unbounded leg, there only so an old leave holds
+  // against their agent's later acts: they inform a file found otherwise, and never find one by themselves (NOA-4).
+  const before: SignedEvent[] = []
   for (const event of events) {
     // A name of the viewer's own agent is a name of them (§11.8).
     if (namesMe(event, pubkey, agents)) mentioned.add(event.id)
+    if (event.kind === KIND_CHANGE && event.pubkey === pubkey && event.created_at < floor) {
+      before.push(event)
+      continue
+    }
     for (const file of candidateFilesOf(event)) {
       const list = byFile.get(file)
       if (list) list.push(event)
       else byFile.set(file, [event])
     }
   }
+  for (const event of before) for (const file of candidateFilesOf(event)) byFile.get(file)?.push(event)
   const files = new Map<string, Membership>()
   for (const [file, held] of byFile) {
     // The id is everything after the second colon: a `d` may hold colons of its own (NIP-01).
