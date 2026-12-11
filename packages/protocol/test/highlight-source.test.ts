@@ -2,7 +2,8 @@
 // what an app writes is what the relay accepts and every reader reads back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { highlightChangeEvent, toldFilter, highlightSourceOf, highlightSourceTags, highlightStanding, markHighlightEvent, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
+import * as protocol from '../dist/index.js'
+import { highlightChangeEvent, highlightSourceOf, highlightSourceTags, highlightStanding, markHighlightEvent, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
 
 const PAGE = 'a78e60b1-0000-4000-8000-000000000002'
 const SAVE = '63b4ae0c5ac75a748c4602727a01e468b6abfa84dfddd1535b58ec20dc682dda'
@@ -170,7 +171,8 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
 
   it('reads what tells a person with one filter: a delete and an agent mark naming them match it, a restore does not', () => {
     const addr = `30852:${MARKER}:${D}`
-    const filter = toldFilter(MARKER)
+    // Read off the module, so the file still loads on a build without it and every other test fails on its assertion.
+    const filter = protocol.toldFilter?.(MARKER) ?? { kinds: [], '#p': [], '#t': [] }
     const matches = (e) =>
       filter.kinds.includes(e.kind) &&
       e.tags.some((t) => t[0] === 'p' && filter['#p'].includes(t[1])) &&
