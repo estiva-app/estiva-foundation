@@ -225,7 +225,11 @@ export function listEntries(
   }))
 }
 
-/** The roots of the given list addresses that the reader can read, by address. */
+/**
+ * The roots of the given list addresses that the reader can read and that are not deleted, by address. Asked as the
+ * list read (§6.13, `fields: "newest"`), which leaves a deleted file out (§6.5): a list on a deleted topic, project or
+ * issue lists nothing (§6.14). The changes that read also returns are not roots and are passed over.
+ */
 async function rootsOf(query: QueryFn, addresses: readonly string[]): Promise<Map<string, SignedEvent>> {
   const byKindAuthor = new Map<string, { kind: number; pubkey: string; ds: string[] }>()
   for (const address of addresses) {
@@ -237,9 +241,11 @@ async function rootsOf(query: QueryFn, addresses: readonly string[]): Promise<Ma
     byKindAuthor.set(key, group)
   }
   if (byKindAuthor.size === 0) return new Map()
-  const filters = [...byKindAuthor.values()].map(({ kind, pubkey, ds }) => ({ kinds: [kind], authors: [pubkey], '#d': ds, limit: ds.length }))
+  const filters = [...byKindAuthor.values()].map(({ kind, pubkey, ds }) => ({ kinds: [kind], authors: [pubkey], '#d': ds, limit: ds.length, fields: 'newest' }))
+  const kinds = new Set([...byKindAuthor.values()].map(({ kind }) => kind))
   const roots = new Map<string, SignedEvent>()
   for (const root of await query(filters)) {
+    if (!kinds.has(root.kind)) continue
     const address = `${root.kind}:${root.pubkey}:${tagOf(root, 'd') ?? ''}`
     const held = roots.get(address)
     // Two versions of one record: NIP-01's later created_at, then the lower id (§6.3).
@@ -267,10 +273,20 @@ export interface FileTopic {
  * topics' roots.
  */
 export async function topicsOfFile(query: QueryFn, file: string): Promise<FileTopic[]> {
-  const isTopic = (entry: ListEntry) => entry.file === file && entry.list.startsWith(`${KIND_TOPIC}:`)
+  return listingsOfFile(query, file, [KIND_TOPIC])
+}
+
+/**
+ * Which files of the given kinds list a file — "where is this signal used" (§6.14, HIGH-8): the same read and fold as
+ * `topicsOfFile`, keeping lists whose address is of one of `kinds` (a project `30850`, an issue `30851`). The relay
+ * serves only entries filed in teams the reader can read, so a project the reader cannot read is never named.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-files-readers.md
+ */
+export async function listingsOfFile(query: QueryFn, file: string, kinds: readonly number[]): Promise<FileTopic[]> {
+  const isListing = (entry: ListEntry) => entry.file === file && kinds.some((kind) => entry.list.startsWith(`${kind}:`))
   // Paged: `#o` also returns every `order:` and `look:` change on the file (§6.14), one per move.
   const events = await readAll(query, [topicsOfFileFilter(file)])
-  const lists = [...new Set(listEntries(events).filter(isTopic).map((entry) => entry.list))]
+  const lists = [...new Set(listEntries(events).filter(isListing).map((entry) => entry.list))]
   if (lists.length === 0) return []
   const roots = await rootsOf(query, lists)
   const folderOfList = (list: string) => {
@@ -278,7 +294,7 @@ export async function topicsOfFile(query: QueryFn, file: string): Promise<FileTo
     return root ? folderOf(root) : null
   }
   return listEntries(events, folderOfList)
-    .filter((entry) => entry.listed && isTopic(entry))
+    .filter((entry) => entry.listed && isListing(entry))
     .map((entry) => ({ address: entry.list, root: roots.get(entry.list)!, entry }))
 }
 

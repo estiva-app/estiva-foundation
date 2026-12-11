@@ -17,6 +17,7 @@ import {
   topicLists,
   topicListFilter,
   topicsOfFile,
+  listingsOfFile,
 } from '../dist/index.js'
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
@@ -181,6 +182,33 @@ describe('which topics list a file, and what changed on it', () => {
     assert.deepEqual((await topicsOfFile(after, PROJECT_D)).map((t) => t.address), [TOPIC])
   })
 
+  it('finds the project that lists a signal, which a topics read leaves out (HIGH-8)', async () => {
+    const SIGNAL_D = '7db40030-6a1c-4150-8ea1-06fdf5c0441a'
+    const added = signed(planListInTopic(QA2, MS, { topic: { address: PROJECT, folder: OTHER_FOLDER }, file: SIGNAL_D })[0])
+    const query = relay([topicRoot, projectRoot, added, list(SIGNAL_D, MS)])
+    assert.deepEqual((await listingsOfFile(query, SIGNAL_D, [30850, 30851])).map((t) => t.address), [PROJECT])
+    assert.deepEqual((await topicsOfFile(query, SIGNAL_D)).map((t) => t.address), [TOPIC])
+    const off = relay([topicRoot, projectRoot, added, signed(planRemoveFromTopic(QA2, MS + 3000, { topic: { address: PROJECT, folder: OTHER_FOLDER }, file: SIGNAL_D })[0])])
+    assert.deepEqual(await listingsOfFile(off, SIGNAL_D, [30850, 30851]), [])
+  })
+
+  it('names no deleted project as listing a signal, and names it again once it is restored (§6.14, HIGH-8)', async () => {
+    const SIGNAL_D = '7db40030-6a1c-4150-8ea1-06fdf5c0441a'
+    const added = signed(planListInTopic(QA2, MS, { topic: { address: PROJECT, folder: OTHER_FOLDER }, file: SIGNAL_D })[0])
+    const deleted = (value: string, at: number) =>
+      signed({
+        pubkey: QA2,
+        created_at: Math.floor(at / 1000),
+        kind: 1851,
+        tags: [['a', PROJECT], ['O', PROJECT_D], ['field', 'deleted'], ['value', value], ['h', OTHER_FOLDER], ['ts', String(at)]],
+        content: '',
+      })
+    const gone = relay([projectRoot, added, deleted('true', MS + 1000)])
+    assert.deepEqual(await listingsOfFile(gone, SIGNAL_D, [30850, 30851]), [])
+    const back = relay([projectRoot, added, deleted('true', MS + 1000), deleted('', MS + 2000)])
+    assert.deepEqual((await listingsOfFile(back, SIGNAL_D, [30850, 30851])).map((t) => t.address), [PROJECT])
+  })
+
   it('never returns the topic’s entry when asking what changed on the project itself', async () => {
     const rename = signed({
       pubkey: QA2,
@@ -280,8 +308,10 @@ describe('which topics list a file, after it was moved on one many times', () =>
     }
     const all = relay([topicRoot, docRoot, ...events])
     // A relay that honours `limit` and `until`, newest first, and answers at most 1,000 a filter, as production's does.
+    // A list read's `limit` counts files, not events (§6.13): it is answered whole.
     const capped = async (filters: Record<string, unknown>[]) =>
       (await Promise.all(filters.map(async (f) => {
+        if (f.fields) return all([f])
         const hits = (await all([f])).filter((e) => typeof f.until !== 'number' || e.created_at <= f.until).sort((a, b) => b.created_at - a.created_at)
         return hits.slice(0, typeof f.limit === 'number' ? Math.min(f.limit, 1000) : 1000)
       }))).flat()
@@ -310,9 +340,10 @@ describe("many topics' lists at once (Peek's Topics screen)", () => {
     const planted = [30840, 30842, 30851].map((kind) => signed({ ...root(kind, QA2, DOC_D, OTHER_FOLDER), created_at: 1_787_000_100 }))
     const fake = signed({ ...root(30842, QA2, PROJECT_D, OTHER_FOLDER), created_at: 1_787_000_100 })
     const all = relay([topicRoot, projectRoot, ...planted, fake, list(PROJECT_D, MS), list(DOC_D, MS + 1)])
-    // A relay that honours `limit`, newest first.
+    // A relay that honours `limit`, newest first; a list read's `limit` counts files, not events (§6.13).
     const honouring = async (filters: Record<string, unknown>[]) =>
       (await Promise.all(filters.map(async (f) => {
+        if (f.fields) return all([f])
         const hits = (await all([f])).sort((a, b) => b.created_at - a.created_at)
         return typeof f.limit === 'number' ? hits.slice(0, f.limit) : hits
       }))).flat()
