@@ -1,0 +1,289 @@
+/**
+ * Signing and decrypting with the person's own key, by asking the signer on
+ * their device: Estiva ID's `/signer` page in a hidden frame (deabcb2d).
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-persons-key-lives-only-on-their-devices-and-a-lost-key-is-replaced-not-restored.md
+ *
+ * The app never receives the key. It asks in Nostr's remote-signer words
+ * (NIP-46 method names and parameters), sent as browser messages:
+ *
+ *     { id, method, params: string[] }   →   { id, result } | { id, error, message? }
+ *
+ * and the signer answers under the same rules `/sign` applies to that app
+ * (SPEC §4.3). Three answers change what the app does next:
+ *
+ * - **"locked"**, NIP-46's challenge `{ id, result: "auth_url", error: <url> }`:
+ *   no key is open on this browser. {@link DeviceSignerOptions.onLocked} gets the
+ *   Continue card's address to show the person, and the request stays open
+ *   until the signer answers it with the same id once the key opens.
+ * - **`not_on_device`**: this person's key does not open on devices yet; the
+ *   app keeps asking Estiva ID (`estivaIdSigner`). {@link DeviceSignerNotOnDevice}.
+ * - **`not_signed_in`**, or a pubkey other than the app's own sign-in: the
+ *   person signed out of Estiva ID. {@link DeviceSignerSignedOut}.
+ *
+ * No answer at all within {@link DEVICE_ANSWER_MS} means the signer is not
+ * there for this app (a preview or local address is no registered app, or
+ * Estiva ID could not be reached at the frame's first load):
+ * {@link DeviceSignerNoAnswer}, on which the app keeps asking Estiva ID.
+ *
+ * Like the rest of this package it names no ambient global: the frame and its
+ * messages come in through a {@link DeviceSignerTransport}, and
+ * {@link frameTransport} is the browser's.
+ */
+import type { Signer, SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
+
+declare const setTimeout: (run: () => void, ms: number) => unknown
+declare const clearTimeout: (handle: unknown) => void
+
+/** How long the signer may take to say anything about a request. A signature takes a few ms. */
+export const DEVICE_ANSWER_MS = 5_000
+
+export interface DeviceSignerRequest {
+  id: string
+  method: string
+  params: string[]
+}
+
+export interface DeviceSignerReply {
+  id: string
+  result?: string
+  error?: string
+  message?: string
+}
+
+/** How requests reach the signer and its replies come back. */
+export interface DeviceSignerTransport {
+  send(request: DeviceSignerRequest): void
+  /** Every reply the signer sends; returns a function that stops listening. */
+  listen(onReply: (reply: DeviceSignerReply) => void): () => void
+  close(): void
+}
+
+/** The signer refused, with the server's reason (`kind_not_allowed`, …). */
+export class DeviceSignerRefused extends Error {
+  constructor(
+    readonly code: string,
+    message?: string,
+  ) {
+    super(message ?? `The signer refused: ${code}`)
+    this.name = 'DeviceSignerRefused'
+  }
+}
+
+/** The person is no longer signed in to Estiva ID, or is someone else there now. */
+export class DeviceSignerSignedOut extends Error {
+  constructor() {
+    super('Signed out of Estiva ID')
+    this.name = 'DeviceSignerSignedOut'
+  }
+}
+
+/** This person's key does not open on devices yet: keep asking Estiva ID. */
+export class DeviceSignerNotOnDevice extends Error {
+  constructor() {
+    super('This key does not open on devices yet')
+    this.name = 'DeviceSignerNotOnDevice'
+  }
+}
+
+/** The signer did not answer at all: keep asking Estiva ID. */
+export class DeviceSignerNoAnswer extends Error {
+  constructor() {
+    super(`The signer on this device did not answer within ${DEVICE_ANSWER_MS / 1000} s`)
+    this.name = 'DeviceSignerNoAnswer'
+  }
+}
+
+export interface DeviceSignerOptions {
+  transport: DeviceSignerTransport
+  /**
+   * No key is open on this browser: show the person `url` (the Continue card).
+   * The request that met it is answered once the key opens.
+   */
+  onLocked: (url: string) => void
+  /** For tests. */
+  answerMs?: number
+}
+
+export interface DeviceSigner {
+  /** The signed-in person's pubkey, as the signer knows it. */
+  getPublicKey(): Promise<string>
+  signEvent(unsigned: Omit<UnsignedEvent, 'pubkey'> & { pubkey?: string }): Promise<SignedEvent>
+  /** NIP-44, the person to themselves (read state, mutes, follows). */
+  encryptToSelf(plaintext: string): Promise<string>
+  decryptFromSelf(ciphertext: string): Promise<string>
+  /**
+   * A {@link Signer} for the person this app signed in. The signer's own
+   * pubkey is compared with it once; a difference is {@link DeviceSignerSignedOut}.
+   */
+  asSigner(pubkey: string): Signer
+  close(): void
+}
+
+interface Pending {
+  resolve: (result: string) => void
+  reject: (error: Error) => void
+  timer: unknown
+}
+
+export function deviceSigner({
+  transport,
+  onLocked,
+  answerMs = DEVICE_ANSWER_MS,
+}: DeviceSignerOptions): DeviceSigner {
+  const pending = new Map<string, Pending>()
+  let next = 0
+
+  const stop = transport.listen((reply) => {
+    const waiting = pending.get(reply.id)
+    if (!waiting) return
+    clearTimeout(waiting.timer)
+    if (reply.result === 'auth_url' && typeof reply.error === 'string') {
+      // NIP-46: the same id is answered again once the key opens; no deadline meanwhile.
+      waiting.timer = undefined
+      onLocked(reply.error)
+      return
+    }
+    pending.delete(reply.id)
+    if (typeof reply.error === 'string') {
+      if (reply.error === 'not_signed_in') waiting.reject(new DeviceSignerSignedOut())
+      else if (reply.error === 'not_on_device') waiting.reject(new DeviceSignerNotOnDevice())
+      else waiting.reject(new DeviceSignerRefused(reply.error, reply.message))
+      return
+    }
+    if (typeof reply.result === 'string') waiting.resolve(reply.result)
+    else waiting.reject(new DeviceSignerRefused('bad_reply', 'The signer answered without a result'))
+  })
+
+  function ask(method: string, params: string[] = []): Promise<string> {
+    next += 1
+    const id = `${method}-${next}`
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new DeviceSignerNoAnswer())
+      }, answerMs)
+      pending.set(id, { resolve, reject, timer })
+      transport.send({ id, method, params })
+    })
+  }
+
+  async function signEvent(
+    unsigned: Omit<UnsignedEvent, 'pubkey'> & { pubkey?: string },
+  ): Promise<SignedEvent> {
+    const { kind, created_at, tags, content } = unsigned
+    const raw = await ask('sign_event', [JSON.stringify({ kind, created_at, tags, content })])
+    return JSON.parse(raw) as SignedEvent
+  }
+
+  const self: DeviceSigner = {
+    getPublicKey: () => ask('get_public_key'),
+    signEvent,
+    async encryptToSelf(plaintext) {
+      return ask('nip44_encrypt', [await self.getPublicKey(), plaintext])
+    },
+    async decryptFromSelf(ciphertext) {
+      return ask('nip44_decrypt', [await self.getPublicKey(), ciphertext])
+    },
+    asSigner(pubkey) {
+      let checked: Promise<void> | undefined
+      const check = () => {
+        checked ??= self.getPublicKey().then((theirs) => {
+          if (theirs !== pubkey) throw new DeviceSignerSignedOut()
+        })
+        checked.catch(() => {
+          checked = undefined
+        })
+        return checked
+      }
+      return {
+        pubkey,
+        // Estiva ID's signer, on the device rather than at the server.
+        kind: 'estiva-id',
+        async sign(unsigned) {
+          await check()
+          const signed = await signEvent(unsigned)
+          if (signed.pubkey !== pubkey) throw new DeviceSignerSignedOut()
+          return signed
+        },
+      }
+    },
+    close() {
+      stop()
+      for (const [, waiting] of pending) {
+        clearTimeout(waiting.timer)
+        waiting.reject(new DeviceSignerNoAnswer())
+      }
+      pending.clear()
+      transport.close()
+    },
+  }
+  return self
+}
+
+// --- The browser's transport --------------------------------------------------
+
+interface FrameLike {
+  src: string
+  hidden: boolean
+  contentWindow: { postMessage(message: unknown, targetOrigin: string): void } | null
+  addEventListener(type: 'load', listener: () => void): void
+  remove(): void
+}
+
+interface MessageEventLike {
+  source: unknown
+  origin: string
+  data: unknown
+}
+
+/** The browser objects {@link frameTransport} uses, injected so this package names no global. */
+export interface FrameHost {
+  createFrame(): FrameLike
+  appendFrame(frame: FrameLike): void
+  addMessageListener(listener: (event: MessageEventLike) => void): () => void
+}
+
+/**
+ * Estiva ID's `/signer` page in a hidden frame. `base` is Estiva ID's origin.
+ * Requests wait for the frame to load; replies are taken only from that frame.
+ */
+export function frameTransport(base: string, host: FrameHost): DeviceSignerTransport {
+  let end = base.length
+  while (end > 0 && base[end - 1] === '/') end--
+  const origin = base.slice(0, end)
+  const frame = host.createFrame()
+  frame.hidden = true
+  frame.src = `${origin}/signer`
+  const queue: DeviceSignerRequest[] = []
+  let loaded = false
+  frame.addEventListener('load', () => {
+    loaded = true
+    for (const request of queue.splice(0)) frame.contentWindow?.postMessage(request, origin)
+  })
+  host.appendFrame(frame)
+
+  const listeners = new Set<(reply: DeviceSignerReply) => void>()
+  const stop = host.addMessageListener((event) => {
+    if (event.origin !== origin || event.source !== frame.contentWindow) return
+    const reply = event.data as DeviceSignerReply
+    if (typeof reply?.id !== 'string') return
+    for (const listener of listeners) listener(reply)
+  })
+
+  return {
+    send(request) {
+      if (loaded) frame.contentWindow?.postMessage(request, origin)
+      else queue.push(request)
+    },
+    listen(onReply) {
+      listeners.add(onReply)
+      return () => listeners.delete(onReply)
+    },
+    close() {
+      stop()
+      listeners.clear()
+      frame.remove()
+    },
+  }
+}

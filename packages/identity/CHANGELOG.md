@@ -1,5 +1,22 @@
 # @estiva-app/identity
 
+## 0.6.0 — 2026-12-11
+
+**`deviceSigner`**: sign and decrypt with the person's own key by asking the
+signer on their device, Estiva ID's `/signer` page in a hidden frame
+(`frameTransport`), in Nostr's remote-signer words (NIP-46 method names over
+browser messages). The app never receives the key (deabcb2d).
+
+- "Locked" (NIP-46's `auth_url`) calls `onLocked` with the Continue card's
+  address; the request is answered once the key opens.
+- `DeviceSignerNotOnDevice` and `DeviceSignerNoAnswer`: keep asking Estiva ID
+  (`estivaIdSigner`). `DeviceSignerSignedOut`: sign in again.
+- `asSigner(pubkey)` compares the signer's pubkey with the app's own sign-in
+  once, and a signed event's author every time.
+- Refusals are `DeviceSignerRefused` with `/sign`'s reason (`kind_not_allowed`, …).
+
+No app uses it yet: Peek is first.
+
 ## 0.5.0 — 2026-12-08
 
 `signViaEstivaId` tells the page's open tally (in `@estiva-app/platform`

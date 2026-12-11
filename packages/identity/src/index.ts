@@ -48,7 +48,7 @@
  * The thing that made it possible was not cleverness — it was that a browser API
  * an app must inject is also a browser API a test can observe.
  */
-export const IDENTITY_VERSION = '0.5.0'
+export const IDENTITY_VERSION = '0.6.0'
 
 export {
   type KeyValueStore,
@@ -95,3 +95,19 @@ export {
   signViaEstivaId,
   estivaIdSigner,
 } from './signer.js'
+
+export {
+  type DeviceSigner,
+  type DeviceSignerOptions,
+  type DeviceSignerRequest,
+  type DeviceSignerReply,
+  type DeviceSignerTransport,
+  type FrameHost,
+  DEVICE_ANSWER_MS,
+  DeviceSignerRefused,
+  DeviceSignerSignedOut,
+  DeviceSignerNotOnDevice,
+  DeviceSignerNoAnswer,
+  deviceSigner,
+  frameTransport,
+} from './device-signer.js'
