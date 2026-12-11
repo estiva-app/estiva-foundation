@@ -215,9 +215,22 @@ export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { 
     content: '',
     tags: [
       ['d', mark.d], ['k', HIGHLIGHT_SOURCE_TYPE], ['h', mark.team], ['set', 'title', title], ...(word ? [['set', 'word', word]] : []), ...highlightSourceTags(mark.sources),
-      ...(mark.tell ? [['p', mark.tell]] : []),
+      ...(mark.tell ? [['p', mark.tell], [...TOLD_TAG]] : []),
     ],
   }
+}
+
+/**
+ * The searchable word on an event that tells someone (SPEC §6.1, §11.8): a delete naming whoever marked the signal,
+ * or an agent's mark naming whose page it is. The word is an index only; what happened is still the event's `field`,
+ * or that it is a mark.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-change-that-tells-someone-carries-the-word-told.md
+ */
+export const TOLD_TAG: readonly ['t', 'told'] = ['t', 'told']
+
+/** The one read for what tells `pubkey`: deletes of signals and agents' marks that name them and carry the word. */
+export function toldFilter(pubkey: string): { kinds: number[]; '#p': string[]; '#t': string[] } {
+  return { kinds: [1851, 30852], '#p': [pubkey], '#t': [TOLD_TAG[1]] }
 }
 
 /** One field of a highlight changed (SPEC §6.2): its title, its word, `sources` grown, or `deleted`. */
@@ -257,6 +270,7 @@ export function highlightChangeEvent(change: HighlightChange, createdAtMs: numbe
       ['ts', String(createdAtMs)],
       ['prev', change.prev],
       ...tell.map((p) => ['p', p]),
+      ...(tell.length ? [[...TOLD_TAG]] : []),
     ],
   }
 }

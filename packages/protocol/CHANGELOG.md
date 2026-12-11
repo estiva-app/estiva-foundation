@@ -4,6 +4,18 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.81.0 — 2026-12-11
+
+**Wire bytes: changed, for writers that tell someone.** An event that tells a
+person also carries the searchable word `["t", "told"]`, after its `p`: a
+signal's `deleted` change made by `highlightChangeEvent` with `tell`, and an
+agent's mark made by `markHighlightEvent` with `tell` (SPEC §6.1, §11.8; HIGH-9;
+record a-change-that-tells-someone-carries-the-word-told). A reader finds what
+tells it with one read, `toldFilter(me)` =
+`{"kinds": [1851, 30852], "#p": [me], "#t": ["told"]}`, instead of every change
+that names it (a Journal decider, an assignee). A delete or mark that tells
+nobody, and a restore, carry neither. New exports: `TOLD_TAG`, `toldFilter`.
+
 ## 0.80.0 — 2026-12-10
 
 **Wire bytes: new, for writers that pass it.** An agent's mark names whose file

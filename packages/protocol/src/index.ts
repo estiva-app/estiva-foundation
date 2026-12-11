@@ -350,6 +350,8 @@ export {
   resolvePassage,
   passagesOf,
   sourcesValue,
+  TOLD_TAG,
+  toldFilter,
   withPassage,
   type HighlightChange,
   type HighlightSources,
