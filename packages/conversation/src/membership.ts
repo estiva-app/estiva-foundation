@@ -13,7 +13,7 @@
  * | its author works for `P` | the root, by an agent whose profile names `P` as its owner (§6.5); ordered as the creation, and only the creation: nothing the agent writes later brings back an owner who left |
  * | took part | a message in the stream, by `P` |
  * | was mentioned | a message in the stream whose content names `P` (`nostr:npub…`) |
- * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`) and not `deleted`, with a non-empty `value`, carrying `["p", P]` |
+ * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`), not `deleted`, not a list's entry or answer (`lists:`, `status:`) and not told (`["t","told"]`), with a non-empty `value`, carrying `["p", P]` |
  * | was added, or joined | a `kind:1851` setting `member:<P>` to `true`, by anyone |
  * | through their agent | any row above naming, or signed by, an agent whose profile names `P` as its owner (§6.5): the agent is never a member, its person is. Its own messages (and an old Add it signed itself) put `P` in only as `P`'s first step: never back after `P`'s leave, never moving *since*. Nothing through an agent before {@link AGENT_ACTS_COUNT_FROM} turns unread. An agent's own leave is about nobody |
  *
