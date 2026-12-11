@@ -6,6 +6,20 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.143.0 — 2026-12-10
+
+**Manifest: nothing changes in what a manifest may declare or how it is read.**
+A team a person's agent archived stays archived (85a28cac, SPEC §3.2 `archived`,
+§3.3; record the-relay-reads-whose-agent-a-key-is-from-its-current-profile). A
+team's archive or restore now counts from a person's own agent whose person is
+one of the team's listed owners or admins and is on the relay-signed roster, the
+agent's owner read from its newest profile (§6.5). An agent's own owner or admin
+row counts for nothing, and a team whose only owner rows are agents has no owner,
+so the workspace's owners and admins look after it (their agents do not).
+`listFolders` and `resolveFolderContents` read the profiles of a team's archive
+authors and listed owners and admins in one more request, only when the team, or
+a team it lists, has an archive change.
+
 ## 0.142.0 — 2026-12-10
 
 **Manifest: nothing changes in what a manifest may declare or how it is read.**
