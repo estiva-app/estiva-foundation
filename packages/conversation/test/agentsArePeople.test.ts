@@ -20,7 +20,8 @@ const D = 'd68a8c78-5ec7-4652-b236-89ab57ac5b1e'
 const ISSUE = `30851:${KATERINA}:${D}` // Katerina's issue
 const TOPIC = `30840:${KATERINA}:${D}`
 // After the release: what an agent does tells its person from here on.
-const T1 = (conv.AGENT_ACTS_COUNT_FROM as number) + 1000
+const RELEASE = Date.UTC(2026, 11, 12) / 1000 // the second the release starts counting it (Miky, 11 Dec 2026)
+const T1 = RELEASE + 1000
 const mention = (pubkey: string) => `nostr:${encodeNpub(pubkey)}`
 
 // Whom each key stands for, as `personOfFrom` reads the profiles: Claude is Miky's, the bot is nobody's.
@@ -54,7 +55,7 @@ describe('NOA-4 — what an agent does places its person, never the agent', () =
   it('the agent commenting on someone else\'s file puts its person in, from that comment', () => {
     const events = [root(), comment(CLAUDE, T1 + 60)]
     assert.deepEqual(keys(events), [KATERINA, MIKY].sort())
-    assert.deepEqual(membershipOf(ISSUE, MIKY, events, standsFor), { member: true, since: T1 + 60 })
+    assert.deepEqual(membershipOf(ISSUE, MIKY, events, standsFor), { member: true, since: T1 + 60, until: T1 + 60 + 30 * 86400 })
   })
 
   it('the agent\'s comment never brings back its person who left', () => {
@@ -94,15 +95,51 @@ describe('NOA-4 — what an agent does places its person, never the agent', () =
     assert.equal(membershipOf(ISSUE, MIKY, events, standsFor).member, true)
   })
 
+  it('a reply reaches the person whose agent took part for 30 days after the agent\'s last comment, then only a name of them does', () => {
+    const DAY = 86400
+    const events = [root(), comment(CLAUDE, T1 + 50), comment(CLAUDE, T1 + 10 * DAY)]
+    const membership = membershipOf(ISSUE, MIKY, events, standsFor)
+    assert.equal(membership.member, true)
+    const judge = { stream: ISSUE, me: MIKY, mine: new Set([CLAUDE]), ...membership }
+    assert.equal(isUnread(comment(KATERINA, T1 + 39 * DAY), undefined, {}, judge), true)
+    assert.equal(isUnread(comment(KATERINA, T1 + 41 * DAY), undefined, {}, judge), false)
+    assert.equal(isUnread(comment(KATERINA, T1 + 41 * DAY, `${mention(MIKY)} still there?`), undefined, {}, judge), true)
+    assert.deepEqual(keys(events), [KATERINA, MIKY].sort())
+  })
+
+  it('the person\'s own comment ends the 30-day bound: their file reaches them as any member\'s', () => {
+    const events = [root(), comment(CLAUDE, T1 + 50), comment(MIKY, T1 + 60)]
+    const judge = { stream: ISSUE, me: MIKY, mine: new Set([CLAUDE]), ...membershipOf(ISSUE, MIKY, events, standsFor) }
+    assert.equal(isUnread(comment(KATERINA, T1 + 90 * 86400), undefined, {}, judge), true)
+  })
+
+  it('the agent naming itself in a comment never brings back its person who left', () => {
+    const events = [root(), member(MIKY, T1 + 10, MIKY, true), member(MIKY, T1 + 20, MIKY, false), comment(CLAUDE, T1 + 60, `${mention(CLAUDE)} here, closing this`)]
+    assert.equal(membershipOf(ISSUE, MIKY, events, standsFor).member, false)
+  })
+
+  it('the viewer\'s own read holds every leave of theirs, so an agent\'s comment past the horizon does not bring them back', () => {
+    const filters = conv.membershipFilters(MIKY, T1 - 90 * 86400, [CLAUDE], T1 - 30 * 86400)
+    assert.ok(filters.some((f: Record<string, unknown>) => JSON.stringify(f) === JSON.stringify({ kinds: [1851], authors: [MIKY], '#p': [MIKY] })))
+    const oldLeave = member(MIKY, T1 - 200 * 86400, MIKY, false)
+    const read = conv.foldMemberships(MIKY, [oldLeave, comment(CLAUDE, T1 + 60)], T1 + 100, new Set([CLAUDE]))
+    assert.equal(read.files.get(ISSUE)?.member, false)
+  })
+
+  it('the viewer\'s mentions hold a name of their own agent', () => {
+    const asks = comment(KATERINA, T1 + 60, `${mention(CLAUDE)} can you check?`)
+    assert.ok(conv.foldMemberships(MIKY, [asks], T1 + 100, new Set([CLAUDE])).mentioned.has(asks.id))
+  })
+
   it('a bot whose profile names nobody is nobody: its comment makes no member', () => {
     const events = [root(), comment(RELAYBOT, T1 + 30)]
     assert.deepEqual(keys(events), [KATERINA])
   })
 
   it('before the release, an agent\'s act makes its person a member but turns nothing older than the release unread', () => {
-    const before = (conv.AGENT_ACTS_COUNT_FROM as number) - 86400
+    const before = RELEASE - 86400
     const events = [root(), comment(CLAUDE, before)]
-    assert.deepEqual(membershipOf(ISSUE, MIKY, events, standsFor), { member: true, since: conv.AGENT_ACTS_COUNT_FROM })
+    assert.deepEqual(membershipOf(ISSUE, MIKY, events, standsFor), { member: true, since: RELEASE, until: before + 30 * 86400 })
   })
 })
 
@@ -120,7 +157,7 @@ describe('NOA-4 — a name of your agent is a mention of you', () => {
   })
 
   it('a name of the agent written before the release lights nothing', () => {
-    const before = (conv.AGENT_ACTS_COUNT_FROM as number) - 60
+    const before = RELEASE - 60
     assert.equal(unread(comment(KATERINA, before, mention(CLAUDE))), false)
   })
 
@@ -140,9 +177,28 @@ describe('NOA-4 — a place lists people only', () => {
     assert.deepEqual(placeListing(place, { events, ownerOf: standsFor }).map((l) => l.pubkey).sort(), [KATERINA, MIKY].sort())
   })
 
-  it('the agent joining the place itself puts nobody in', () => {
-    const events = [root(TOPIC), member(CLAUDE, T1 + 30, CLAUDE, true, TOPIC)]
+  it('a reply in a conversation only the agent took part in reaches its person for 30 days after the agent\'s last message', () => {
+    const DAY = 86400
+    const started = event({ kind: 9, pubkey: CLAUDE, created_at: T1, tags: [['h', D]] })
+    const reply = (at: number) => event({ kind: 9, pubkey: KATERINA, created_at: at, tags: [['h', D], ['e', started.id, '', 'reply']] })
+    const soon = reply(T1 + 29 * DAY)
+    const late = reply(T1 + 31 * DAY)
+    const reasons = unreadReasons([started, soon, late], MIKY, { mine: new Set([CLAUDE]) })
+    assert.equal(reasons.get(soon.id), 'reply-in-yours')
+    assert.notEqual(reasons.get(late.id), 'reply-in-yours')
+  })
+
+  it('an Add of the agent made before its person left stays ended by that leave', () => {
+    const before = T1 - 5000 // both before the release started counting it
+    const events = [root(TOPIC), member(CLAUDE, before, KATERINA, true, TOPIC), member(MIKY, before + 100, MIKY, false, TOPIC)]
     assert.equal(followingOf(place, MIKY, { events, ownerOf: standsFor }).in, false)
-    assert.deepEqual(placeListing(place, { events, ownerOf: standsFor }).map((l) => l.pubkey), [KATERINA])
+  })
+
+  it('the agent joining the place itself puts its person in, but never back after their leave', () => {
+    const joined = [root(TOPIC), member(CLAUDE, T1 + 30, CLAUDE, true, TOPIC)]
+    assert.equal(followingOf(place, MIKY, { events: joined, ownerOf: standsFor }).in, true)
+    assert.deepEqual(placeListing(place, { events: joined, ownerOf: standsFor }).map((l) => l.pubkey).sort(), [KATERINA, MIKY].sort())
+    const left = [root(TOPIC), member(KATERINA, T1 + 10, MIKY, true, TOPIC), member(MIKY, T1 + 20, MIKY, false, TOPIC), member(CLAUDE, T1 + 30, CLAUDE, true, TOPIC)]
+    assert.equal(followingOf(place, MIKY, { events: left, ownerOf: standsFor }).in, false)
   })
 })

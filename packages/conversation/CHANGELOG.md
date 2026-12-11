@@ -19,9 +19,15 @@ own agent is a mention of you (`namesMe`; `StreamJudge.mine`, `PlaceJudge.mine`,
 `UnreadReasonOptions.mine`), and your agents' messages put you in a place's
 conversation. Nothing through an agent before `AGENT_ACTS_COUNT_FROM` turns
 unread. `membershipFilters` runs its three legs again for the person's agents,
-bounded by `agentsSince` (30 days). Pass `personOfFrom(profiles)` (or
-`ownersOf`) built from every profile the app reads: without it, every key is
-read as a person.
+bounded by `agentsSince` (30 days), and reads the person's own changes to
+themselves with no bound, so a leave older than the horizon still holds. A
+person whose only part in a file is their agent's taking part gets
+`Membership.until`, 30 days after the agent's last message there
+(`AGENT_REACHES_FOR_SECONDS`): pass it into `StreamJudge.until` (and
+`StreamTerms` carries it), and past it only a name of them lights. A place's
+conversation only your agent took part in is bounded the same way. Pass
+`personOfFrom(profiles)` (or `ownersOf`) built from every profile the app
+reads: without it, every key is read as a person.
 
 ## 0.61.0 — 2026-12-10
 

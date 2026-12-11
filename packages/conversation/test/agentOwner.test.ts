@@ -87,7 +87,7 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
     const katerinas = `30851:${KATERINA}:${D}`
     const events = [root(katerinas, KATERINA), comment(CLAUDE, T0 + 60, katerinas)]
     // An act before the release counts for membership, but turns nothing older than the release unread.
-    assert.deepEqual(membershipOf(katerinas, MIKY, events, claudeIsMikys), { member: true, since: conv.AGENT_ACTS_COUNT_FROM })
+    assert.deepEqual(membershipOf(katerinas, MIKY, events, claudeIsMikys), { member: true, since: conv.AGENT_ACTS_COUNT_FROM, until: T0 + 60 + 30 * 86400 })
     assert.deepEqual([...membersOf(katerinas, events, claudeIsMikys).keys()].sort(), [KATERINA, MIKY].sort())
   })
 
@@ -119,6 +119,7 @@ describe('THEJ-2 — the viewer\'s own read', () => {
       { kinds: [1111, 9], authors: [CLAUDE], since: agentsSince, limit: 1000 },
       { kinds: [1111, 9], '#p': [CLAUDE], since: agentsSince, limit: 1000 },
       { kinds: [1111], '#P': [CLAUDE], since: agentsSince, limit: 1000 },
+      { kinds: [1851], authors: [MIKY], '#p': [MIKY], limit: 1000 },
     ])
     assert.equal(filters[0].since, NOW - HORIZON_SECONDS)
   })

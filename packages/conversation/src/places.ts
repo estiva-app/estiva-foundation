@@ -42,7 +42,7 @@ import {
   streamMarkerOf,
   threadContext,
 } from './readState.js'
-import { AGENT_ACTS_COUNT_FROM, anchorIdsOf, anchorsOf, namesMe } from './strength.js'
+import { AGENT_ACTS_COUNT_FROM, AGENT_REACHES_FOR_SECONDS, anchorIdsOf, anchorsOf, namesMe } from './strength.js'
 import { groupThreads } from './threads.js'
 import { lightsIn, seenIn, type StreamJudge } from './unread.js'
 
@@ -146,7 +146,11 @@ export interface Following {
   addedBy?: string
 }
 
-type Act = { event: Event; act: 'creation' | 'level' | 'clear' | 'join' | 'leave'; level?: Level }
+/**
+ * `weak`: `P`'s agent joining by itself, which counts only as `P`'s first act (never back after a leave).
+ * `from`: where a join through `P`'s agent starts `P`, never before {@link AGENT_ACTS_COUNT_FROM}.
+ */
+type Act = { event: Event; act: 'creation' | 'level' | 'clear' | 'join' | 'leave'; level?: Level; weak?: boolean; from?: number }
 
 /** The person's own acts on the place, in §6.3's order: the first record first, a leave before a join in a tie. */
 function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?: StandsFor): Act[] {
@@ -179,14 +183,17 @@ function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?
       // An Add of `P`'s agent, by someone else, is an Add of `P` (§11.8). The agent's own join or leave, and a level
       // it sets, are about nobody: only `P` changes where `P` stands.
       const member = memberOfField(field)
-      if (member !== undefined && member !== person && value === 'true' && change.pubkey !== member && personOf(member, ownerOf) === person) {
-        // Nothing before the release that started counting it turns unread (Miky, 11 Dec 2026).
-        acts.push({ event: { ...change, created_at: Math.max(change.created_at, AGENT_ACTS_COUNT_FROM) }, act: 'join' })
+      if (member !== undefined && member !== person && value === 'true' && personOf(member, ownerOf) === person) {
+        // Nothing before the release that started counting it turns unread (Miky, 11 Dec 2026). An Add the agent
+        // signed itself is its own taking part: it counts only as `P`'s first act, as on a file.
+        // It sorts at its own second, so a later leave of `P` still ends it; only where `P` starts is floored.
+        acts.push({ event: change, act: 'join', from: Math.max(change.created_at, AGENT_ACTS_COUNT_FROM), weak: change.pubkey === member })
       }
     }
   }
   const rank = (a: Act) => (a.act === 'creation' ? 0 : 1)
-  return acts.sort((a, b) => rank(a) - rank(b) || byOrder(a.event, b.event) || Number(a.act !== 'leave') - Number(b.act !== 'leave'))
+  const ordered = acts.sort((a, b) => rank(a) - rank(b) || byOrder(a.event, b.event) || Number(a.act !== 'leave') - Number(b.act !== 'leave'))
+  return ordered.filter((a, i) => !a.weak || i === 0)
 }
 
 function addressOf(event: Pick<SignedEvent, 'kind' | 'pubkey' | 'tags'>): string | undefined {
@@ -343,7 +350,7 @@ export function followingOf(place: Place, person: string, facts: PlaceFacts): Fo
   const joined = after.find((a) => a.act === 'join')
   if (joined) {
     out.ways.push('added')
-    starts.push(joined.event.created_at)
+    starts.push(joined.from ?? joined.event.created_at)
     if (joined.event.pubkey !== person) out.addedBy = joined.event.pubkey
   }
   // 3. Made it: the first record orders before everything, so any leave ends it.
@@ -665,14 +672,26 @@ function eachMessage<E extends Message>(
   const conversation = (root: E | undefined, list: readonly E[], rootId: string) => {
     const all = root ? [root, ...list] : [...list]
     let inSince: number | undefined
+    // In only through `me`'s agents: told until AGENT_REACHES_FOR_SECONDS after the last of their messages.
+    let strong = false
+    let lastMine: number | undefined
     for (const m of all) {
-      const at = m.pubkey === me || namesMe(m, me, mine) ? m.created_at : mine?.has(m.pubkey) ? Math.max(m.created_at, AGENT_ACTS_COUNT_FROM) : undefined
+      const own = m.pubkey === me || namesMe(m, me, mine)
+      const byMine = !own && !!mine?.has(m.pubkey)
+      const at = own ? m.created_at : byMine ? Math.max(m.created_at, AGENT_ACTS_COUNT_FROM) : undefined
+      if (own) strong = true
+      if (byMine) lastMine = Math.max(lastMine ?? 0, m.created_at)
       if (at !== undefined) inSince = inSince === undefined ? at : Math.min(inSince, at)
     }
-    if (root && keep(root, undefined, inSince)) out.push(root)
+    const until = strong || lastMine === undefined ? undefined : lastMine + AGENT_REACHES_FOR_SECONDS
+    const inFor = (m: E) => (until !== undefined && m.created_at > until ? undefined : inSince)
+    if (root && keep(root, undefined, inFor(root))) out.push(root)
     for (const reply of list) {
-      const answersMe = reply.tags.some((t) => t[0] === 'p' && (t[1] === me || (!!mine?.has(t[1]) && reply.created_at >= AGENT_ACTS_COUNT_FROM)))
-      if (keep(reply, rootId, answersMe ? Math.min(inSince ?? reply.created_at, reply.created_at) : inSince)) out.push(reply)
+      const answersMe = reply.tags.some(
+        (t) => t[0] === 'p' && (t[1] === me || (!!mine?.has(t[1]) && reply.created_at >= AGENT_ACTS_COUNT_FROM && reply.created_at <= (lastMine ?? 0) + AGENT_REACHES_FOR_SECONDS)),
+      )
+      const at = inFor(reply)
+      if (keep(reply, rootId, answersMe ? Math.min(at ?? reply.created_at, reply.created_at) : at)) out.push(reply)
     }
   }
   for (const root of roots) conversation(root, replies[root.id] ?? [], root.id)

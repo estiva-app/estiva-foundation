@@ -40,6 +40,8 @@ export interface StreamJudge {
   member: boolean
   /** Unix seconds `me` became a member; undefined for a channel, where the roster has no join time. */
   since?: number
+  /** {@link membershipOf}'s `until`: past it, only a name of `me` lights. */
+  until?: number
   /** Whether `me` muted the stream (`estiva:muted:v1`). A mention still counts. */
   muted?: boolean
   /**
@@ -94,6 +96,7 @@ export function lightsIn(message: Pick<Message, 'pubkey' | 'content' | 'created_
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
   if (!mentioned && judge.mine?.has(message.pubkey)) return false
   if (!mentioned && (!judge.member || judge.muted)) return false
+  if (!mentioned && judge.until !== undefined && message.created_at > judge.until) return false
   return judge.since === undefined || message.created_at >= judge.since
 }
 

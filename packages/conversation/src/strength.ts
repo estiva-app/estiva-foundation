@@ -269,6 +269,13 @@ export function peopleNamedInBody(body: string): Set<string> {
 export const AGENT_ACTS_COUNT_FROM = 1797033600
 
 /**
+ * How long a file someone else made keeps telling a person whose only part in it is their agent's taking
+ * part: from the agent's last message there (Miky, 11 Dec 2026: "30 days"). They stay a member after it,
+ * and a message that names them, or anything they do there themselves, still reaches them.
+ */
+export const AGENT_REACHES_FOR_SECONDS = 30 * 24 * 60 * 60
+
+/**
  * Whether a message names `me` (§11.8): by their own key, or by the key of one
  * of their own agents (`mine`, `ownAgentsOf`). A name of your agent is a name
  * of you, so a request to your Claude reaches you as a mention would. A message

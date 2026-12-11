@@ -33,7 +33,7 @@ import { changeTypeTags, fileIdOf, type SignedEvent, type UnsignedEvent } from '
 import { FILE_ADDRESS as ADDRESS, FOLDER_ID, KIND_APP_DATA, KIND_CHANGE, KIND_COMMENT, KIND_MESSAGE } from './kinds.js'
 import { byOrder } from './order.js'
 import type { StandsFor } from './people.js'
-import { AGENT_ACTS_COUNT_FROM, anchorsOf, isAbout, isCommentOn, peopleNamedInBody } from './strength.js'
+import { AGENT_ACTS_COUNT_FROM, AGENT_REACHES_FOR_SECONDS, anchorsOf, isAbout, isCommentOn, peopleNamedInBody } from './strength.js'
 import { groupThreads } from './threads.js'
 
 export { KIND_CHANGE }
@@ -117,6 +117,12 @@ export interface Membership {
   member: boolean
   /** Unix seconds: the `created_at` of the first join after the last leave. Undefined when not a member. */
   since?: number
+  /**
+   * Unix seconds after which a message no longer reaches the member by membership: set only when their one
+   * part in the file is their agent's taking part, {@link AGENT_REACHES_FOR_SECONDS} after its last message
+   * there. A name of them still reaches them; their own act clears it.
+   */
+  until?: number
 }
 
 const NOT_A_MEMBER: Membership = { member: false }
@@ -163,7 +169,9 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
   for (const message of streamOf(file, events)) {
     add(message.pubkey, message, true, { weak: true })
-    for (const person of peopleNamedInBody(message.content)) add(person, message, true)
+    // A name of the writer's own person (an agent naming itself, a person their own agent) is the writer taking part.
+    const writer = personOf(message.pubkey)
+    for (const named of peopleNamedInBody(message.content)) add(named, message, true, { weak: named !== writer && personOf(named) === writer })
   }
 
   const id = file.split(':').slice(2).join(':')
@@ -223,23 +231,33 @@ function fold(steps: readonly Step[] | undefined): Membership {
   // an agent counts from its second, but for unread never before AGENT_ACTS_COUNT_FROM.
   // A weak join (the person's agent taking part) counts only as the person's first
   // step: after a leave it brings nobody back, and after a join it moves nothing.
+  // A member only by weak joins is told until 30 days after the agent's last one (Miky, 11 Dec 2026).
   let member = false
   let stepped = false
   let since: number | undefined
+  let weakOnly = false
+  let lastWeak = 0
   for (const step of ordered) {
     const first = !stepped
     stepped = true
     if (!step.join) {
       member = false
       since = undefined
+      weakOnly = false
       continue
     }
-    if (step.weak && !first) continue
+    if (step.weak && !first) {
+      if (member && weakOnly) lastWeak = Math.max(lastWeak, step.event.created_at)
+      continue
+    }
     const at = step.viaAgent ? Math.max(step.event.created_at, AGENT_ACTS_COUNT_FROM) : step.event.created_at
     since = member && since !== undefined ? Math.min(since, at) : at
     member = true
+    weakOnly = !!step.weak
+    if (step.weak) lastWeak = step.event.created_at
   }
-  return member ? { member: true, since } : NOT_A_MEMBER
+  if (!member) return NOT_A_MEMBER
+  return weakOnly ? { member: true, since, until: lastWeak + AGENT_REACHES_FOR_SECONDS } : { member: true, since }
 }
 
 /**
@@ -296,6 +314,9 @@ export function membershipFilters(person: string, since?: number, agents?: Itera
           { kinds: [KIND_COMMENT, KIND_MESSAGE], authors: own, ...agentsBound },
           { kinds: [KIND_COMMENT, KIND_MESSAGE], '#p': own, ...agentsBound },
           { kinds: [KIND_COMMENT], '#P': own, ...agentsBound },
+          // Every leave of the person's own, unbounded, so an agent's comment never reads as their first step on a
+          // file they left before the horizon (75 KB for Miky on 11 Dec).
+          { kinds: [KIND_CHANGE], authors: [person], '#p': [person] },
         ]
       : []),
   ]
