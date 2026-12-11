@@ -2,7 +2,7 @@
  * What an app gets from `deviceFirst`: the device's answer, or Estiva ID's where
  * the device cannot answer, with the errors the app already classifies on.
  */
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { deviceFirst, deviceSigner } from '../dist/index.js'
 
@@ -46,10 +46,11 @@ function http() {
   return { asked, fetch }
 }
 
-function make(f: ReturnType<typeof fake> | undefined, h = http()) {
+function make(f: ReturnType<typeof fake> | undefined, h = http(), pubkey?: string) {
   let signedViaId = 0
   const first = deviceFirst({
     base: 'https://id.example',
+    ...(pubkey ? { pubkey: () => pubkey } : {}),
     signer: f ? f.signer : () => undefined,
     signViaEstivaId: async (u) => {
       signedViaId++
@@ -114,8 +115,50 @@ describe('signing and decrypting on the device first', () => {
     assert.equal(m.id(), 0)
   })
 
+  it('signs through Estiva ID, as the token’s person, when the app names no sign-in to compare with', async () => {
+    const f = fake(signedBy(OTHER))
+    const m = make(f)
+    await m.first.sign({ ...unsigned, pubkey: '' }, 'tok')
+    assert.equal(m.id(), 1)
+    assert.equal(f.sent.length, 0)
+  })
+
+  it('does not decrypt for another person’s key when the account was switched in another tab', async () => {
+    const f = fake((r) => (r.method === 'get_public_key' ? { id: r.id, result: OTHER } : { id: r.id, result: 'secret' }))
+    const m = make(f, http(), MINE)
+    await assert.rejects(m.first.decrypt('ct', 'tok'), { name: 'Nip44Refused', status: 401 })
+    await assert.rejects(m.first.encrypt('p', 'tok'), { name: 'Nip44Refused', status: 401 })
+    assert.equal(f.sent.filter((r) => r.method.startsWith('nip44')).length, 0)
+    assert.deepEqual(m.h.asked, [])
+  })
+
+  it('does not hand a slow signer’s work to Estiva ID once the signer has answered on this page', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    let silent = false
+    const f = fake((r) => (silent ? undefined : { id: r.id, result: r.method === 'get_public_key' ? MINE : 'plain' }))
+    const m = make(f, http(), MINE)
+    assert.equal(await m.first.decrypt('ct', 'tok'), 'plain')
+    silent = true
+    const slow = m.first.decrypt('ct2', 'tok')
+    const refused = assert.rejects(slow, { name: 'SignerNoAnswer' })
+    // Let the request reach the signer, then let its 5 s run out.
+    await new Promise((resolve) => setImmediate(resolve))
+    mock.timers.tick(5_000)
+    await refused
+    assert.deepEqual(m.h.asked, [])
+    mock.timers.reset()
+  })
+
   it('refuses with the status the server gives for the reason, so the app does not retry', async () => {
-    const m = make(fake((r) => ({ id: r.id, error: r.method === 'sign_event' ? 'kind_not_allowed' : 'undecryptable' })))
+    const m = make(
+      fake((r) =>
+        r.method === 'get_public_key'
+          ? { id: r.id, result: MINE }
+          : { id: r.id, error: r.method === 'sign_event' ? 'kind_not_allowed' : 'undecryptable' },
+      ),
+      http(),
+      MINE,
+    )
     await assert.rejects(m.first.sign(unsigned, 'tok'), { name: 'SignRefused', status: 422 })
     await assert.rejects(m.first.decrypt('ct', 'tok'), { name: 'Nip44Refused', status: 400 })
     assert.equal(m.id(), 0)

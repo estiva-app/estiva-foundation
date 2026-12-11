@@ -28,7 +28,7 @@ import {
   DeviceSignerSignedOut,
   type DeviceSigner,
 } from './device-signer.js'
-import { SignerTokenExpired, SignRefused } from './signer.js'
+import { SignerNoAnswer, SignerTokenExpired, SignRefused } from './signer.js'
 import type { Signer } from '@estiva-app/protocol'
 
 /** `POST /nip44/*` answered, and not with 200. */
@@ -73,6 +73,8 @@ export interface DeviceFirstOptions {
   /** Wraps each wait on Estiva ID for `/nip44/*`, so the page-open timing can name it; returns the call that ends it. */
   waiting?: () => () => void
   fetch?: Nip44Fetch
+  /** The pubkey this app's own sign-in holds, for what an app signs or decrypts without naming one. */
+  pubkey?: () => string | undefined
   /** Tells that this page now asks Estiva ID (once). */
   onFallback?: (why: 'not_on_device' | 'no_answer') => void
 }
@@ -87,6 +89,25 @@ export interface DeviceFirst {
 
 export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
   let fallen = false
+  let answered = false
+
+  // Whose key the signer holds is compared with the app's own sign-in once, before anything is encrypted or
+  // decrypted (SPEC §4.3): a person who switched accounts in another tab is signed out here, not read as someone else.
+  const checked = new Map<string, Promise<void>>()
+  const sameAsSignIn = (signer: DeviceSigner, pubkey: string): Promise<void> => {
+    let found = checked.get(pubkey)
+    if (!found) {
+      found = signer.getPublicKey().then((theirs) => {
+        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
+      })
+      found.catch(() => checked.delete(pubkey))
+      checked.set(pubkey, found)
+    }
+    return found
+  }
+
+  /** Whose sign-in this app holds: the caller's, else the event's, else the app's own. */
+  const signedInAs = (given?: string): string | undefined => given || options.pubkey?.() || undefined
 
   // One per person: a signer compares the signed-in pubkey once, not on every signature.
   const signers = new Map<string, Signer>()
@@ -118,16 +139,22 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     const signer = device()
     if (!signer) return undefined
     try {
-      return await run(signer)
+      const result = await run(signer)
+      answered = true
+      return result
     } catch (error) {
       if (error instanceof DeviceSignerNotOnDevice) {
         fallBack('not_on_device')
         return undefined
       }
       if (error instanceof DeviceSignerNoAnswer) {
+        // Only a signer that never answered on this page is no signer for it (a preview, no registered app).
+        // One that has answered and then stalled is slow: asking Estiva ID now would show it what the person signs.
+        if (answered) throw new SignerNoAnswer()
         fallBack('no_answer')
         return undefined
       }
+      answered = true
       if (error instanceof DeviceSignerSignedOut) throw signedOut()
       if (error instanceof DeviceSignerRefused) throw refused(error)
       throw error
@@ -158,21 +185,23 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
       return fallen
     },
     async sign(unsigned, token, expectedPubkey) {
+      const mine = signedInAs(expectedPubkey)
+      // No sign-in to compare with: Estiva ID signs as the token's person, which is what the app holds.
+      if (!mine) return options.signViaEstivaId(unsigned, token, expectedPubkey)
       const signed = await onDevice(
-        async (signer) => {
-          const result = expectedPubkey
-            ? await signerFor(signer, expectedPubkey).sign(unsigned)
-            : await signer.signEvent(unsigned)
-          return result
-        },
+        (signer) => signerFor(signer, mine).sign(unsigned),
         () => new SignerTokenExpired(),
         (error) => new SignRefused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       return signed ?? options.signViaEstivaId(unsigned, token, expectedPubkey)
     },
     async encrypt(plaintext, token) {
+      const mine = signedInAs()
       const ciphertext = await onDevice(
-        (signer) => signer.encryptToSelf(plaintext),
+        async (signer) => {
+          if (mine) await sameAsSignIn(signer, mine)
+          return signer.encryptToSelf(plaintext)
+        },
         () => new Nip44Refused(401, 'Signed out of Estiva ID'),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
@@ -180,8 +209,12 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
       return ((await nip44('encrypt', { plaintext }, token)) as { ciphertext: string }).ciphertext
     },
     async decrypt(ciphertext, token) {
+      const mine = signedInAs()
       const plaintext = await onDevice(
-        (signer) => signer.decryptFromSelf(ciphertext),
+        async (signer) => {
+          if (mine) await sameAsSignIn(signer, mine)
+          return signer.decryptFromSelf(ciphertext)
+        },
         () => new Nip44Refused(401, 'Signed out of Estiva ID'),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
