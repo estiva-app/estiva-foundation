@@ -114,7 +114,7 @@ describe('NOA-4 — what an agent does places its person, never the agent', () =
     const read = conv.foldMemberships(MIKY, [root(), comment(CLAUDE, T1 + 50)], now, agents)
     const terms = conv.streamTermsOf(ISSUE, read, MIKY, new Set(), agents)
     const frontier = { me: MIKY, mine: agents, merged: {}, nowSeconds: now, horizonSeconds: 90 * DAY }
-    const lit = (at: number) => conv.streamHasUnread([{ id: `r${at}`, at, by: KATERINA, root: `r${at}` }], conv.fileContext(ISSUE), terms, frontier, () => false)
+    const lit = (at: number) => conv.streamHasUnread([{ id: `r${at}`, at, by: KATERINA, root: `r${at}` }], conv.fileContext(ISSUE)!, terms, frontier, () => false)
     assert.equal(lit(T1 + 29 * DAY), true)
     assert.equal(lit(T1 + 31 * DAY), false)
   })
