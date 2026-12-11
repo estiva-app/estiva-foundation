@@ -115,6 +115,9 @@ describe('C17 — membership fold', () => {
     assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, `status:${SIGNAL_D}`, 'open', told)]).member, false)
     const accepted = event({ kind: 1851, pubkey: ALICE, created_at: T0 + 10, tags: [['a', ISSUE], ['set', `lists:${SIGNAL_D}`, 'true'], ['h', FOLDER], ...told] })
     assert.equal(membershipOf(ISSUE, BOB, [accepted]).member, false)
+    // A several-field change carrying the told word places nobody, even when it sets another field too.
+    const mixed = event({ kind: 1851, pubkey: ALICE, created_at: T0 + 10, tags: [['a', ISSUE], ['set', `lists:${SIGNAL_D}`, 'true'], ['set', 'summary', 'From the call'], ['h', FOLDER], ...told] })
+    assert.equal(membershipOf(ISSUE, BOB, [mixed]).member, false)
     // Control: an assignee change naming BOB still places him.
     assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, 'assignee', BOB, [['p', BOB]])]).member, true)
   })

@@ -62,6 +62,9 @@ export function isListField(field: string | undefined): boolean {
   return !!field && (field.startsWith('lists:') || field.startsWith('status:'))
 }
 
+/** Whether a change carries the searchable word `["t", "told"]`: its `p` tells, and places nobody (§6.14, §11.8). */
+const isTold = (change: Event) => change.tags.some((t) => t[0] === 't' && t[1] === 'told')
+
 const PUBKEY = /^[0-9a-f]{64}$/
 
 type Event = Pick<SignedEvent, 'id' | 'pubkey' | 'kind' | 'created_at' | 'tags' | 'content'>
@@ -191,7 +194,8 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
       // A several-field change never carries a `member:<P>` or `follow:<P>` (§11.8), so one is not
       // read here; the `p` it carries places people when any other field it sets has a value.
       // A list's entry or answer names whoever marked the signal it lists and places nobody (§6.14, §11.8).
-      if (sets.some((t) => !isMembershipField(t[1]) && !isListField(t[1]) && t[2])) addNamed(change)
+      // A change carrying the told word places nobody, whatever else it sets: its `p` cannot be tied to one `set`.
+      if (!isTold(change) && sets.some((t) => !isMembershipField(t[1]) && !isListField(t[1]) && t[2])) addNamed(change)
       continue
     }
     const field = tag(change, 'field')
