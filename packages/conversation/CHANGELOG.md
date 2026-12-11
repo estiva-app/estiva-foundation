@@ -6,6 +6,29 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.62.0 — 2026-12-11
+
+**SPEC: §11.8, §6.5 (NOA-4).** A file's and a place's members are people:
+every key the fold reads stands for its person first (`StandsFor`: an
+agent's key for the person its profile names, an ownerless bot for nobody),
+so `membersOf` and `placeListing` never return an agent. What an agent does
+counts for its person: its comment or message (a join that never brings back
+a person who left), a name of it in a message, a placement or assignment of
+it, an old Add of it. An agent's own leave is about nobody. A name of your
+own agent is a mention of you (`namesMe`; `StreamJudge.mine`, `PlaceJudge.mine`,
+`UnreadReasonOptions.mine`), and your agents' messages put you in a place's
+conversation. Nothing through an agent before `AGENT_ACTS_COUNT_FROM` turns
+unread. `membershipFilters` runs its three legs again for the person's agents,
+bounded by `agentsSince` (30 days), and reads the person's own changes to
+themselves with no bound, so a leave older than the horizon still holds. A
+person whose only part in a file is their agent's taking part gets
+`Membership.until`, 30 days after the agent's last message there
+(`AGENT_REACHES_FOR_SECONDS`): pass it into `StreamJudge.until` (and
+`StreamTerms` carries it), and past it only a name of them lights. A place's
+conversation only your agent took part in is bounded the same way. Pass
+`personOfFrom(profiles)` (or `ownersOf`) built from every profile the app
+reads: without it, every key is read as a person.
+
 ## 0.61.0 — 2026-12-10
 
 **SPEC: none.** `ReferenceType` gains `'highlight'`: `[` and ⌘K can offer a

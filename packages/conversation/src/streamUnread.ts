@@ -12,8 +12,9 @@
  * reads them: the app hands in the merged markers and the muted set it holds.
  */
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
-import { candidateFilesOf, membershipFilters, membershipOf, mentions, type Membership } from './membership.js'
+import { candidateFilesOf, membershipFilters, membershipOf, type Membership } from './membership.js'
 import { ownerOfAgents } from './people.js'
+import { AGENT_REACHES_FOR_SECONDS, namesMe } from './strength.js'
 import { READ_STATE_HORIZON_DAYS, fileContext } from './readState.js'
 import { isUnread } from './unread.js'
 
@@ -44,6 +45,8 @@ export interface StreamFrontier {
 export interface StreamTerms {
   member: boolean
   since?: number
+  /** As {@link Membership.until}. */
+  until?: number
   muted: boolean
 }
 
@@ -79,6 +82,7 @@ export function streamHasUnread(
     mine: frontier.mine,
     member: terms.member,
     since: terms.since,
+    until: terms.until,
     muted: terms.muted,
     floor: frontier.nowSeconds - frontier.horizonSeconds,
   }
@@ -106,7 +110,7 @@ export const HORIZON_SECONDS = READ_STATE_HORIZON_DAYS * 24 * 60 * 60
  * every app finds the same ones: for Miky's Claude on 1 Dec 2026, 242 comments (280 KB) in 30 days
  * against 1,860 (2.2 MB) in the 90-day horizon. Only finding an older unread comment lapses, never the membership.
  */
-export const AGENT_FILES_HORIZON_SECONDS = 30 * 24 * 60 * 60
+export const AGENT_FILES_HORIZON_SECONDS = AGENT_REACHES_FOR_SECONDS
 
 /**
  * The filters that find every file the viewer may be a member of (§11.8), bounded by the horizon: three,
@@ -152,7 +156,8 @@ export function foldMemberships(pubkey: string, events: readonly SignedEvent[], 
   const byFile = new Map<string, SignedEvent[]>()
   const mentioned = new Set<string>()
   for (const event of events) {
-    if (mentions(event, pubkey)) mentioned.add(event.id)
+    // A name of the viewer's own agent is a name of them (§11.8).
+    if (namesMe(event, pubkey, agents)) mentioned.add(event.id)
     for (const file of candidateFilesOf(event)) {
       const list = byFile.get(file)
       if (list) list.push(event)
@@ -197,7 +202,7 @@ export function streamTermsOf(
   const isMuted = muted.has(key)
   if (fileContext(key) === undefined) return { member: false, muted: isMuted }
   const folded = read.files.get(key)
-  if (folded) return { member: folded.member, since: folded.since, muted: isMuted }
+  if (folded) return { member: folded.member, since: folded.since, ...(folded.until !== undefined ? { until: folded.until } : {}), muted: isMuted }
   if (isOwn(authorOfAddress(key), me, agents)) return { member: true, since: read.floor, muted: isMuted }
   return { member: false, muted: isMuted }
 }

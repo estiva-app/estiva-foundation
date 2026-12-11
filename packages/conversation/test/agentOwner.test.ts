@@ -52,7 +52,8 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
   it('the owner joins at the creation\'s second, as its author does', () => {
     const events = [root(), comment(KATERINA, T0 + 60)]
     assert.deepEqual(membershipOf(ENTRY, MIKY, events, claudeIsMikys), { member: true, since: T0 })
-    assert.deepEqual([...membersOf(ENTRY, events, claudeIsMikys).keys()].sort(), [CLAUDE, KATERINA, MIKY].sort())
+    // The agent itself is never a member (NOA-4): its person stands for it.
+    assert.deepEqual([...membersOf(ENTRY, events, claudeIsMikys).keys()].sort(), [KATERINA, MIKY].sort())
   })
 
   it('an agent with no owner on its profile adds nobody', () => {
@@ -81,11 +82,13 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
     assert.equal(owners(STRAY), undefined)
   })
 
-  // Not decided by the record ("asked when it comes up"); this pins today's reading, not a rule.
-  it('a file someone else wrote gains no owner from the agent commenting on it', () => {
+  // Miky, 10 Dec 2026 (NOA-4): the agent's comment on someone else's file puts its owner in, and the agent never.
+  it('a file someone else wrote gains the owner, not the agent, when the agent comments on it', () => {
     const katerinas = `30851:${KATERINA}:${D}`
     const events = [root(katerinas, KATERINA), comment(CLAUDE, T0 + 60, katerinas)]
-    assert.equal(membershipOf(katerinas, MIKY, events, claudeIsMikys).member, false)
+    // An act before the release counts for membership, but turns nothing older than the release unread.
+    assert.deepEqual(membershipOf(katerinas, MIKY, events, claudeIsMikys), { member: true, since: conv.AGENT_ACTS_COUNT_FROM, until: T0 + 60 + 30 * 86400 })
+    assert.deepEqual([...membersOf(katerinas, events, claudeIsMikys).keys()].sort(), [KATERINA, MIKY].sort())
   })
 
   it('an owner who left stays out when the agent writes in it again', () => {
@@ -108,10 +111,16 @@ describe('THEJ-2 — an agent\'s file has its owner in it', () => {
 describe('THEJ-2 — the viewer\'s own read', () => {
   const agents = new Set([CLAUDE])
 
-  it('finds the comments on files the viewer\'s agents created, within 30 days', () => {
+  it('finds what the viewer\'s agents wrote, what places or names them, and the comments on their files, within 30 days', () => {
     const filters = membershipQueries(MIKY, NOW, 1000, agents)
-    assert.equal(filters.length, 4)
-    assert.deepEqual(filters[3], { kinds: [1111], '#P': [CLAUDE], since: NOW - AGENT_FILES_HORIZON_SECONDS, limit: 1000 })
+    const agentsSince = NOW - AGENT_FILES_HORIZON_SECONDS
+    assert.deepEqual(filters.slice(3), [
+      { kinds: [1851], '#p': [CLAUDE], since: agentsSince, limit: 1000 },
+      { kinds: [1111, 9], authors: [CLAUDE], since: agentsSince, limit: 1000 },
+      { kinds: [1111, 9], '#p': [CLAUDE], since: agentsSince, limit: 1000 },
+      { kinds: [1111], '#P': [CLAUDE], since: agentsSince, limit: 1000 },
+      { kinds: [1851], authors: [MIKY], '#p': [MIKY], limit: 1000 },
+    ])
     assert.equal(filters[0].since, NOW - HORIZON_SECONDS)
   })
 
@@ -169,8 +178,8 @@ describe('THEJ-2 — a topic or space the agent created has its owner in it', ()
     assert.equal(f.in, false)
   })
 
-  it('the place lists its owner beside its author', () => {
+  it('the place lists its owner, never the agent that made it', () => {
     const listed = placeListing(place, { events: [root(TOPIC)], ownerOf: claudeIsMikys }).map((l) => l.pubkey)
-    assert.deepEqual(listed.sort(), [CLAUDE, MIKY].sort())
+    assert.deepEqual(listed, [MIKY])
   })
 })
