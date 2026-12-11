@@ -28,9 +28,8 @@ import {
   DeviceSignerSignedOut,
   type DeviceSigner,
 } from './device-signer.js'
-import { SignerTokenExpired, SignRefused, type SignFetchLike } from './signer.js'
-
-declare const AbortSignal: { timeout(ms: number): unknown }
+import { SignerTokenExpired, SignRefused } from './signer.js'
+import type { Signer } from '@estiva-app/protocol'
 
 /** `POST /nip44/*` answered, and not with 200. */
 export class Nip44Refused extends Error {
@@ -73,7 +72,7 @@ export interface DeviceFirstOptions {
   signViaEstivaId: (unsigned: UnsignedEvent, token: string, expectedPubkey?: string) => Promise<SignedEvent>
   /** Wraps each wait on Estiva ID for `/nip44/*`, so the page-open timing can name it; returns the call that ends it. */
   waiting?: () => () => void
-  fetch?: Nip44Fetch | SignFetchLike
+  fetch?: Nip44Fetch
   /** Tells that this page now asks Estiva ID (once). */
   onFallback?: (why: 'not_on_device' | 'no_answer') => void
 }
@@ -88,6 +87,14 @@ export interface DeviceFirst {
 
 export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
   let fallen = false
+
+  // One per person: a signer compares the signed-in pubkey once, not on every signature.
+  const signers = new Map<string, Signer>()
+  const signerFor = (signer: DeviceSigner, pubkey: string): Signer => {
+    let found = signers.get(pubkey)
+    if (!found) signers.set(pubkey, (found = signer.asSigner(pubkey)))
+    return found
+  }
 
   const fallBack = (why: 'not_on_device' | 'no_answer') => {
     if (!fallen) options.onFallback?.(why)
@@ -154,7 +161,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
       const signed = await onDevice(
         async (signer) => {
           const result = expectedPubkey
-            ? await signer.asSigner(expectedPubkey).sign(unsigned)
+            ? await signerFor(signer, expectedPubkey).sign(unsigned)
             : await signer.signEvent(unsigned)
           return result
         },

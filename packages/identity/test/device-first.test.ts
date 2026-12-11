@@ -67,6 +67,16 @@ describe('signing and decrypting on the device first', () => {
     assert.deepEqual(m.h.asked, [])
   })
 
+  it('asks the signer who is signed in once, not before every signature', async () => {
+    const f = fake(signedBy(MINE))
+    const m = make(f)
+    await m.first.sign(unsigned, 'tok', MINE)
+    await m.first.sign(unsigned, 'tok', MINE)
+    await m.first.sign(unsigned, 'tok', MINE)
+    assert.equal(f.sent.filter((r) => r.method === 'get_public_key').length, 1)
+    assert.equal(f.sent.filter((r) => r.method === 'sign_event').length, 3)
+  })
+
   it('decrypts on the device, not through /nip44/decrypt', async () => {
     const m = make(fake((r) => ({ id: r.id, result: r.method === 'get_public_key' ? MINE : 'plain' })))
     assert.equal(await m.first.decrypt('ct', 'tok'), 'plain')
