@@ -12,7 +12,8 @@
  * reads them: the app hands in the merged markers and the muted set it holds.
  */
 import { encodeNpub, type SignedEvent } from '@estiva-app/protocol'
-import { candidateFilesOf, membershipFilters, membershipOf, type Membership } from './membership.js'
+import { MEMBER_FIELD_PREFIX, candidateFilesOf, membershipFilters, membershipOf, type Membership } from './membership.js'
+import { KIND_CHANGE } from './kinds.js'
 import { ownerOfAgents } from './people.js'
 import { AGENT_REACHES_FOR_SECONDS, namesMe } from './strength.js'
 import { READ_STATE_HORIZON_DAYS, fileContext } from './readState.js'
@@ -155,14 +156,33 @@ export function foldMemberships(pubkey: string, events: readonly SignedEvent[], 
   const floor = nowSeconds - HORIZON_SECONDS
   const byFile = new Map<string, SignedEvent[]>()
   const mentioned = new Set<string>()
+  // The viewer's own changes from before the horizon come from the unbounded leg, there only so an old leave holds
+  // against their agent's later acts (NOA-4). Per file only the last of their own membership changes counts, and only
+  // when it is a leave: an old Join adds nothing, as for a person without agents. It informs a file found otherwise,
+  // or one the viewer or their agent created (whose root the fold supplies), and never finds another by itself.
+  const before = new Map<string, SignedEvent>()
   for (const event of events) {
     // A name of the viewer's own agent is a name of them (§11.8).
     if (namesMe(event, pubkey, agents)) mentioned.add(event.id)
+    if (event.kind === KIND_CHANGE && event.pubkey === pubkey && event.created_at < floor) {
+      if (event.tags.some((t) => t[0] === 'field' && t[1] === MEMBER_FIELD_PREFIX + pubkey))
+        for (const file of candidateFilesOf(event)) {
+          const last = before.get(file)
+          if (!last || last.created_at < event.created_at) before.set(file, event)
+        }
+      continue
+    }
     for (const file of candidateFilesOf(event)) {
       const list = byFile.get(file)
       if (list) list.push(event)
       else byFile.set(file, [event])
     }
+  }
+  for (const [file, change] of before) {
+    if (!change.tags.some((t) => t[0] === 'value' && t[1] === 'false')) continue
+    const list = byFile.get(file)
+    if (list) list.push(change)
+    else if (isOwn(authorOfAddress(file), pubkey, agents)) byFile.set(file, [change])
   }
   const files = new Map<string, Membership>()
   for (const [file, held] of byFile) {
