@@ -143,9 +143,18 @@ describe('NOA-4 — what an agent does places its person, never the agent', () =
     const oldJoin = member(MIKY, T1 - 200 * 86400, MIKY, true, OLD)
     const read = conv.foldMemberships(MIKY, [oldJoin, comment(CLAUDE, T1 + 60)], T1 + 100, new Set([CLAUDE]))
     assert.equal(read.files.has(OLD), false)
-    // Found by the agent's comment, the same Join counts: the person joined it themselves.
+    // Found by the agent's comment, the old Join adds nothing: the person is in only through the agent, for 30 days.
     const found = conv.foldMemberships(MIKY, [member(MIKY, T1 - 200 * 86400, MIKY, true), comment(CLAUDE, T1 + 60)], T1 + 100, new Set([CLAUDE]))
     assert.equal(found.files.get(ISSUE)?.member, true)
+    assert.notEqual(found.files.get(ISSUE)?.until, undefined)
+  })
+
+  it('an old leave of a file the viewer created holds, though nothing else found the file', () => {
+    const OWN = `30851:${MIKY}:${D}`
+    const join = member(MIKY, T1 - 200 * 86400, MIKY, true, OWN)
+    const leave = member(MIKY, T1 - 150 * 86400, MIKY, false, OWN)
+    const read = conv.foldMemberships(MIKY, [join, leave], T1 + 100, new Set([CLAUDE]))
+    assert.equal(read.files.get(OWN)?.member, false)
   })
 
   it('the viewer\'s mentions hold a name of their own agent', () => {
