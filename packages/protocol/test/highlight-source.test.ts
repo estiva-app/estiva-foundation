@@ -2,6 +2,7 @@
 // what an app writes is what the relay accepts and every reader reads back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import * as protocol from '../dist/index.js'
 import { highlightChangeEvent, highlightSourceOf, highlightSourceTags, highlightStanding, markHighlightEvent, markedByPerson, passagesOf, resolvePassage, withPassage } from '../dist/index.js'
 
 const PAGE = 'a78e60b1-0000-4000-8000-000000000002'
@@ -136,28 +137,53 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
     assert.ok(!e.tags.some((t) => t[1] === 'word'))
   })
 
-  it("names whose file an agent's mark is on, last, and refuses a name that is not a key", () => {
+  it("names whose file an agent's mark is on, with the word told, and refuses a name that is not a key", () => {
     const e = markHighlightEvent({ d: D, team: TEAM, title: 'Ship the Desk', word: 'decision', sources: { file: PAGE, passages: [passage] }, tell: MARKER }, 0)
-    assert.deepEqual(e.tags.at(-1), ['p', MARKER])
+    assert.deepEqual(e.tags.slice(-2), [['p', MARKER], ['t', 'told']])
     assert.equal(e.tags.filter((t) => t[0] === 'p').length, 1)
     assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: 'Katerina' }, 0), /public key/)
     assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: MARKER + 'ab' }, 0), /public key/)
     assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] }, tell: 'B'.repeat(64) }, 0), /public key/)
     const own = markHighlightEvent({ d: D, team: TEAM, title: 'x', sources: { file: PAGE, passages: [passage] } }, 0)
-    assert.ok(!own.tags.some((t) => t[0] === 'p'))
+    assert.ok(!own.tags.some((t) => t[0] === 'p' || t[0] === 't'))
   })
 
   it('refuses a mark with no title', () => {
     assert.throws(() => markHighlightEvent({ d: D, team: TEAM, title: '  ', sources: { file: PAGE, passages: [passage] } }, 0))
   })
 
-  it('names whoever marked it on a delete, once, and on no other change', () => {
+  it('names whoever marked it on a delete, once, with the word told, and on no other change', () => {
     const addr = `30852:${MARKER}:${D}`
     const del = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: [MARKER, MARKER] }, 1_765_000_000_500)
     assert.deepEqual(del.tags, [
-      ['a', addr], ['O', D], ['K', 'osnova.highlight'], ['field', 'deleted'], ['value', 'true'], ['h', TEAM], ['ts', '1765000000500'], ['prev', SAVE], ['p', MARKER],
+      ['a', addr], ['O', D], ['K', 'osnova.highlight'], ['field', 'deleted'], ['value', 'true'], ['h', TEAM], ['ts', '1765000000500'], ['prev', SAVE], ['p', MARKER], ['t', 'told'],
     ])
     assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'title', value: 'x', prev: SAVE, tell: [MARKER] }, 0))
+  })
+
+  it('writes neither a name nor the word told on a delete that tells nobody, nor on a restore', () => {
+    const addr = `30852:${MARKER}:${D}`
+    for (const value of ['true', '']) {
+      const e = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value, prev: SAVE }, 0)
+      assert.ok(!e.tags.some((t) => t[0] === 'p' || t[0] === 't'))
+    }
+  })
+
+  it('reads what tells a person with one filter: a delete and an agent mark naming them match it, a restore does not', () => {
+    const addr = `30852:${MARKER}:${D}`
+    // Read off the module, so the file still loads on a build without it and every other test fails on its assertion.
+    const filter = protocol.toldFilter?.(MARKER) ?? { kinds: [], '#p': [], '#t': [] }
+    const matches = (e) =>
+      filter.kinds.includes(e.kind) &&
+      e.tags.some((t) => t[0] === 'p' && filter['#p'].includes(t[1])) &&
+      e.tags.some((t) => t[0] === 't' && filter['#t'].includes(t[1]))
+    const del = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: [MARKER] }, 0)
+    const mark = markHighlightEvent({ d: D, team: TEAM, title: 'Ship the Desk', sources: { file: PAGE, passages: [passage] }, tell: MARKER }, 0)
+    const restore = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: '', prev: SAVE }, 0)
+    assert.deepEqual([del, mark, restore].map(matches), [true, true, false])
+    assert.equal(matches({ ...del, tags: del.tags.filter((t) => t[0] !== 't') }), false)
+    // A restore names nobody, even when asked to.
+    assert.throws(() => highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: '', prev: SAVE, tell: [MARKER] }, 0), /only a delete/)
   })
 
   it('refuses a delete naming someone by anything but their public key, rather than telling nobody', () => {

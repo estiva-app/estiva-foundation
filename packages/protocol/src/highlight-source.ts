@@ -215,9 +215,27 @@ export function markHighlightEvent(mark: MarkHighlight, createdAtMs: number): { 
     content: '',
     tags: [
       ['d', mark.d], ['k', HIGHLIGHT_SOURCE_TYPE], ['h', mark.team], ['set', 'title', title], ...(word ? [['set', 'word', word]] : []), ...highlightSourceTags(mark.sources),
-      ...(mark.tell ? [['p', mark.tell]] : []),
+      ...(mark.tell ? [['p', mark.tell], [...TOLD_TAG]] : []),
     ],
   }
+}
+
+/**
+ * The searchable word on an event that tells someone (SPEC §6.1, §11.8): a delete naming whoever marked the signal,
+ * or an agent's mark naming whose page it is. The word is an index only; what happened is still the event's `field`,
+ * or that it is a mark.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-change-that-tells-someone-carries-the-word-told.md
+ */
+export const TOLD_TAG: readonly ['t', 'told'] = ['t', 'told']
+
+/**
+ * The one read for what tells `pubkey`: deletes of signals and agents' marks that name them and carry the word. `p`
+ * and `t` are anyone's to write, so the read only finds candidates: a reader shows a delete only when `pubkey` marked
+ * the signal, their agent did, or they wrote what it marks, and ignores any other name (§11.8).
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-change-that-tells-someone-carries-the-word-told.md
+ */
+export function toldFilter(pubkey: string): { kinds: number[]; '#p': string[]; '#t': string[] } {
+  return { kinds: [1851, 30852], '#p': [pubkey], '#t': [TOLD_TAG[1]] }
 }
 
 /** One field of a highlight changed (SPEC §6.2): its title, its word, `sources` grown, or `deleted`. */
@@ -238,7 +256,8 @@ export interface HighlightChange {
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-delete-names-the-people-it-tells-and-places-them-on-nothing.md
  */
 export function highlightChangeEvent(change: HighlightChange, createdAtMs: number): { kind: number; created_at: number; content: string; tags: string[][] } {
-  if (change.tell?.length && change.field !== 'deleted') throw new Error('only a delete tells people')
+  // A restore (the empty value) names nobody (§11.8): its reader reads the signal's state, not a word on the restore.
+  if (change.tell?.length && (change.field !== 'deleted' || change.value !== 'true')) throw new Error('only a delete tells people')
   if (!EVENT_ID.test(change.prev)) throw new Error('a change follows a change, named by its event id')
   // A key that is not one is refused, never dropped: a delete that names nobody tells nobody.
   if ((change.tell ?? []).some((p) => !/^[0-9a-f]{64}$/.test(p))) throw new Error('a delete names people by their public key')
@@ -257,6 +276,7 @@ export function highlightChangeEvent(change: HighlightChange, createdAtMs: numbe
       ['ts', String(createdAtMs)],
       ['prev', change.prev],
       ...tell.map((p) => ['p', p]),
+      ...(tell.length ? [[...TOLD_TAG]] : []),
     ],
   }
 }
