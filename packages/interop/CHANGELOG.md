@@ -12,7 +12,9 @@ manifests already published still mean what they meant.
 `listingsOfFile(query, file, kinds)` is "where is this signal used" (SPEC §6.14,
 HIGH-8): `topicsOfFile`'s read and fold, keeping the lists of the given kinds (a
 project `30850`, an issue `30851`). `topicsOfFile` is now that read with topics
-only, unchanged.
+only. Both read the lists' roots as the list read (§6.13), so a deleted topic,
+project or issue lists nothing (§6.5, §6.14); before, a topic deleted by a
+`deleted` change still showed the files it had listed.
 
 ## 0.143.0 — 2026-12-10
 
