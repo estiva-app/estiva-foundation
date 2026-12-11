@@ -26,7 +26,9 @@ function fake(answer: (r: Req) => Rep | undefined) {
     },
     close() {},
   }
-  return { sent, signer: () => deviceSigner({ transport, onLocked: () => {} }) }
+  // One signer for the page, as an app keeps it.
+  const made = deviceSigner({ transport, onLocked: () => {} })
+  return { sent, signer: () => made }
 }
 
 const unsigned = { kind: 1, pubkey: MINE, created_at: 1765400000, tags: [], content: 'hi' }
