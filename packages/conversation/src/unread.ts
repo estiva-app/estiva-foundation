@@ -20,7 +20,7 @@
  */
 import type { SignedEvent } from '@estiva-app/protocol'
 import { REPLY_FLOOR_CONTEXT, belowReplyFloor, effectiveReadAt, streamMarkerOf, threadContext } from './readState.js'
-import { peopleNamedInBody } from './strength.js'
+import { namesMe } from './strength.js'
 import { groupThreads } from './threads.js'
 
 type Message = Pick<SignedEvent, 'id' | 'pubkey' | 'kind' | 'created_at' | 'tags' | 'content'>
@@ -87,8 +87,9 @@ export function isUnread(message: Message, root: string | undefined, merged: Rea
  * lit a stream, new and seen*).
  */
 export function lightsIn(message: Pick<Message, 'pubkey' | 'content' | 'created_at'>, judge: StreamJudge): boolean {
+  // A name of `me`'s own agent is a name of `me` (§11.8): it lights through a mute and without membership.
   if (message.pubkey === judge.me) return false
-  const mentioned = peopleNamedInBody(message.content).has(judge.me)
+  const mentioned = namesMe(message, judge.me, judge.mine)
   // Your own agent's message is your own, unless it names you.
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
   if (!mentioned && judge.mine?.has(message.pubkey)) return false

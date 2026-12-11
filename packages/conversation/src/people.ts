@@ -56,6 +56,14 @@ export function ownAgentsOf(profiles: Iterable<{ pubkey: string; owner?: string 
  */
 export type OwnerOf = (author: string) => string | undefined
 
+/**
+ * Whom a key stands for in a membership fold (§11.8): a person (or `undefined`,
+ * read as the key itself), the person an agent works for, or `null` for nobody,
+ * an agent whose profile names no person. Both {@link OwnerOf} and
+ * `personOfFrom`'s `PersonOf` are one; `personOfFrom` also knows the ownerless.
+ */
+export type StandsFor = (key: string) => string | null | undefined
+
 /** {@link OwnerOf} from profiles as {@link namedProfilesOf} or protocol's `parseProfile` read them: every agent's owner. */
 export function ownersOf(profiles: Iterable<{ pubkey: string; owner?: string }>): OwnerOf {
   const owners = new Map<string, string>()

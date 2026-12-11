@@ -255,6 +255,38 @@ export const MAX_MENTIONED_PEOPLE = 50
 
 /** The people a body mentions by `nostr:npub…` (§13.1), in the order it names them. */
 export function peopleNamedInBody(body: string): Set<string> {
+  return namedIn(body)
+}
+
+/**
+ * Unix seconds from which what an agent does, and a name of it, tells its
+ * person (§11.8): its comment, a name of it in a message, its placement, an
+ * old Add of it. They make the person a member from their own second, but
+ * nothing before this one turns unread, so the release that started counting
+ * them lit no backlog (Miky, 11 Dec 2026). The creation of a file by an agent
+ * counted for its person before, and is not bound by it.
+ */
+export const AGENT_ACTS_COUNT_FROM = 1797033600
+
+/**
+ * Whether a message names `me` (§11.8): by their own key, or by the key of one
+ * of their own agents (`mine`, `ownAgentsOf`). A name of your agent is a name
+ * of you, so a request to your Claude reaches you as a mention would. A message
+ * by one of `mine` names `me` only by `me`'s own key: an agent naming itself is
+ * no mention of its person.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/naming-a-persons-agent-places-its-person.md
+ */
+export function namesMe(message: { pubkey?: string; content: string; created_at?: number }, me: string, mine?: ReadonlySet<string>): boolean {
+  const named = namedIn(message.content)
+  if (named.has(me)) return true
+  if (!mine?.size || (message.pubkey !== undefined && mine.has(message.pubkey))) return false
+  if (message.created_at !== undefined && message.created_at < AGENT_ACTS_COUNT_FROM) return false
+  for (const agent of mine) if (named.has(agent)) return true
+  return false
+}
+
+function namedIn(body: string): Set<string> {
   const pubkeys = new Set<string>()
   for (const uri of findNostrUris(body)) {
     if (!/^nostr:npub1/i.test(uri)) continue

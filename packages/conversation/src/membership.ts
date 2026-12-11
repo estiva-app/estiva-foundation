@@ -15,6 +15,7 @@
  * | was mentioned | a message in the stream whose content names `P` (`nostr:npub…`) |
  * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`) and not `deleted`, with a non-empty `value`, carrying `["p", P]` |
  * | was added, or joined | a `kind:1851` setting `member:<P>` to `true`, by anyone |
+ * | through their agent | any row above naming, or signed by, an agent whose profile names `P` as its owner (§6.5): the agent is never a member, its person is. Its own messages (and an old Add it signed itself) put `P` in only as `P`'s first step: never back after `P`'s leave, never moving *since*. Nothing through an agent before {@link AGENT_ACTS_COUNT_FROM} turns unread. An agent's own leave is about nobody |
  *
  * A **leave** is a `member:<P>` = `false` signed by `P`; one signed by anybody
  * else is ignored. Joins and leaves order as §6.3 orders changes, `P` is a
@@ -31,8 +32,8 @@
 import { changeTypeTags, fileIdOf, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
 import { FILE_ADDRESS as ADDRESS, FOLDER_ID, KIND_APP_DATA, KIND_CHANGE, KIND_COMMENT, KIND_MESSAGE } from './kinds.js'
 import { byOrder } from './order.js'
-import type { OwnerOf } from './people.js'
-import { anchorsOf, isAbout, isCommentOn, peopleNamedInBody } from './strength.js'
+import type { StandsFor } from './people.js'
+import { AGENT_ACTS_COUNT_FROM, anchorsOf, isAbout, isCommentOn, peopleNamedInBody } from './strength.js'
 import { groupThreads } from './threads.js'
 
 export { KIND_CHANGE }
@@ -120,38 +121,48 @@ export interface Membership {
 
 const NOT_A_MEMBER: Membership = { member: false }
 
-/** `creation` is the root: it orders before everything else for the file, whichever version the reader holds. */
-type Step = { event: Event; join: boolean; creation?: boolean }
+/**
+ * `creation` is the root: it orders before everything else for the file, whichever version the reader holds.
+ * `weak` is a join by the person's agent taking part: it never brings back a person who left, and never moves
+ * *since*. `viaAgent` is a join that came through an agent's key (anything but the creation): nothing before
+ * {@link AGENT_ACTS_COUNT_FROM} turns unread by it.
+ */
+type Step = { event: Event; join: boolean; creation?: boolean; weak?: boolean; viaAgent?: boolean }
 
 /**
  * Every join and leave in a file's events, per person. `events` may hold
  * anything; only the file's root versions, its stream and its `kind:1851`
- * changes are read. `ownerOf` names who the root's author works for, when it
- * is an agent: that person joins as the creation does (THEJ-2).
+ * changes are read. Every key is read through `standsFor` first (§11.8): an
+ * agent's key stands for the person its profile names, so the agent is never
+ * a member and what it does counts for its person.
  */
-function stepsOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map<string, Step[]> {
+function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor): Map<string, Step[]> {
   const steps = new Map<string, Step[]>()
-  const add = (person: string, event: Event, join: boolean, creation = false) => {
-    if (!PUBKEY.test(person)) return
+  const personOf = (key: string): string | null => {
+    const stands = standsFor?.(key)
+    return stands === undefined ? key : stands
+  }
+  /** One step for whoever `key` stands for; `key` an agent's makes it a step through the agent. */
+  const add = (key: string, event: Event, join: boolean, how: { creation?: boolean; weak?: boolean } = {}) => {
+    const person = personOf(key)
+    if (!person || !PUBKEY.test(person)) return
+    const viaAgent = person !== key && !how.creation
     const list = steps.get(person) ?? []
-    list.push({ event, join, creation })
+    list.push({ event, join, creation: how.creation, weak: how.weak && person !== key, viaAgent })
     steps.set(person, list)
   }
 
   // A relay keeps only the latest version of an addressable event, so the root
   // the reader holds is usually the last edit. Its join is ordered first, so
-  // an edit after a leave does not make the author a member again.
+  // an edit after a leave does not make the author a member again. An agent's
+  // root is its person's creation (THEJ-2).
   const versions = events.filter((e) => addressOf(e) === file).sort(byOrder)
-  if (versions[0]) {
-    add(versions[0].pubkey, versions[0], true, true)
-    // The person the author works for joins with the creation, and only with it: the agent's
-    // later messages are its own taking part, never the owner's, so they bring back nobody who left.
-    const owner = ownerOf?.(versions[0].pubkey)
-    if (owner && owner !== versions[0].pubkey) add(owner, versions[0], true, true)
-  }
+  if (versions[0]) add(versions[0].pubkey, versions[0], true, { creation: true })
 
+  // A message by a person's agent puts its person in, but never back: only their own act undoes their own leave.
+  // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
   for (const message of streamOf(file, events)) {
-    add(message.pubkey, message, true)
+    add(message.pubkey, message, true, { weak: true })
     for (const person of peopleNamedInBody(message.content)) add(person, message, true)
   }
 
@@ -169,8 +180,10 @@ function stepsOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map
     const value = tag(change, 'value')
     const member = memberOfField(field)
     if (member !== undefined) {
-      if (value === 'true') add(member, change, true)
-      else if (value === 'false' && change.pubkey === member) add(member, change, false)
+      // An old Add of an agent is an Add of its person; one the agent signed itself is its own taking part.
+      // A leave counts only when its person signs it: an agent's own leave is about nobody.
+      if (value === 'true') add(member, change, true, { weak: change.pubkey === member })
+      else if (value === 'false' && change.pubkey === member && personOf(member) === member) add(member, change, false)
       continue
     }
     // A level (`follow:<P>`) is read by the places fold, not here. A change with an empty
@@ -205,34 +218,50 @@ function fold(steps: readonly Step[] | undefined): Membership {
   const ordered = [...steps].sort(
     (a, b) => Number(b.creation ?? false) - Number(a.creation ?? false) || byOrder(a.event, b.event) || Number(a.join) - Number(b.join),
   )
-  if (!ordered[ordered.length - 1].join) return NOT_A_MEMBER
   // Since: the earliest second among the joins after the last leave — the creation's
-  // held version can be a later edit than the author's first comment.
+  // held version can be a later edit than the author's first comment. A join through
+  // an agent counts from its second, but for unread never before AGENT_ACTS_COUNT_FROM.
+  // A weak join (the person's agent taking part) counts only as the person's first
+  // step: after a leave it brings nobody back, and after a join it moves nothing.
+  let member = false
+  let stepped = false
   let since: number | undefined
   for (const step of ordered) {
-    if (!step.join) since = undefined
-    else since = since === undefined ? step.event.created_at : Math.min(since, step.event.created_at)
+    const first = !stepped
+    stepped = true
+    if (!step.join) {
+      member = false
+      since = undefined
+      continue
+    }
+    if (step.weak && !first) continue
+    const at = step.viaAgent ? Math.max(step.event.created_at, AGENT_ACTS_COUNT_FROM) : step.event.created_at
+    since = member && since !== undefined ? Math.min(since, at) : at
+    member = true
   }
-  return { member: true, since }
+  return member ? { member: true, since } : NOT_A_MEMBER
 }
 
 /**
  * One person's membership of one file (§11.8 *The fold*), from the file's own
- * events: its root, its stream and its changes. `ownerOf` says who an agent
- * author works for ({@link ownersOf}, {@link ownerOfAgents}); without it an
- * agent's file has no owner in it.
+ * events: its root, its stream and its changes. `standsFor` says whom each
+ * key stands for: an agent its person, an ownerless bot nobody ({@link
+ * personOfFrom}, {@link ownersOf}, {@link ownerOfAgents}). Without it every
+ * key is read as a person, agents included, so a reader MUST give it the
+ * profiles of the keys it folds.
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/membership-replaces-following.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-owner-is-a-member-of-the-files-their-agent-writes.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them.md
  */
-export function membershipOf(file: string, person: string, events: readonly Event[], ownerOf?: OwnerOf): Membership {
-  return fold(stepsOf(file, events, ownerOf).get(person))
+export function membershipOf(file: string, person: string, events: readonly Event[], standsFor?: StandsFor): Membership {
+  return fold(stepsOf(file, events, standsFor).get(person))
 }
 
-/** Every member of a file and since when, from the file's own events. People who left are absent. `ownerOf` as {@link membershipOf}. */
-export function membersOf(file: string, events: readonly Event[], ownerOf?: OwnerOf): Map<string, Membership> {
+/** Every member of a file and since when, from the file's own events: people only, never an agent. People who left are absent. `standsFor` as {@link membershipOf}. */
+export function membersOf(file: string, events: readonly Event[], standsFor?: StandsFor): Map<string, Membership> {
   const members = new Map<string, Membership>()
-  for (const [person, steps] of stepsOf(file, events, ownerOf)) {
+  for (const [person, steps] of stepsOf(file, events, standsFor)) {
     const membership = fold(steps)
     if (membership.member) members.set(person, membership)
   }
@@ -245,11 +274,12 @@ export function membersOf(file: string, events: readonly Event[], ownerOf?: Owne
  * candidate file is then read and folded with {@link membershipOf}. The files
  * they created are the app's own query; `since` bounds all three.
  *
- * With `agents`, the keys `person` owns ({@link ownAgentsOf}), a fourth finds
- * the comments on files those agents created (their `P`, §6.4), bounded by
- * `agentsSince` (else `since`). It only finds candidates: the owner's
- * membership is the file's address and the agent's profile, so a comment the
- * bound leaves out loses that comment's discovery, never the membership.
+ * With `agents`, the keys `person` owns ({@link ownAgentsOf}), each of the
+ * three is run again with the agents in place of `person` — what they wrote,
+ * the changes placing them, what names them — and a fourth finds the comments
+ * on files those agents created (their `P`, §6.4), all bounded by
+ * `agentsSince` (else `since`). They only find candidates: a bound that leaves
+ * a file out loses its discovery, never the membership the fold gives.
  */
 export function membershipFilters(person: string, since?: number, agents?: Iterable<string>, agentsSince?: number): Filter[] {
   if (!PUBKEY.test(person)) throw new Error(`not a lowercase hex pubkey: ${JSON.stringify(person)}`)
@@ -260,7 +290,14 @@ export function membershipFilters(person: string, since?: number, agents?: Itera
     { kinds: [KIND_CHANGE], '#p': [person], ...bound },
     { kinds: [KIND_COMMENT, KIND_MESSAGE], authors: [person], ...bound },
     { kinds: [KIND_COMMENT, KIND_MESSAGE], '#p': [person], ...bound },
-    ...(own.length ? [{ kinds: [KIND_COMMENT], '#P': own, ...agentsBound }] : []),
+    ...(own.length
+      ? [
+          { kinds: [KIND_CHANGE], '#p': own, ...agentsBound },
+          { kinds: [KIND_COMMENT, KIND_MESSAGE], authors: own, ...agentsBound },
+          { kinds: [KIND_COMMENT, KIND_MESSAGE], '#p': own, ...agentsBound },
+          { kinds: [KIND_COMMENT], '#P': own, ...agentsBound },
+        ]
+      : []),
   ]
 }
 

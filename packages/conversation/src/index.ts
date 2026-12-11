@@ -42,6 +42,8 @@ export {
   referenceTagsFor,
   mentionTagsFor,
   peopleNamedInBody,
+  namesMe,
+  AGENT_ACTS_COUNT_FROM,
   MAX_MENTIONED_PEOPLE,
   type FileAddresses,
   type Strength,
@@ -305,7 +307,7 @@ export {
 
 export { peopleNamedInText, newlyNamedPeople, mentionAddsFor, personOfFrom, type PersonOf, type FileText } from './textMentions.js'
 
-export { KIND_MEMBERSHIP_LIST, namedProfilesOf, ownAgentsOf, ownersOf, ownerOfAgents, type OwnerOf, rosterOf, byName, mentionablePeople, withAgentsOf, type NamedProfile } from './people.js'
+export { KIND_MEMBERSHIP_LIST, namedProfilesOf, ownAgentsOf, ownersOf, ownerOfAgents, type OwnerOf, type StandsFor, rosterOf, byName, mentionablePeople, withAgentsOf, type NamedProfile } from './people.js'
 
 export { messageWords, openingWords, referenceWord, type OpeningWordsOptions } from './openingWords.js'
 

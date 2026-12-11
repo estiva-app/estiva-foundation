@@ -28,7 +28,7 @@ import { changeTypeTags, fileIdOf, KIND, type SignedEvent, type UnsignedEvent } 
 import { FILE_ADDRESS, FOLDER_ID, KIND_APP_DATA, KIND_CHANGE, KIND_COMMENT, KIND_MESSAGE } from './kinds.js'
 import { APPDATA_TAG, FOLLOW_FIELD_PREFIX, buildMembershipChange, memberOfField } from './membership.js'
 import { byOrder } from './order.js'
-import type { OwnerOf } from './people.js'
+import type { StandsFor } from './people.js'
 import { REACTIONS_TO_ME_FROM, type ReactionToMe } from './reactions.js'
 import {
   REPLY_FLOOR_CONTEXT,
@@ -42,7 +42,7 @@ import {
   streamMarkerOf,
   threadContext,
 } from './readState.js'
-import { anchorIdsOf, anchorsOf, peopleNamedInBody } from './strength.js'
+import { AGENT_ACTS_COUNT_FROM, anchorIdsOf, anchorsOf, namesMe } from './strength.js'
 import { groupThreads } from './threads.js'
 import { lightsIn, seenIn, type StreamJudge } from './unread.js'
 
@@ -110,11 +110,17 @@ export interface PlaceFacts {
   /** Whether the team is archived (§3.2): its places then hold nobody. */
   archived?: boolean
   /**
-   * Who an agent works for ({@link ownersOf}, {@link ownerOfAgents}): a topic or space an agent
-   * created has its owner in it as its author is, at Important (THEJ-2; Miky, 1 Dec 2026).
-   * Without it, an agent's place has no owner in it.
+   * Whom each key stands for ({@link ownersOf}, `personOfFrom`, {@link ownerOfAgents}): a topic or space an agent
+   * created has its person in it as its author, at Important (THEJ-2; Miky, 1 Dec 2026), and an Add of an agent adds
+   * its person. The agent itself is never in a place (§11.8). Without it, every key is read as a person.
    */
-  ownerOf?: OwnerOf
+  ownerOf?: StandsFor
+}
+
+/** Whom `key` stands for: itself, its agent's person, or nobody (`null`). */
+function personOf(key: string, standsFor: StandsFor | undefined): string | null {
+  const stands = standsFor?.(key)
+  return stands === undefined ? key : stands
 }
 
 /** How `P` is in a place: way 1 to 4 of §11.8. */
@@ -143,13 +149,13 @@ export interface Following {
 type Act = { event: Event; act: 'creation' | 'level' | 'clear' | 'join' | 'leave'; level?: Level }
 
 /** The person's own acts on the place, in §6.3's order: the first record first, a leave before a join in a tie. */
-function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?: OwnerOf): Act[] {
+function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?: StandsFor): Act[] {
   const id = fileIdOf(place.address) ?? dOf(place.address)
   const acts: Act[] = []
   const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : events.filter((e) => addressOf(e) === place.address).sort(byOrder)
   // Its author, and the person its author works for: both are in it from its creation (THEJ-2).
   const creator = versions[0]?.pubkey
-  if (creator !== undefined && (creator === person || ownerOf?.(creator) === person)) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
+  if (creator !== undefined && personOf(creator, ownerOf) === person) acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: 'creation' })
   // A change filed in another Folder is ignored (§6.2): the place's own Folder is the team for its chat, else its root's `h`,
   // and with no root read, the group whose list holds it: an Everyone topic's home is its team's front (PRI-13).
   const folder = versions.length ? (tag(versions[versions.length - 1], 'h') ?? listIdOf(place)) : listIdOf(place)
@@ -169,6 +175,14 @@ function actsOf(place: Place, person: string, events: readonly Event[], ownerOf?
     } else if (memberOfField(field) === person) {
       if (value === 'true') acts.push({ event: change, act: 'join' })
       else if (value === 'false' && change.pubkey === person) acts.push({ event: change, act: 'leave' })
+    } else {
+      // An Add of `P`'s agent, by someone else, is an Add of `P` (§11.8). The agent's own join or leave, and a level
+      // it sets, are about nobody: only `P` changes where `P` stands.
+      const member = memberOfField(field)
+      if (member !== undefined && member !== person && value === 'true' && change.pubkey !== member && personOf(member, ownerOf) === person) {
+        // Nothing before the release that started counting it turns unread (Miky, 11 Dec 2026).
+        acts.push({ event: { ...change, created_at: Math.max(change.created_at, AGENT_ACTS_COUNT_FROM) }, act: 'join' })
+      }
     }
   }
   const rank = (a: Act) => (a.act === 'creation' ? 0 : 1)
@@ -388,19 +402,20 @@ export interface Listed {
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-place-lists-who-chose-a-level-and-its-teams-members.md
  */
 export function placeListing(place: Place, facts: Omit<PlaceFacts, 'teams'>, viewer?: { pubkey: string; teams?: TeamsList }): Listed[] {
+  // People only: each key is read as whom it stands for, so a person's agent is never a row (§11.8).
   const people = new Set<string>()
-  const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : facts.events.filter((e) => addressOf(e) === place.address)
-  for (const v of versions) {
-    people.add(v.pubkey)
-    const owner = facts.ownerOf?.(v.pubkey)
-    if (owner) people.add(owner)
+  const addPerson = (key: string) => {
+    const person = personOf(key, facts.ownerOf)
+    if (person) people.add(person)
   }
+  const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : facts.events.filter((e) => addressOf(e) === place.address)
+  for (const v of versions) addPerson(v.pubkey)
   for (const change of facts.events) {
     if (change.kind !== KIND_CHANGE || tag(change, 'a') !== place.address) continue
     const field = tag(change, 'field')
     const member = memberOfField(field)
-    if (member !== undefined) people.add(member)
-    else if (field?.startsWith(FOLLOW_FIELD_PREFIX)) people.add(field.slice(FOLLOW_FIELD_PREFIX.length))
+    if (member !== undefined) addPerson(member)
+    else if (field?.startsWith(FOLLOW_FIELD_PREFIX)) addPerson(field.slice(FOLLOW_FIELD_PREFIX.length))
   }
   if (placeKindOf(place, facts.listing) !== 'topic') for (const m of teamMembersOf(place.team, facts.roster ?? [])) people.add(m.pubkey)
   if (viewer) people.add(viewer.pubkey)
@@ -627,7 +642,7 @@ export interface PlaceJudge {
  * following.
  */
 export function unreadOnPlace<E extends Message>(messages: readonly E[], merged: Readonly<Record<string, number>>, judge: PlaceJudge): E[] {
-  return eachMessage(messages, judge.me, (message, root, inSince) => isUnreadOnPlace(message, root, merged, judge, inSince))
+  return eachMessage(messages, judge.me, (message, root, inSince) => isUnreadOnPlace(message, root, merged, judge, inSince), judge.mine)
 }
 
 /**
@@ -635,16 +650,28 @@ export function unreadOnPlace<E extends Message>(messages: readonly E[], merged:
  * is when `me` came into that message's conversation (wrote its root or a reply, or was mentioned there), or, for a
  * reply whose lowercase `p` names `me` as the author it answers (§6.4), at the latest that reply: `me` wrote what it
  * answers even when the reader holds nothing older of it. Undefined when `me` is not in it.
+ *
+ * `me`'s own agents (`mine`) stand for `me` (§11.8): a message one of them wrote, a name of one, and a reply answering
+ * one put `me` in the conversation too, from {@link AGENT_ACTS_COUNT_FROM} at the earliest.
  */
-function eachMessage<E extends Message>(messages: readonly E[], me: string, keep: (message: E, root: string | undefined, inSince: number | undefined) => boolean): E[] {
+function eachMessage<E extends Message>(
+  messages: readonly E[],
+  me: string,
+  keep: (message: E, root: string | undefined, inSince: number | undefined) => boolean,
+  mine?: ReadonlySet<string>,
+): E[] {
   const { roots, replies } = groupThreads(messages)
   const out: E[] = []
   const conversation = (root: E | undefined, list: readonly E[], rootId: string) => {
     const all = root ? [root, ...list] : [...list]
-    const inSince = all.find((m) => m.pubkey === me || peopleNamedInBody(m.content).has(me))?.created_at
+    let inSince: number | undefined
+    for (const m of all) {
+      const at = m.pubkey === me || namesMe(m, me, mine) ? m.created_at : mine?.has(m.pubkey) ? Math.max(m.created_at, AGENT_ACTS_COUNT_FROM) : undefined
+      if (at !== undefined) inSince = inSince === undefined ? at : Math.min(inSince, at)
+    }
     if (root && keep(root, undefined, inSince)) out.push(root)
     for (const reply of list) {
-      const answersMe = reply.tags.some((t) => t[0] === 'p' && t[1] === me)
+      const answersMe = reply.tags.some((t) => t[0] === 'p' && (t[1] === me || (!!mine?.has(t[1]) && reply.created_at >= AGENT_ACTS_COUNT_FROM)))
       if (keep(reply, rootId, answersMe ? Math.min(inSince ?? reply.created_at, reply.created_at) : inSince)) out.push(reply)
     }
   }
@@ -682,7 +709,7 @@ function startedOn(message: Pick<Message, 'created_at'>, following: Following): 
  */
 function lightsOnPlace(message: Message, root: string | undefined, judge: PlaceJudge, inConversationSince: number | undefined): boolean {
   if (message.pubkey === judge.me) return false
-  if (peopleNamedInBody(message.content).has(judge.me)) return true
+  if (namesMe(message, judge.me, judge.mine)) return true
   // Your own agent's message is your own, unless it names you (above).
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
   if (judge.mine?.has(message.pubkey)) return false
@@ -728,8 +755,11 @@ export function unreadOnListedFile<E extends Message>(
 ): E[] {
   if (!judge.following.in) return []
   // A root comment's `p` is the file's author, which says nothing of `P`: only a reply's counts (`eachMessage`).
-  return eachMessage(messages, judge.me, (message, root, inSince) =>
-    lightsOnListedFile(message, root, judge, inSince) && newerThanItsMarker(message, root, merged, judge, true),
+  return eachMessage(
+    messages,
+    judge.me,
+    (message, root, inSince) => lightsOnListedFile(message, root, judge, inSince) && newerThanItsMarker(message, root, merged, judge, true),
+    judge.mine,
   )
 }
 
@@ -738,7 +768,7 @@ function lightsOnListedFile(message: Message, root: string | undefined, judge: P
   const { following, me } = judge
   if (!following.in || message.pubkey === me) return false
   if (following.since !== undefined && message.created_at < following.since) return false
-  const mentioned = peopleNamedInBody(message.content).has(me)
+  const mentioned = namesMe(message, me, judge.mine)
   // Your own agent's message is your own, unless it names you.
   // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/your-own-agent-still-reaches-you-when-it-names-you-or-in-your-dm.md
   if (!mentioned && judge.mine?.has(message.pubkey)) return false
@@ -785,13 +815,18 @@ function linesOf<E extends Message>(
   reactions: { merged: Readonly<Record<string, number>>; judge: ReactionJudge },
 ): LitLine<E>[] {
   const out: LitLine<E>[] = []
-  eachMessage(messages, me, (message, root, inSince) => {
-    const { lights, unread } = judge(message, root, inSince)
-    if (!lights) return false
-    const reason = unreadReason(message, root, inSince, me, options)
-    if (unread || KEPT_ONCE_SEEN.has(reason)) out.push({ type: 'message', message, reason, seen: !unread })
-    return false
-  })
+  eachMessage(
+    messages,
+    me,
+    (message, root, inSince) => {
+      const { lights, unread } = judge(message, root, inSince)
+      if (!lights) return false
+      const reason = unreadReason(message, root, inSince, me, options)
+      if (unread || KEPT_ONCE_SEEN.has(reason)) out.push({ type: 'message', message, reason, seen: !unread })
+      return false
+    },
+    options.mine,
+  )
   return mergeLitLines([out, reactionLines<E>(options.reactions ?? [], reactions.merged, reactions.judge)], options)
 }
 
@@ -825,7 +860,7 @@ export function whatLitPlace<E extends Message>(messages: readonly E[], merged: 
   return linesOf(
     messages,
     judge.me,
-    options,
+    { ...options, mine: options.mine ?? judge.mine },
     (message, root, inSince) => {
       const lights = lightsOnPlace(message, root, judge, inSince)
       return { lights, unread: lights && newerThanItsMarker(message, root, merged, judge, startedOn(message, judge.following)) }
@@ -845,7 +880,7 @@ export function whatLitListedFile<E extends Message>(
   return linesOf(
     messages,
     judge.me,
-    options,
+    { ...options, mine: options.mine ?? judge.mine },
     (message, root, inSince) => {
       const lights = lightsOnListedFile(message, root, judge, inSince)
       return { lights, unread: lights && newerThanItsMarker(message, root, merged, judge, true) }
@@ -862,7 +897,7 @@ export function whatLitStream<E extends Message>(messages: readonly E[], merged:
   return linesOf(
     messages,
     judge.me,
-    options,
+    { ...options, mine: options.mine ?? judge.mine },
     (message, root) => {
       const lights = lightsIn(message, judge)
       return { lights, unread: lights && !seenIn(message, root, merged, judge) }
@@ -1007,17 +1042,19 @@ export type UnreadReason = 'mention' | 'new-conversation' | 'reply-in-yours' | '
 export interface UnreadReasonOptions {
   /** A DM: each message is a mention or a message (§11.8). */
   dm?: boolean
+  /** `me`'s own agents (`ownAgentsOf`): a name of one is a mention of `me`, and their messages put `me` in a conversation (§11.8). Not for a DM. */
+  mine?: ReadonlySet<string>
 }
 
 /** The {@link UnreadReason} of one message: `root` is its conversation's root id when it is a reply, `inConversationSince` as in {@link isUnreadOnPlace}. */
 export function unreadReason(
-  message: Pick<Message, 'content' | 'created_at'>,
+  message: Pick<Message, 'content' | 'created_at'> & { pubkey?: string },
   root: string | undefined,
   inConversationSince: number | undefined,
   me: string,
   options: UnreadReasonOptions = {},
 ): UnreadReason {
-  if (peopleNamedInBody(message.content).has(me)) return 'mention'
+  if (namesMe(message, me, options.dm ? undefined : options.mine)) return 'mention'
   if (options.dm) return 'message'
   if (root === undefined) return 'new-conversation'
   if (inConversationSince !== undefined && message.created_at >= inConversationSince) return 'reply-in-yours'
@@ -1030,10 +1067,15 @@ export function unreadReason(
  */
 export function unreadReasons(messages: readonly Message[], me: string, options: UnreadReasonOptions = {}): ReadonlyMap<string, UnreadReason> {
   const out = new Map<string, UnreadReason>()
-  eachMessage(messages, me, (message, root, inSince) => {
-    out.set(message.id, unreadReason(message, root, inSince, me, options))
-    return false
-  })
+  eachMessage(
+    messages,
+    me,
+    (message, root, inSince) => {
+      out.set(message.id, unreadReason(message, root, inSince, me, options))
+      return false
+    },
+    options.dm ? undefined : options.mine,
+  )
   return out
 }
 
