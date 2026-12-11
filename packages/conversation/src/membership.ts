@@ -53,6 +53,15 @@ export function isMembershipField(field: string | undefined): boolean {
   return !!field && (field.startsWith(MEMBER_FIELD_PREFIX) || field.startsWith(FOLLOW_FIELD_PREFIX))
 }
 
+/**
+ * Whether a field is a list's entry or answer, `lists:<d>` or `status:<d>` (§6.14). Its `p` tells whoever marked the
+ * signal it lists and places nobody (§11.8): read as a placement, it would make that person a member of the project or
+ * topic that listed their signal.
+ */
+export function isListField(field: string | undefined): boolean {
+  return !!field && (field.startsWith('lists:') || field.startsWith('status:'))
+}
+
 const PUBKEY = /^[0-9a-f]{64}$/
 
 type Event = Pick<SignedEvent, 'id' | 'pubkey' | 'kind' | 'created_at' | 'tags' | 'content'>
@@ -181,7 +190,8 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
     if (sets.length) {
       // A several-field change never carries a `member:<P>` or `follow:<P>` (§11.8), so one is not
       // read here; the `p` it carries places people when any other field it sets has a value.
-      if (sets.some((t) => !isMembershipField(t[1]) && t[2])) addNamed(change)
+      // A list's entry or answer names whoever marked the signal it lists and places nobody (§6.14, §11.8).
+      if (sets.some((t) => !isMembershipField(t[1]) && !isListField(t[1]) && t[2])) addNamed(change)
       continue
     }
     const field = tag(change, 'field')
@@ -200,6 +210,9 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
     // A delete names the people it tells and places them on nothing (§11.8): its `p` is a line for them, never a join.
     // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-delete-names-the-people-it-tells-and-places-them-on-nothing.md
     if (field === 'deleted') continue
+    // An entry listing someone else's signal tells whoever marked it, and places them on nothing (§6.14, HIGH-8).
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-change-that-tells-someone-carries-the-word-told.md
+    if (isListField(field)) continue
     addNamed(change)
   }
   return steps

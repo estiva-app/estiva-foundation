@@ -6,6 +6,15 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.64.0 — 2026-12-11
+
+**SPEC: §11.8 *was placed on it* and §6.14 (HIGH-8, estiva-docs#615).** A
+list's entry or answer (`lists:<d>`, `status:<d>`, by `field` or by `set`)
+places nobody: its `p` tells whoever marked the signal it lists. Read as a
+placement, a told add would make that person a member of the project or topic
+that listed their signal. `isListField` is exported. Apps take this before any
+app writes such a `p`.
+
 ## 0.63.0 — 2026-12-11
 
 **SPEC: §11.8, no rule changed (NOA-4).** `foldMemberships` reads the
