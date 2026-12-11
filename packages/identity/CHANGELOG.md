@@ -1,5 +1,9 @@
 # @estiva-app/identity
 
+## 0.7.0 — 2026-12-11
+
+- `deviceFirst`: sign, encrypt and decrypt on the person's device, and ask Estiva ID (`/sign`, `/nip44/*`) where the device cannot (`not_on_device`, no answer). Device refusals arrive as the `SignRefused`, `SignerTokenExpired` and `Nip44Refused` errors an app already classifies on (PEEKS-6).
+
 ## 0.6.0 — 2026-12-11
 
 **`deviceSigner`**: sign and decrypt with the person's own key by asking the
