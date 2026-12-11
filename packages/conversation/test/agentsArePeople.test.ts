@@ -107,6 +107,18 @@ describe('NOA-4 — what an agent does places its person, never the agent', () =
     assert.deepEqual(keys(events), [KATERINA, MIKY].sort())
   })
 
+  it('Peek\'s read tells the person the same 30 days: a reply after them lights nothing', () => {
+    const DAY = 86400
+    const now = T1 + 60 * DAY
+    const agents = new Set([CLAUDE])
+    const read = conv.foldMemberships(MIKY, [root(), comment(CLAUDE, T1 + 50)], now, agents)
+    const terms = conv.streamTermsOf(ISSUE, read, MIKY, new Set(), agents)
+    const frontier = { me: MIKY, mine: agents, merged: {}, nowSeconds: now, horizonSeconds: 90 * DAY }
+    const lit = (at: number) => conv.streamHasUnread([{ id: `r${at}`, at, by: KATERINA, root: `r${at}` }], conv.fileContext(ISSUE), terms, frontier, () => false)
+    assert.equal(lit(T1 + 29 * DAY), true)
+    assert.equal(lit(T1 + 31 * DAY), false)
+  })
+
   it('the person\'s own comment ends the 30-day bound: their file reaches them as any member\'s', () => {
     const events = [root(), comment(CLAUDE, T1 + 50), comment(MIKY, T1 + 60)]
     const judge = { stream: ISSUE, me: MIKY, mine: new Set([CLAUDE]), ...membershipOf(ISSUE, MIKY, events, standsFor) }

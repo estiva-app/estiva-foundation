@@ -82,6 +82,7 @@ export function streamHasUnread(
     mine: frontier.mine,
     member: terms.member,
     since: terms.since,
+    until: terms.until,
     muted: terms.muted,
     floor: frontier.nowSeconds - frontier.horizonSeconds,
   }
