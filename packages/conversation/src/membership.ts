@@ -13,7 +13,7 @@
  * | its author works for `P` | the root, by an agent whose profile names `P` as its owner (§6.5); ordered as the creation, and only the creation: nothing the agent writes later brings back an owner who left |
  * | took part | a message in the stream, by `P` |
  * | was mentioned | a message in the stream whose content names `P` (`nostr:npub…`) |
- * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`) and not `deleted`, with a non-empty `value`, carrying `["p", P]` |
+ * | was placed | a `kind:1851` on the file, not a membership field (`member:` or `follow:`), not `deleted`, not a list's entry or answer (`lists:`, `status:`) and not told (`["t","told"]`), with a non-empty `value`, carrying `["p", P]` |
  * | was added, or joined | a `kind:1851` setting `member:<P>` to `true`, by anyone |
  * | through their agent | any row above naming, or signed by, an agent whose profile names `P` as its owner (§6.5): the agent is never a member, its person is. Its own messages (and an old Add it signed itself) put `P` in only as `P`'s first step: never back after `P`'s leave, never moving *since*. Nothing through an agent before {@link AGENT_ACTS_COUNT_FROM} turns unread. An agent's own leave is about nobody |
  *
@@ -52,6 +52,18 @@ export const FOLLOW_FIELD_PREFIX = 'follow:'
 export function isMembershipField(field: string | undefined): boolean {
   return !!field && (field.startsWith(MEMBER_FIELD_PREFIX) || field.startsWith(FOLLOW_FIELD_PREFIX))
 }
+
+/**
+ * Whether a field is a list's entry or answer, `lists:<d>` or `status:<d>` (§6.14). Its `p` tells whoever marked the
+ * signal it lists and places nobody (§11.8): read as a placement, it would make that person a member of the project or
+ * topic that listed their signal.
+ */
+export function isListField(field: string | undefined): boolean {
+  return !!field && (field.startsWith('lists:') || field.startsWith('status:'))
+}
+
+/** Whether a change carries the searchable word `["t", "told"]`: its `p` tells, and places nobody (§6.14, §11.8). */
+const isTold = (change: Event) => change.tags.some((t) => t[0] === 't' && t[1] === 'told')
 
 const PUBKEY = /^[0-9a-f]{64}$/
 
@@ -181,7 +193,9 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
     if (sets.length) {
       // A several-field change never carries a `member:<P>` or `follow:<P>` (§11.8), so one is not
       // read here; the `p` it carries places people when any other field it sets has a value.
-      if (sets.some((t) => !isMembershipField(t[1]) && t[2])) addNamed(change)
+      // A list's entry or answer names whoever marked the signal it lists and places nobody (§6.14, §11.8).
+      // A change carrying the told word places nobody, whatever else it sets: its `p` cannot be tied to one `set`.
+      if (!isTold(change) && sets.some((t) => !isMembershipField(t[1]) && !isListField(t[1]) && t[2])) addNamed(change)
       continue
     }
     const field = tag(change, 'field')
@@ -200,6 +214,9 @@ function stepsOf(file: string, events: readonly Event[], standsFor?: StandsFor):
     // A delete names the people it tells and places them on nothing (§11.8): its `p` is a line for them, never a join.
     // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-delete-names-the-people-it-tells-and-places-them-on-nothing.md
     if (field === 'deleted') continue
+    // An entry listing someone else's signal tells whoever marked it, and places them on nothing (§6.14, HIGH-8).
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-change-that-tells-someone-carries-the-word-told.md
+    if (isListField(field)) continue
     addNamed(change)
   }
   return steps

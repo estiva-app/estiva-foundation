@@ -108,6 +108,20 @@ describe('C17 — membership fold', () => {
     assert.equal(membershipOf(ISSUE, BOB, left).member, false)
   })
 
+  it('an entry listing someone else\'s signal tells them and places them on nothing, in the field and the set form (HIGH-8)', () => {
+    const SIGNAL_D = '7db40030-6a1c-4150-8ea1-06fdf5c0441a'
+    const told = [['o', SIGNAL_D], ['p', BOB], ['t', 'told']]
+    assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, `lists:${SIGNAL_D}`, 'true', told)]).member, false)
+    assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, `status:${SIGNAL_D}`, 'open', told)]).member, false)
+    const accepted = event({ kind: 1851, pubkey: ALICE, created_at: T0 + 10, tags: [['a', ISSUE], ['set', `lists:${SIGNAL_D}`, 'true'], ['h', FOLDER], ...told] })
+    assert.equal(membershipOf(ISSUE, BOB, [accepted]).member, false)
+    // A several-field change carrying the told word places nobody, even when it sets another field too.
+    const mixed = event({ kind: 1851, pubkey: ALICE, created_at: T0 + 10, tags: [['a', ISSUE], ['set', `lists:${SIGNAL_D}`, 'true'], ['set', 'summary', 'From the call'], ['h', FOLDER], ...told] })
+    assert.equal(membershipOf(ISSUE, BOB, [mixed]).member, false)
+    // Control: an assignee change naming BOB still places him.
+    assert.equal(membershipOf(ISSUE, BOB, [change(ALICE, T0 + 10, 'assignee', BOB, [['p', BOB]])]).member, true)
+  })
+
   it('orders by trusted ts inside one second', () => {
     const at = T0 + 500
     const join = event({ ...buildMembershipChange(BOB, at * 1000 + 100, { file: ISSUE, folder: FOLDER, person: BOB, member: true }), created_at: at })
