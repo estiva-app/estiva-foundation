@@ -165,7 +165,9 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     const fetchIt = (options.fetch ?? (globalThis as { fetch?: Nip44Fetch }).fetch) as Nip44Fetch
     const waited = options.waiting?.()
     try {
-      const response = await fetchIt(`${options.base.replace(/\/+$/, '')}/nip44/${op}`, {
+      let end = options.base.length
+      while (end > 0 && options.base[end - 1] === '/') end--
+      const response = await fetchIt(`${options.base.slice(0, end)}/nip44/${op}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
