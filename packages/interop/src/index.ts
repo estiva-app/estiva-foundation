@@ -182,6 +182,7 @@ export {
   planRemoveFromTopic,
   type ListEntryArgs,
   topicsOfFile,
+  listingsOfFile,
   topicList,
   topicLists,
   readTopics,

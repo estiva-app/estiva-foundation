@@ -267,7 +267,17 @@ export interface FileTopic {
  * topics' roots.
  */
 export async function topicsOfFile(query: QueryFn, file: string): Promise<FileTopic[]> {
-  const isTopic = (entry: ListEntry) => entry.file === file && entry.list.startsWith(`${KIND_TOPIC}:`)
+  return listingsOfFile(query, file, [KIND_TOPIC])
+}
+
+/**
+ * Which files of the given kinds list a file — "where is this signal used" (§6.14, HIGH-8): the same read and fold as
+ * `topicsOfFile`, keeping lists whose address is of one of `kinds` (a project `30850`, an issue `30851`). The relay
+ * serves only entries filed in teams the reader can read, so a project the reader cannot read is never named.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-files-readers.md
+ */
+export async function listingsOfFile(query: QueryFn, file: string, kinds: readonly number[]): Promise<FileTopic[]> {
+  const isTopic = (entry: ListEntry) => entry.file === file && kinds.some((kind) => entry.list.startsWith(`${kind}:`))
   // Paged: `#o` also returns every `order:` and `look:` change on the file (§6.14), one per move.
   const events = await readAll(query, [topicsOfFileFilter(file)])
   const lists = [...new Set(listEntries(events).filter(isTopic).map((entry) => entry.list))]

@@ -17,6 +17,7 @@ import {
   topicLists,
   topicListFilter,
   topicsOfFile,
+  listingsOfFile,
 } from '../dist/index.js'
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
@@ -179,6 +180,16 @@ describe('which topics list a file, and what changed on it', () => {
     const after = relay([...events, unlist(DOC_D, MS + 3000, QA2)])
     assert.deepEqual(await topicsOfFile(after, DOC_D), [])
     assert.deepEqual((await topicsOfFile(after, PROJECT_D)).map((t) => t.address), [TOPIC])
+  })
+
+  it('finds the project that lists a signal, which a topics read leaves out (HIGH-8)', async () => {
+    const SIGNAL_D = '7db40030-6a1c-4150-8ea1-06fdf5c0441a'
+    const added = signed(planListInTopic(QA2, MS, { topic: { address: PROJECT, folder: OTHER_FOLDER }, file: SIGNAL_D })[0])
+    const query = relay([topicRoot, projectRoot, added, list(SIGNAL_D, MS)])
+    assert.deepEqual((await listingsOfFile(query, SIGNAL_D, [30850, 30851])).map((t) => t.address), [PROJECT])
+    assert.deepEqual((await topicsOfFile(query, SIGNAL_D)).map((t) => t.address), [TOPIC])
+    const off = relay([topicRoot, projectRoot, added, signed(planRemoveFromTopic(QA2, MS + 3000, { topic: { address: PROJECT, folder: OTHER_FOLDER }, file: SIGNAL_D })[0])])
+    assert.deepEqual(await listingsOfFile(off, SIGNAL_D, [30850, 30851]), [])
   })
 
   it('never returns the topic’s entry when asking what changed on the project itself', async () => {

@@ -6,6 +6,14 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.144.0 — 2026-12-11
+
+**Manifest: nothing changes in what a manifest may declare or how it is read.**
+`listingsOfFile(query, file, kinds)` is "where is this signal used" (SPEC §6.14,
+HIGH-8): `topicsOfFile`'s read and fold, keeping the lists of the given kinds (a
+project `30850`, an issue `30851`). `topicsOfFile` is now that read with topics
+only, unchanged.
+
 ## 0.143.0 — 2026-12-10
 
 **Manifest: nothing changes in what a manifest may declare or how it is read.**
