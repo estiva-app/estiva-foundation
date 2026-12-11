@@ -249,7 +249,7 @@ export interface FrameHost {
  * Requests wait for the frame to load; replies are taken only from that frame.
  */
 export function frameTransport(base: string, host: FrameHost): DeviceSignerTransport {
-  const origin = base.replace(/\/+$/, '')
+  const origin = new URL(base).origin
   const frame = host.createFrame()
   frame.hidden = true
   frame.src = `${origin}/signer`
