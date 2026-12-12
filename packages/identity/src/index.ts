@@ -48,7 +48,7 @@
  * The thing that made it possible was not cleverness — it was that a browser API
  * an app must inject is also a browser API a test can observe.
  */
-export const IDENTITY_VERSION = '0.7.0'
+export const IDENTITY_VERSION = '0.8.0'
 
 export {
   type KeyValueStore,
@@ -104,6 +104,8 @@ export {
   type DeviceSignerTransport,
   type FrameHost,
   DEVICE_ANSWER_MS,
+  DEVICE_LOAD_MS,
+  DEVICE_STALL_MS,
   DeviceSignerRefused,
   DeviceSignerSignedOut,
   DeviceSignerNotOnDevice,
