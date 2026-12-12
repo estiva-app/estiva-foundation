@@ -98,6 +98,78 @@ describe('signing on the device', () => {
     mock.timers.tick(5_000)
     await assert.rejects(signing, { name: 'DeviceSignerNoAnswer' })
   })
+
+  it('takes the Continue card away only once every request that met the locked key is answered', async () => {
+    // First sign meets the lock; a later refusal of another request must not hide the card.
+    const fake = fakeSigner((r) =>
+      r.method === 'sign_event'
+        ? { id: r.id, result: 'auth_url', error: 'https://id.estiva.app/unlock?app=Peek' }
+        : { id: r.id, error: 'kind_not_allowed' },
+    )
+    const events: string[] = []
+    const signer = deviceSigner({
+      transport: fake.transport,
+      onLocked: () => events.push('locked'),
+      onUnlocked: () => events.push('unlocked'),
+    })
+    const signing = signer.signEvent(unsigned)
+    await Promise.resolve()
+    await Promise.resolve()
+    await assert.rejects(signer.encryptToSelf('x'), { name: 'DeviceSignerRefused' })
+    assert.deepEqual(events, ['locked'])
+    fake.reply(signedBy(MINE, fake.sent[0] as Req))
+    await signing
+    assert.deepEqual(events, ['locked', 'unlocked'])
+  })
+
+  it('counts the deadline from when the signer’s page has loaded, not from a slow first load', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const fake = fakeSigner((r) => signedBy(MINE, r))
+    let loaded = () => {}
+    const sent: Req[] = []
+    const transport = {
+      ...fake.transport,
+      ready: new Promise<void>((resolve) => {
+        loaded = resolve
+      }),
+      // Queued until the page loads, as the frame transport does.
+      send: (r: Req) => sent.push(r),
+    }
+    const signer = deviceSigner({ transport, onLocked: () => {} })
+    let failed = false
+    const signing = signer.signEvent(unsigned).catch((e) => {
+      failed = true
+      throw e
+    })
+    // A cold phone: the page takes 8 s to load. No "no answer" meanwhile.
+    mock.timers.tick(8_000)
+    await Promise.resolve()
+    assert.equal(failed, false)
+    loaded()
+    await Promise.resolve()
+    await Promise.resolve()
+    for (const r of sent) fake.transport.send(r)
+    assert.equal((await signing).pubkey, MINE)
+  })
+
+  it('gives a signer that has answered before longer than 5 s, while it checks the sign-in on a slow connection', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    let answer = true
+    const fake = fakeSigner((r) => (answer ? signedBy(MINE, r) : undefined))
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    await signer.signEvent(unsigned)
+    answer = false
+    let failed = false
+    const slow = signer.signEvent(unsigned).catch(() => {
+      failed = true
+    })
+    mock.timers.tick(6_000)
+    await Promise.resolve()
+    assert.equal(failed, false)
+    fake.reply(signedBy(MINE, fake.sent[1] as Req))
+    await slow
+    assert.equal(failed, false)
+  })
 })
 
 describe('the signer for the app’s own sign-in', () => {

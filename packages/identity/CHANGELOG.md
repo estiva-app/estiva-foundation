@@ -1,5 +1,10 @@
 # @estiva-app/identity
 
+## 0.8.0 — 2026-12-12
+
+- `deviceSigner`: `onUnlocked`, called once every request that met a locked key has its answer, so an app takes the Continue card away then and not when any other request settles (PEEKS-6).
+- `deviceSigner`: a request's 5 s deadline counts from when the signer's page has loaded (`DeviceSignerTransport.ready`, set by `frameTransport`; at most 20 s), so a slow first load on a phone no longer sends the whole page to Estiva ID. A signer that has answered on the page gets 30 s (`DEVICE_STALL_MS`), as it may be checking the sign-in first.
+
 ## 0.7.0 — 2026-12-11
 
 - `deviceFirst`: sign, encrypt and decrypt on the person's device, and ask Estiva ID (`/sign`, `/nip44/*`) where the device cannot (`not_on_device`, no answer). Device refusals arrive as the `SignRefused`, `SignerTokenExpired` and `Nip44Refused` errors an app already classifies on (PEEKS-6).

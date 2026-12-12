@@ -141,9 +141,9 @@ describe('signing and decrypting on the device first', () => {
     silent = true
     const slow = m.first.decrypt('ct2', 'tok')
     const refused = assert.rejects(slow, { name: 'SignerNoAnswer' })
-    // Let the request reach the signer, then let its 5 s run out.
+    // Let the request reach the signer, then let its 30 s (it has answered before) run out.
     await new Promise((resolve) => setImmediate(resolve))
-    mock.timers.tick(5_000)
+    mock.timers.tick(30_000)
     await refused
     assert.deepEqual(m.h.asked, [])
     mock.timers.reset()

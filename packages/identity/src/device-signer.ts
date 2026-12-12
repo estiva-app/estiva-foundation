@@ -37,6 +37,13 @@ declare const clearTimeout: (handle: unknown) => void
 
 /** How long the signer may take to say anything about a request. A signature takes a few ms. */
 export const DEVICE_ANSWER_MS = 5_000
+/**
+ * How long a signer that has already answered on this page may take: it may be
+ * checking the sign-in with Estiva ID over a slow phone connection first.
+ */
+export const DEVICE_STALL_MS = 30_000
+/** How long the signer's page may take to load before requests start their deadline anyway. */
+export const DEVICE_LOAD_MS = 20_000
 
 export interface DeviceSignerRequest {
   id: string
@@ -54,6 +61,11 @@ export interface DeviceSignerReply {
 /** How requests reach the signer and its replies come back. */
 export interface DeviceSignerTransport {
   send(request: DeviceSignerRequest): void
+  /**
+   * Settles once the signer's page has loaded and can be asked: a request's
+   * deadline counts from then, not from a slow first load. Absent: ready now.
+   */
+  ready?: Promise<void>
   /** Every reply the signer sends; returns a function that stops listening. */
   listen(onReply: (reply: DeviceSignerReply) => void): () => void
   close(): void
@@ -101,8 +113,15 @@ export interface DeviceSignerOptions {
    * The request that met it is answered once the key opens.
    */
   onLocked: (url: string) => void
+  /**
+   * Every request that met a locked key has had its answer (the key opened, or
+   * it was refused): the Continue card can go. Not called for other requests.
+   */
+  onUnlocked?: () => void
   /** For tests. */
   answerMs?: number
+  stallMs?: number
+  loadMs?: number
 }
 
 export interface DeviceSigner {
@@ -129,22 +148,50 @@ interface Pending {
 export function deviceSigner({
   transport,
   onLocked,
+  onUnlocked,
   answerMs = DEVICE_ANSWER_MS,
+  stallMs = DEVICE_STALL_MS,
+  loadMs = DEVICE_LOAD_MS,
 }: DeviceSignerOptions): DeviceSigner {
   const pending = new Map<string, Pending>()
+  /** Requests answered "locked" and not yet answered for good. */
+  const locked = new Set<string>()
   let next = 0
+  /** Whether the signer has answered anything on this page. */
+  let heard = false
+
+  // The deadline starts once the page can be asked, or after loadMs whatever happens.
+  const ready = transport.ready
+    ? new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, loadMs)
+        transport.ready?.then(
+          () => {
+            clearTimeout(timer)
+            resolve()
+          },
+          () => {},
+        )
+      })
+    : undefined
+
+  const settled = (id: string) => {
+    if (locked.delete(id) && locked.size === 0) onUnlocked?.()
+  }
 
   const stop = transport.listen((reply) => {
     const waiting = pending.get(reply.id)
     if (!waiting) return
+    heard = true
     clearTimeout(waiting.timer)
     if (reply.result === 'auth_url' && typeof reply.error === 'string') {
       // NIP-46: the same id is answered again once the key opens; no deadline meanwhile.
       waiting.timer = undefined
+      locked.add(reply.id)
       onLocked(reply.error)
       return
     }
     pending.delete(reply.id)
+    settled(reply.id)
     if (typeof reply.error === 'string') {
       if (reply.error === 'not_signed_in') waiting.reject(new DeviceSignerSignedOut())
       else if (reply.error === 'not_on_device') waiting.reject(new DeviceSignerNotOnDevice())
@@ -159,12 +206,21 @@ export function deviceSigner({
     next += 1
     const id = `${method}-${next}`
     return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        reject(new DeviceSignerNoAnswer())
-      }, answerMs)
-      pending.set(id, { resolve, reject, timer })
+      const entry: Pending = { resolve, reject, timer: undefined }
+      const start = () => {
+        if (pending.get(id) !== entry || locked.has(id) || entry.timer !== undefined) return
+        entry.timer = setTimeout(
+          () => {
+            pending.delete(id)
+            reject(new DeviceSignerNoAnswer())
+          },
+          heard ? stallMs : answerMs,
+        )
+      }
+      pending.set(id, entry)
       transport.send({ id, method, params })
+      if (ready) void ready.then(start)
+      else start()
     })
   }
 
@@ -215,6 +271,10 @@ export function deviceSigner({
         waiting.reject(new DeviceSignerNoAnswer())
       }
       pending.clear()
+      if (locked.size) {
+        locked.clear()
+        onUnlocked?.()
+      }
       transport.close()
     },
   }
@@ -257,8 +317,13 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
   frame.src = `${origin}/signer`
   const queue: DeviceSignerRequest[] = []
   let loaded = false
+  let markReady = () => {}
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve
+  })
   frame.addEventListener('load', () => {
     loaded = true
+    markReady()
     for (const request of queue.splice(0)) frame.contentWindow?.postMessage(request, origin)
   })
   host.appendFrame(frame)
@@ -272,6 +337,7 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
   })
 
   return {
+    ready,
     send(request) {
       if (loaded) frame.contentWindow?.postMessage(request, origin)
       else queue.push(request)
