@@ -151,16 +151,16 @@ describe('signing on the device', () => {
     })
     const signer = deviceSigner({ transport, onLocked: () => {} })
     let failed = false
-    const signing = signer.signEvent(unsigned).catch((e) => {
+    const signing = signer.signEvent(unsigned).catch(() => {
       failed = true
-      throw e
+      return undefined
     })
     // A cold phone: the page takes 8 s to load. No "no answer" meanwhile.
     mock.timers.tick(8_000)
     await new Promise(setImmediate)
     assert.equal(failed, false)
     onLoad()
-    assert.equal((await signing).pubkey, MINE)
+    assert.equal((await signing)?.pubkey, MINE)
   })
 
   it('takes the Continue card away when the signer is closed while a request waits on the key', async () => {
