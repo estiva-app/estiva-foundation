@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { deviceSigner } from '../dist/index.js'
+import { deviceSigner, frameTransport } from '../dist/index.js'
 
 const MINE = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
@@ -124,17 +124,31 @@ describe('signing on the device', () => {
 
   it('counts the deadline from when the signer’s page has loaded, not from a slow first load', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
-    const fake = fakeSigner((r) => signedBy(MINE, r))
-    let loaded = () => {}
-    const sent: Req[] = []
-    const transport = {
-      ...fake.transport,
-      ready: new Promise<void>((resolve) => {
-        loaded = resolve
-      }),
-      // Queued until the page loads, as the frame transport does.
-      send: (r: Req) => sent.push(r),
+    // Estiva ID's /signer page in a frame, whose load the test fires; the page signs what it is sent.
+    let onLoad = () => {}
+    let onMessage: (event: { source: unknown; origin: string; data: unknown }) => void = () => {}
+    const window = {
+      postMessage(request: Req) {
+        queueMicrotask(() => onMessage({ source: window, origin: 'https://id.estiva.app', data: signedBy(MINE, request) }))
+      },
     }
+    const frame = {
+      src: '',
+      hidden: false,
+      contentWindow: window,
+      addEventListener: (_: 'load', listener: () => void) => {
+        onLoad = listener
+      },
+      remove() {},
+    }
+    const transport = frameTransport('https://id.estiva.app', {
+      createFrame: () => frame,
+      appendFrame() {},
+      addMessageListener: (listener) => {
+        onMessage = listener
+        return () => {}
+      },
+    })
     const signer = deviceSigner({ transport, onLocked: () => {} })
     let failed = false
     const signing = signer.signEvent(unsigned).catch((e) => {
@@ -143,13 +157,26 @@ describe('signing on the device', () => {
     })
     // A cold phone: the page takes 8 s to load. No "no answer" meanwhile.
     mock.timers.tick(8_000)
-    await Promise.resolve()
+    await new Promise(setImmediate)
     assert.equal(failed, false)
-    loaded()
-    await Promise.resolve()
-    await Promise.resolve()
-    for (const r of sent) fake.transport.send(r)
+    onLoad()
     assert.equal((await signing).pubkey, MINE)
+  })
+
+  it('takes the Continue card away when the signer is closed while a request waits on the key', async () => {
+    const fake = fakeSigner((r) => ({ id: r.id, result: 'auth_url', error: 'https://id.estiva.app/unlock?app=Peek' }))
+    const events: string[] = []
+    const signer = deviceSigner({
+      transport: fake.transport,
+      onLocked: () => events.push('locked'),
+      onUnlocked: () => events.push('unlocked'),
+    })
+    const signing = signer.signEvent(unsigned)
+    signing.catch(() => {})
+    await new Promise(setImmediate)
+    signer.close()
+    await assert.rejects(signing, { name: 'DeviceSignerNoAnswer' })
+    assert.deepEqual(events, ['locked', 'unlocked'])
   })
 
   it('gives a signer that has answered before longer than 5 s, while it checks the sign-in on a slow connection', async () => {
@@ -164,7 +191,7 @@ describe('signing on the device', () => {
       failed = true
     })
     mock.timers.tick(6_000)
-    await Promise.resolve()
+    await new Promise(setImmediate)
     assert.equal(failed, false)
     fake.reply(signedBy(MINE, fake.sent[1] as Req))
     await slow

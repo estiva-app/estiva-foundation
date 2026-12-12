@@ -212,6 +212,8 @@ export function deviceSigner({
         entry.timer = setTimeout(
           () => {
             pending.delete(id)
+            // A signer that went quiet (its page froze or reloaded): the next request waits 5 s again, not 30.
+            heard = false
             reject(new DeviceSignerNoAnswer())
           },
           heard ? stallMs : answerMs,
