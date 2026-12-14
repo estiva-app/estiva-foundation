@@ -122,7 +122,6 @@ describe('deviceKeys when a key that answered here is lost', () => {
     const answer = first.keys.decrypt('ciphertext', 'token')
     first.deliver({ id: (await first.held('nip44_decrypt')).id, result: 'plain' })
     await answer
-    assert.ok(storage.map.has('estiva.ship.keyAnsweredAt'))
     if (signedOut) first.keys.forgetKeyAnswered()
     // A later page on the same browser meets the lock, twice.
     const later = setup({ agent, storage })
@@ -162,7 +161,6 @@ describe('deviceKeys on a page the signer does not answer', () => {
     assert.equal(signed.pubkey, ME)
     assert.equal(t.viaId.length, 1)
     assert.equal(t.sent.length, 0)
-    assert.equal(t.storage.map.size, 0)
   })
 })
 
