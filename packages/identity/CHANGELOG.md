@@ -1,5 +1,9 @@
 # @estiva-app/identity
 
+## 0.9.0 — 2026-12-14
+
+- `deviceKeys`: what an app needs to sign and decrypt on the person's device, moved here from Peek so Ship and Leaf use the same (PEEKS-7). It makes the signer when first needed (only on a registered app's own address), keeps the Continue card's address while a request waits on the key (`lockedUrl`, `subscribe`), takes it away once the key answers, tells Safari's tap-in-the-app's-frame (`keyOpensInFrame`, `tapFrameUrl`), wipes Safari's frame copy on the sign-in screen (`checkWhileSignedOut`), and reports a key that answered here and was then lost, once per page (`onLost`, `forgetKeyAnswered` on sign-out).
+
 ## 0.8.0 — 2026-12-12
 
 - `deviceSigner`: `onUnlocked`, called once every request that met a locked key has its answer, so an app takes the Continue card away then and not when any other request settles (PEEKS-6).
