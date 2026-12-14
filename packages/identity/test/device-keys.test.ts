@@ -78,7 +78,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
   const tick = () => new Promise((resolve) => setImmediate(resolve))
   async function held(method: string): Promise<Req> {
     for (let i = 0; i < 20; i++) {
-      const found = sent.findLast((r) => r.method === method)
+      const found = [...sent].reverse().find((r: Req) => r.method === method)
       if (found) return found
       await tick()
     }
