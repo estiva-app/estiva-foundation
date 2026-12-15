@@ -197,6 +197,26 @@ describe('what review found (CLAUD-2 /land)', () => {
     assert.match(css, /@media print\{nav\{display:none\}/)
   })
 
+  it('finds an outside picture however the CSS hides it: in a comment across strings, after an escape and a line end, in an SVG attribute', () => {
+    const hidden = [
+      '<style>p::after{content:"/*" url(https://evil.example/px.png) "*/"}</style><p>x</p>',
+      '<p style="--u:&quot;/*&quot; url(https://evil.example/a.png) &quot;*/&quot;;content:var(--u)">x</p>',
+      '<p style="background:u\\72&#13;&#10;l(https://evil.example/px.png)">x</p>',
+      '<svg><rect width="10" height="10" fill="u\\72 l(https://evil.example/p.svg#a)" mask="u\\72l(https://evil.example/m.png)"/></svg>',
+    ]
+    for (const body of hidden) {
+      const plan = ok(planArtifactSaveFromHtml(page(body)))
+      assert.ok(!plan.body.includes('evil.example'), plan.body)
+      assert.ok(plan.removed.pictures > 0, body)
+    }
+  })
+
+  it("never lets the page style the element a reader clips it with", () => {
+    const css = ok(planArtifactSaveFromHtml(page('<p>x</p>', '<style>:host{contain:none!important} :host(*){overflow:visible} ::slotted(*){color:red} p{color:blue}</style>'))).body
+    assert.ok(!/:host|slotted/.test(css), css)
+    assert.ok(css.includes('p{color:blue}'))
+  })
+
   it("takes the page's title from its head or first heading, never a drawing's tooltip", () => {
     const plan = planArtifactSaveFromHtml(page('<svg><title>Bar: Q3</title></svg><h1>Plan</h1>'))
     assert.equal(plan.title, 'Plan')

@@ -112,8 +112,25 @@ const count = (removed: HtmlRemoved, name: string) => {
 
 /** Text with every CSS escape decoded and comments taken out, lower case: what a check reads. */
 function cssPlain(value: string): string {
-  return value
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
+  // As a browser reads it (CSS Syntax §3.3): line ends made one, then comments out (never inside a string), then escapes.
+  const text = value.replace(/\r\n|\r|\f/g, '\n')
+  let bare = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '\\') {
+      bare += text.slice(i, i + 2)
+      i++
+    } else if (c === '"' || c === "'") {
+      let j = i + 1
+      while (j < text.length && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
+      bare += text.slice(i, j + 1)
+      i = j
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2)
+      i = end === -1 ? text.length : end + 1
+    } else bare += c
+  }
+  return bare
     .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex: string) => {
       const code = parseInt(hex, 16)
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '�'
@@ -126,7 +143,8 @@ function cssPlain(value: string): string {
  * Whether every string, bracket and comment in a CSS text closes: one that does not would swallow what follows it,
  * so the stored stylesheet would read differently from the one checked.
  */
-function balanced(text: string): boolean {
+function balanced(raw: string): boolean {
+  const text = raw.replace(/\r\n|\r|\f/g, '\n')
   const open: string[] = []
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
@@ -287,7 +305,8 @@ export function sanitizeCssDeclarations(text: string, removed: HtmlRemoved = emp
 
 function sanitizeRule(selector: string, block: string, removed: HtmlRemoved): string | undefined {
   // An unclosed bracket or a stray `}` would end a block the reader wraps the page's styles in.
-  if (!selector || selector.includes('<') || !balanced(selector)) {
+  // `:host` and its kin reach the element a reader clips the page with.
+  if (!selector || selector.includes('<') || !balanced(selector) || /:host|::slotted|::part/.test(cssPlain(selector))) {
     removed.css++
     return undefined
   }
@@ -404,8 +423,14 @@ function sanitizeAttributes(node: HtmlElement, options: SanitizeOptions, removed
       else return undefined
       continue
     }
-    if (svg && /url\s*\(/i.test(value) && cssValueRefused(value)) {
+    // An SVG attribute is read as CSS, escapes and all: held to the same check as a declaration.
+    const refused = svg ? cssValueRefused(value) : undefined
+    if (refused === 'picture') {
       removed.pictures++
+      continue
+    }
+    if (refused) {
+      removed.attributes++
       continue
     }
     out[name] = value
