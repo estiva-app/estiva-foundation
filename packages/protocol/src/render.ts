@@ -122,8 +122,9 @@ export interface RenderBlock {
  *   bodies carry no tag and none of them can be given one, so this is not a
  *   migration window that closes.
  * - `blocks` — a §13.3 JSON block document.
- * - `unknown` — a format declared after this runtime was written. Render the
- *   body as plain text; §13.5 says declining to format is conformant, and
+ * - `unknown` — a format this runtime does not draw, such as an Artifact's
+ *   `estiva-html-1` (§13.7). It draws nothing, and the file's title and summary
+ *   stand in (§13.4): its source is markup, never words to show a person, and
  *   parsing it as either known model is what §13 forbids outright.
  *
  * Resolved in one place rather than per consumer for the reason `CLOSED_WIDGETS`
@@ -298,13 +299,16 @@ function blockFromDocument(block: Block): RenderBlock {
  * why.
  *
  * A body in an unparseable state never throws here. A `'blocks'` value that is
- * not a document degrades to one unmarked paragraph — the same outcome as
- * `'unknown'` — because a reader that throws renders nothing at all, and a
- * description that is present is better shown as its own text than as an empty
- * field.
+ * not a document degrades to one unmarked paragraph, because a reader that
+ * throws renders nothing at all, and a description that is present is better
+ * shown as its own text than as an empty field.
+ *
+ * An `'unknown'` format draws nothing (§13.4, §13.5): it was a paragraph of the
+ * raw body until an Artifact's HTML would have been shown as up to 512 KB of
+ * source (kickoff of "An Artifact keeps a page's look, never its scripts").
  */
 export function toRenderTree(value: string, format: RenderFormat): RenderBlock[] {
-  if (format === 'unknown') return plainParagraph(value)
+  if (format === 'unknown') return []
   if (format === 'blocks') {
     let doc: BlockDocument
     try {

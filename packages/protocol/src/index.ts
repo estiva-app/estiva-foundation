@@ -47,7 +47,7 @@
 /** Bumped by hand with the version in package.json — `test/version.test.ts`
  * pins the two together. It exists so "the upgrade reached the app" can be
  * checked by grepping a built bundle rather than by trusting a lockfile. */
-export const PROTOCOL_VERSION = '0.81.0'
+export const PROTOCOL_VERSION = '0.82.0'
 
 export {
   // types
@@ -358,6 +358,46 @@ export {
   type MarkHighlight,
   type Passage,
 } from './highlight-source.js'
+
+export { HTML_FORMAT, HTML_ALLOWLIST, type HtmlAllowlist } from './html-allowlist.js'
+
+export {
+  type HtmlNode,
+  type HtmlElement,
+  type HtmlText,
+  type HtmlHint,
+  type HtmlRemoved,
+  type SanitizeOptions,
+  type SanitizedHtml,
+  type DomLikeNode,
+  BLOCK_ATTRIBUTE,
+  SIGNAL_HINT,
+  COMMENT_HINT,
+  LOST_ATTRIBUTE,
+  isHtmlBlock,
+  sanitizeHtml,
+  sanitizeCss,
+  sanitizeCssDeclarations,
+  htmlBlockDocument,
+  htmlBlockText,
+  htmlBlocks,
+  serializeHtml,
+  htmlNodesFromDom,
+} from './html.js'
+
+export {
+  ARTIFACT_TYPE,
+  MAX_EVENT_BYTES,
+  type ArtifactPrior,
+  type ArtifactSignal,
+  type ArtifactComment,
+  type ArtifactSavePlan,
+  type ArtifactSaveInput,
+  eventFits,
+  planArtifactSave,
+  artifactRootEvent,
+  artifactSignalMark,
+} from './artifact.js'
 export {
   type DocumentLineDraw,
   type Embed,

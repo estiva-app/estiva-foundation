@@ -1,0 +1,184 @@
+/**
+ * An Artifact's save — SPEC §13.7. What is stored, what becomes a signal or a
+ * comment, and what a new version must not undo, read off the plan a writer
+ * puts on the wire.
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { resolveBlockRun, htmlBlockDocument, inlineTextOf, quoteOf, blockRunOf, markHighlightEvent } from '../dist/index.js'
+import {
+  planArtifactSaveFromHtml,
+  parseArtifactBody,
+  artifactRootEvent,
+  artifactSignalMark,
+} from '../dist/artifact-save.js'
+
+const ok = (plan: ReturnType<typeof planArtifactSaveFromHtml>) => {
+  if (!plan.ok) throw new Error(`refused: ${plan.reason}`)
+  return plan
+}
+
+const page = (body: string, head = '') => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`
+
+/** The stored body's blocks, by their text: what a reader resolves anchors against. */
+const blocksOf = (body: string) => htmlBlockDocument(parseArtifactBody(body))
+const idOfText = (body: string, text: string) => {
+  const found: string[] = []
+  const walk = (list: { id: string; type: string; content?: unknown }[]) => {
+    for (const b of list) {
+      if (b.id && inlineTextOf(b as never) === text) found.push(b.id)
+      if (Array.isArray(b.content) && b.content.some((c: { type?: string }) => c.type !== 'text')) walk(b.content as never)
+    }
+  }
+  walk(blocksOf(body).content as never)
+  assert.equal(found.length, 1, `one block reads "${text}"`)
+  return found[0]
+}
+
+describe('the save keeps a page\'s look and never its scripts', () => {
+  it('drops scripts, handlers and javascript: links, and says how many', () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<p onclick="steal()">Hi <a href="javascript:alert(1)">there</a></p><script>alert(1)</script><a href="https://estiva.app">site</a>',
+    )))
+    assert.doesNotMatch(plan.body, /script|onclick|javascript|alert/i)
+    assert.match(plan.body, /<a href="https:\/\/estiva.app">site<\/a>/)
+    assert.equal(plan.removed.scripts, 3)
+  })
+
+  it('keeps the page\'s own styles and drops outside fonts and pictures', () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<div class="card" style="color:#141413;background:url(https://evil.example/x.png);position:fixed"><img src="https://evil.example/a.png" alt="a">Text</div>',
+      '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><style>@import url(https://fonts.example/a.css);@font-face{font-family:X;src:url(https://x/x.woff)}.card{padding:12px;--accent:#d97757;border:1px solid var(--accent)} svg .bar{fill:url(#grad)}</style>',
+    )))
+    assert.match(plan.body, /\.card\{padding:12px;--accent:#d97757;border:1px solid var\(--accent\)\}/)
+    assert.match(plan.body, /fill:url\(#grad\)/)
+    assert.match(plan.body, /style="color:#141413"/)
+    assert.doesNotMatch(plan.body, /evil|fonts\.|@import|@font-face|fixed|<img/)
+    assert.equal(plan.removed.fonts, 3)
+    assert.equal(plan.removed.pictures, 2)
+  })
+
+  it('cannot be made to end its stylesheet or open an element from inside a text or an attribute', () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<style>p{content:"</style><script>x()</script>"}</style><p title="&quot;><script>x()</script>" aria-a&quot;b="1">&lt;script&gt;</p>',
+    )))
+    const again = planArtifactSaveFromHtml(page(plan.body))
+    assert.equal(ok(again).body, plan.body, 'the stored body reads back as itself')
+    assert.doesNotMatch(plan.body, /<script/)
+    assert.match(plan.body, /&lt;script&gt;/)
+  })
+
+  it('leaves a placeholder where a part needed a script to draw', () => {
+    const plan = ok(planArtifactSaveFromHtml(page('<p>Chart:</p><canvas id="c"></canvas>')))
+    assert.match(plan.body, /<div data-block="[^"]+" data-lost="canvas"><\/div>/)
+    assert.deepEqual(plan.removed.lost, ['canvas'])
+  })
+
+  it('keeps an inline drawing with its local gradient, and nothing it would fetch', () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient></defs><rect fill="url(#g)" width="5" height="5"/><image href="https://x/y.png"/><use href="https://x/s.svg#a"/><foreignObject><p>x</p></foreignObject><text x="1" y="5">Label</text></svg>',
+    )))
+    assert.match(plan.body, /<rect fill="url\(#g\)"/)
+    assert.doesNotMatch(plan.body, /image|foreignObject|https:\/\/x/)
+    assert.equal(inlineTextOf(plan.blocks.content[0] as never), 'Label')
+  })
+
+  it('refuses a page over what one save can carry, and says why', () => {
+    const plan = planArtifactSaveFromHtml(page(`<pre>${'x'.repeat(520_000)}</pre>`))
+    assert.equal(plan.ok, false)
+    assert.match((plan as { reason: string }).reason, /512 KB/)
+  })
+})
+
+describe('every block gets a stable id', () => {
+  it('puts a valid, unique id on each block and none on inline elements', () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<section data-block="s1"><h2 data-block="s1">Title</h2><p data-block="bad id!">One <b>bold</b></p><ul><li>a</li><li>b</li></ul></section>',
+    )))
+    const ids = [...plan.body.matchAll(/data-block="([^"]+)"/g)].map((m) => m[1])
+    assert.equal(ids.length, 6)
+    assert.equal(new Set(ids).size, 6)
+    assert.equal(ids[0], 's1', 'the first holder of an id keeps it')
+    for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,64}$/)
+    assert.doesNotMatch(plan.body, /<b data-block/)
+  })
+
+  it('reads a block\'s text from the tree: one space per run of whitespace, a line per <br>, pre as written', () => {
+    const plan = ok(planArtifactSaveFromHtml(page('<p>\n  Two   words <br>\n next </p><pre>a  b\n  c</pre><div>Intro <p>inner</p> tail</div>')))
+    const [p, pre, div] = plan.blocks.content as never[]
+    assert.equal(inlineTextOf(p), 'Two words\nnext')
+    assert.equal(inlineTextOf(pre), 'a  b\n  c')
+    assert.equal(inlineTextOf(div), 'Intro\ninner\ntail')
+  })
+})
+
+describe('the maker\'s marks and comments', () => {
+  const marked = page(
+    '<p>We chose <span data-signal="decision">one relay per company</span> for now.</p>' +
+      '<p data-signal="Risk" data-comment="Check with Katerina">The prototype is late.</p>',
+  )
+
+  it('turns each mark into a signal and each comment into a comment, and stores neither', () => {
+    const plan = ok(planArtifactSaveFromHtml(marked))
+    assert.doesNotMatch(plan.body, /data-signal|data-comment/)
+    const first = idOfText(plan.body, 'We chose one relay per company for now.')
+    const second = idOfText(plan.body, 'The prototype is late.')
+    assert.deepEqual(plan.signals.map((s) => [s.word, s.blocks, s.quote?.start]), [
+      ['decision', [first], 'one relay per company'],
+      ['risk', [second], undefined],
+    ])
+    assert.equal(plan.comments.length, 1)
+    assert.equal(plan.comments[0].text, 'Check with Katerina')
+    assert.deepEqual(blockRunOf({ kind: 1111, tags: plan.comments[0].tags }), [second])
+    assert.equal(quoteOf({ tags: plan.comments[0].tags }), undefined, 'a whole block quotes no words')
+  })
+
+  it('makes a signal the relay takes: pinned to the save, in the Artifact\'s team', () => {
+    const plan = ok(planArtifactSaveFromHtml(marked))
+    const d = '6f1c1a52-6c1e-4d0f-9a43-2b1c0e2a7c11'
+    const team = '05bebd5b-b699-4bd4-af50-f5377df0fd67'
+    const artifact = '9b6f0d2e-1a52-4c3e-8f0a-0c2d4e6f8a10'
+    const event = markHighlightEvent(artifactSignalMark(plan.signals[0], { d, artifact, team, pin: 'a'.repeat(64) }), 1_765_000_000_000)
+    const sources = JSON.parse(event.tags.find((t) => t[0] === 'set' && t[1] === 'sources')![2])
+    assert.deepEqual(sources, [{ part: plan.signals[0].blocks, pin: 'a'.repeat(64), quote: { start: 'one relay per company' } }])
+    assert.deepEqual(event.tags.find((t) => t[0] === 'o'), ['o', artifact])
+    assert.ok(!event.tags.some((t) => t[1] === 'status'), 'no status, as a mark in a Leaf document')
+    const root = artifactRootEvent({ d: artifact, team, title: ' Weekly  review ' }, 1_765_000_000_000)
+    assert.deepEqual(root.tags.slice(0, 4), [['d', artifact], ['k', 'osnova.artifact'], ['h', team], ['set', 'title', 'Weekly review']])
+  })
+})
+
+describe('a new version never undoes a review', () => {
+  const v1 = page('<h1>Plan</h1><p>First paragraph stays.</p><p data-signal="decision">We ship on Friday.</p><p>Third one.</p>')
+  const stored = ok(planArtifactSaveFromHtml(v1))
+  const commentOn = idOfText(stored.body, 'Third one.')
+  const marked = stored.signals[0].blocks[0]
+
+  it('keeps a comment on its paragraph when Claude rewrites from the stored copy', () => {
+    const rewritten = stored.body.replace('First paragraph stays.', 'First paragraph, changed.')
+    const v2 = ok(planArtifactSaveFromHtml(page(rewritten), { body: stored.body }))
+    const run = resolveBlockRun(v2.blocks, [commentOn])
+    assert.equal(run && inlineTextOf(run[0]), 'Third one.')
+  })
+
+  it('keeps it too when Claude rewrites from its own copy, with no ids', () => {
+    const own = v1.replace('First paragraph stays.', 'First paragraph, changed.')
+    const v2 = ok(planArtifactSaveFromHtml(own, { body: stored.body }))
+    const run = resolveBlockRun(v2.blocks, [commentOn])
+    assert.equal(run && inlineTextOf(run[0]), 'Third one.')
+    assert.equal(idOfText(v2.body, 'First paragraph, changed.'), idOfText(stored.body, 'First paragraph stays.'), 'a reworded paragraph keeps its id')
+  })
+
+  it('does not mark again a passage whose mark someone removed, or re-sorted', () => {
+    const removed = ok(planArtifactSaveFromHtml(v1, { body: stored.body, signals: [{ word: 'decision', blocks: [marked] }] }))
+    assert.deepEqual(removed.signals, [])
+    const other = ok(planArtifactSaveFromHtml(v1.replace('data-signal="decision"', 'data-signal="concern"'), { body: stored.body, signals: [{ word: 'decision', blocks: [marked] }] }))
+    assert.deepEqual(other.signals.map((s) => s.word), ['concern'], 'a new word on the passage is a new signal')
+  })
+
+  it('does not leave the same comment twice', () => {
+    const withNote = v1.replace('<p>Third one.</p>', '<p data-comment="Is this right?">Third one.</p>')
+    const again = ok(planArtifactSaveFromHtml(withNote, { body: stored.body, comments: [{ text: 'Is this right?', blocks: [commentOn] }] }))
+    assert.deepEqual(again.comments, [])
+  })
+})
