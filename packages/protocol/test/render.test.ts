@@ -119,11 +119,10 @@ describe('a block document resolves to the same tree', () => {
 })
 
 describe('the formats a reader must not guess at', () => {
-  it('renders an unknown format as its own plain text — §13.5', () => {
-    const body = '{"type":"doc","content":[]}'
-    assert.deepEqual(toRenderTree(body, 'unknown'), [
-      { type: 'paragraph', inline: [{ text: body, marks: [] }] },
-    ])
+  it('draws an unknown format as nothing, never as its source — §13.4, §13.5', () => {
+    // An Artifact's HTML is up to 512 KB of markup and CSS: the title and summary stand in.
+    assert.deepEqual(toRenderTree('<p>Hello</p><style>p{color:red}</style>', 'unknown'), [])
+    assert.deepEqual(toRenderTree('{"type":"doc","content":[]}', 'unknown'), [])
   })
 
   it('renders a legacy {-leading body as marker text, marks and all', () => {
@@ -174,12 +173,6 @@ describe('nothing is invented — 152 real published bodies', () => {
   it('resolves every body without throwing, in all three formats', () => {
     for (const body of corpus.bodies) {
       for (const f of ['marker', 'blocks', 'unknown'] as const) toRenderTree(body, f)
-    }
-  })
-
-  it('an unknown format never loses a character, which is what makes it safe', () => {
-    for (const body of corpus.bodies) {
-      assert.equal(renderTreeText(toRenderTree(body, 'unknown')), body)
     }
   })
 })

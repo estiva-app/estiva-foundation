@@ -1,6 +1,6 @@
 {
   "name": "@estiva-app/protocol",
-  "version": "0.81.0",
+  "version": "0.82.0",
   "description": "The Estiva wire format: Buzz-shaped Nostr event builders, NIP-01 ids, NIP-19 naddr, NIP-98 HTTP auth, and the relay clients. Speaks the protocol; interprets nothing.",
   "license": "Apache-2.0",
   "type": "module",
@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./artifact-save": {
+      "types": "./dist/artifact-save.d.ts",
+      "default": "./dist/artifact-save.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
@@ -53,7 +57,8 @@
   },
   "dependencies": {
     "@noble/curves": "^1.9.2",
-    "@noble/hashes": "^1.8.0"
+    "@noble/hashes": "^1.8.0",
+    "parse5": "^8.1.1"
   },
   "peerDependencies": {
     "fast-check": "^4.10.2"

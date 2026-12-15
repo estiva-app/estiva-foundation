@@ -4,6 +4,30 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.82.0 — 2026-12-15
+
+**Wire bytes: new, for a new type; and a reader change.** An Artifact
+(`osnova.artifact`, an AI-made page) keeps its text as an `estiva-html-1` body
+(SPEC §13.7). New: `HTML_ALLOWLIST` (the list estiva-docs publishes as
+`protocol/estiva-html-1.json`, printed by `scripts/emit-html-allowlist.mjs`),
+`sanitizeHtml`, `sanitizeCss`, `htmlBlockDocument` (the body as §13.3 blocks,
+so runs, comment anchors and signal sources read it), `htmlNodesFromDom` (a
+browser's parsed nodes, for a reader), `serializeHtml`, and the save as data,
+`planArtifactSave`: the body kept to the allowlist, every block given a
+`data-block` id (kept from the stored copy, or matched by its words), the
+maker's `data-signal` and `data-comment` turned into signals and comments
+minus any a person already reviewed, and a page over 512,000 bytes refused.
+`artifactRootEvent` writes its first record (`kind:30852`,
+`["k","osnova.artifact"]`) and `artifactSignalMark` its signals' marks. A new
+entry point, `@estiva-app/protocol/artifact-save`, parses a page with parse5
+(the package's first non-crypto dependency, kept to that entry point: Miky,
+2026-12-15), so an app that only reads never loads it.
+
+**Reader change:** `toRenderTree(value, 'unknown')` now draws nothing, where it
+drew the body as one paragraph: an Artifact's HTML would have shown as up to
+512 KB of source in every app (SPEC §13.4, §13.5). The title and summary stand
+in. Apps pick it up with this release, before any Artifact is written.
+
 ## 0.81.0 — 2026-12-11
 
 **Wire bytes: changed, for writers that tell someone.** An event that tells a
