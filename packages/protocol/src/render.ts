@@ -24,10 +24,10 @@
  *
  * `toRenderTree` takes the format from `contentFormatOf` in
  * `@estiva-app/interop` — the tag, never the body (§13.4). `'unknown'` is the
- * interesting one: a format declared after this code was written becomes a
- * single unmarked paragraph of the raw value, which §13.5 says is conformant.
- * Handling it here rather than in each consumer is what stops one app deciding
- * to guess.
+ * interesting one: a format this code does not draw, such as an Artifact's
+ * `estiva-html-1` (§13.7), draws nothing, and the file's title and summary
+ * stand in (§13.4). Handling it here rather than in each consumer is what stops
+ * one app deciding to guess.
  */
 import {
   type BodySegment,

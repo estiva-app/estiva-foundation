@@ -9,7 +9,7 @@
  */
 import { parse, parseFragment } from 'parse5'
 import { planArtifactSave, type ArtifactPrior, type ArtifactSavePlan } from './artifact.js'
-import type { HtmlNode } from './html.js'
+import { styleText, type HtmlNode } from './html.js'
 
 export * from './artifact.js'
 
@@ -50,7 +50,9 @@ export function parseArtifactPage(html: string): { nodes: HtmlNode[]; styles: st
   const root = child(doc, 'html')
   const head = child(root, 'head')
   const body = child(root, 'body')
-  const styles = (head?.childNodes ?? []).filter((c) => c.tagName === 'style').map(textIn)
+  const styles = (head?.childNodes ?? [])
+    .filter((c) => c.tagName === 'style')
+    .map((c) => styleText(textIn(c), c.attrs?.find((a) => a.name === 'media')?.value))
   let title: string | undefined
   const find = (node: P5Node, name: string): P5Node | undefined => {
     if (node.tagName === name) return node
@@ -60,7 +62,8 @@ export function parseArtifactPage(html: string): { nodes: HtmlNode[]; styles: st
     }
     return undefined
   }
-  const named = find(doc, 'title') ?? (body ? find(body, 'h1') : undefined)
+  // The head's `<title>`: one in the body is a drawing's tooltip.
+  const named = (head ? find(head, 'title') : undefined) ?? (body ? find(body, 'h1') : undefined)
   if (named) title = textIn(named).replace(/\s+/g, ' ').trim() || undefined
   // The head's scripts and stylesheet links go through the save too, so what it removed counts them.
   const loads = (head?.childNodes ?? []).filter((c) => c.tagName === 'script' || c.tagName === 'link')

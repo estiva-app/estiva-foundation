@@ -285,20 +285,26 @@ function find(text: string, words: string, from: number, context: (at: number) =
  * `format` comes from the event carrying the body, as for
  * {@link resolveBlockAnchor}. Matching is exact: a reader may suggest where
  * reworded words might be, but never as `resolved`.
+ *
+ * An HTML body (§13.7) is addressable too: a reader passes its blocks, as
+ * `htmlBlockDocument` reads them, in place of the text.
  */
 export function resolveCommentAnchor(
   event: { kind?: number; tags: string[][] },
-  value: string,
+  value: string | BlockDocument,
   format: ContentFormat,
 ): CommentAnchor {
   const ids = blockRunOf(event)
   if (!ids) return { state: 'unanchored' }
-  if (format !== 'blocks') return { state: 'unaddressable', ids }
   let doc: BlockDocument
-  try {
-    doc = parseBlockDocument(value)
-  } catch {
-    return { state: 'unaddressable', ids }
+  if (typeof value !== 'string') doc = value
+  else {
+    if (format !== 'blocks') return { state: 'unaddressable', ids }
+    try {
+      doc = parseBlockDocument(value)
+    } catch {
+      return { state: 'unaddressable', ids }
+    }
   }
   const blocks = resolveBlockRun(doc, ids)
   if (!blocks) return { state: 'detached', ids }

@@ -5,7 +5,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveBlockRun, htmlBlockDocument, inlineTextOf, quoteOf, blockRunOf, markHighlightEvent } from '../dist/index.js'
+import { resolveBlockRun, htmlBlockDocument, inlineTextOf, quoteOf, blockRunOf, markHighlightEvent, resolveCommentAnchor } from '../dist/index.js'
 import {
   planArtifactSaveFromHtml,
   parseArtifactBody,
@@ -180,5 +180,38 @@ describe('a new version never undoes a review', () => {
     const withNote = v1.replace('<p>Third one.</p>', '<p data-comment="Is this right?">Third one.</p>')
     const again = ok(planArtifactSaveFromHtml(withNote, { body: stored.body, comments: [{ text: 'Is this right?', blocks: [commentOn] }] }))
     assert.deepEqual(again.comments, [])
+  })
+})
+
+describe('what review found (CLAUD-2 /land)', () => {
+  it('drops a selector that would end a block the reader wraps the styles in', () => {
+    const plan = ok(planArtifactSaveFromHtml(page('<p>x</p>', '<style>p{color:red}\n}:host,html{position:absolute;inset:0}\np:not({color:blue}</style>')))
+    assert.ok(!plan.body.includes('}:host'), plan.body)
+    assert.ok(plan.body.includes('p{color:red}'))
+  })
+
+  it('keeps the head stylesheets in their order, and a print-only one print-only', () => {
+    const head = '<style>p{color:red}</style><style>p{color:blue}</style><style media="print">nav{display:none}</style>'
+    const css = ok(planArtifactSaveFromHtml(page('<p>x</p>', head))).body.split('<p')[0]
+    assert.ok(css.indexOf('color:red') < css.indexOf('color:blue'), css)
+    assert.match(css, /@media print\{nav\{display:none\}/)
+  })
+
+  it("takes the page's title from its head or first heading, never a drawing's tooltip", () => {
+    const plan = planArtifactSaveFromHtml(page('<svg><title>Bar: Q3</title></svg><h1>Plan</h1>'))
+    assert.equal(plan.title, 'Plan')
+  })
+
+  it('says how many marks no passage could hold', () => {
+    const plan = ok(planArtifactSaveFromHtml(page('<span data-signal="decision">loose words</span><p><b data-signal="risk">held</b></p>')))
+    assert.deepEqual(plan.signals.map((s) => s.word), ['risk'])
+    assert.equal(plan.removed.marks, 1)
+  })
+
+  it("resolves a comment on an Artifact's paragraph, read as blocks", () => {
+    const plan = ok(planArtifactSaveFromHtml(page('<p>One.</p><p data-comment="Why?">Two.</p>')))
+    const comment = { kind: 1111, tags: plan.comments[0].tags }
+    const anchor = resolveCommentAnchor(comment, blocksOf(plan.body), 'unknown')
+    assert.equal(anchor.state, 'resolved')
   })
 })

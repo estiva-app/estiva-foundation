@@ -231,13 +231,12 @@ function titleOf(text: string): string {
  */
 export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior = {}): ArtifactSavePlan {
   const clean = sanitizeHtml(input.nodes, { hints: true, picture: input.picture })
-  for (const css of input.styles ?? []) {
-    const kept = sanitizeHtml([{ type: 'element', name: 'style', attrs: {}, children: [{ type: 'text', text: css }] }])
-    clean.styles.unshift(...kept.styles)
-    clean.removed.fonts += kept.removed.fonts
-    clean.removed.pictures += kept.removed.pictures
-    clean.removed.css += kept.removed.css
-  }
+  // The head's stylesheets come before the body's, in their own order.
+  const head = sanitizeHtml((input.styles ?? []).map((css) => ({ type: 'element', name: 'style', attrs: {}, children: [{ type: 'text', text: css }] })))
+  clean.styles.unshift(...head.styles)
+  clean.removed.fonts += head.removed.fonts
+  clean.removed.pictures += head.removed.pictures
+  clean.removed.css += head.removed.css
   assignIds(clean.nodes, prior.nodes)
 
   const hints: HtmlHint[] = []
@@ -268,10 +267,12 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
       if (!there && !twice) comments.push({ text: note, blocks: [id], ...(quote ? { quote } : {}), tags: anchor })
     }
   }
-  // The hints are read; neither is ever stored.
+  // The hints are read; neither is ever stored. One no block holds is counted, so the writer can say so.
+  const placed = new Set(hints.map((h) => h.element))
   const strip = (list: readonly HtmlNode[]) => {
     for (const node of list) {
       if (node.type !== 'element') continue
+      if ((node.attrs[SIGNAL_HINT]?.trim() || node.attrs[COMMENT_HINT]?.trim()) && !placed.has(node)) clean.removed.marks++
       delete node.attrs[SIGNAL_HINT]
       delete node.attrs[COMMENT_HINT]
       strip(node.children)
@@ -284,7 +285,7 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
   if (bytes + CHANGE_OVERHEAD_BYTES > MAX_EVENT_BYTES) {
     return {
       ok: false,
-      reason: `The page is ${Math.ceil(bytes / 1000)} KB once kept to what Leaf can show, over the ${MAX_EVENT_BYTES / 1000} KB a save can carry. Split it into smaller pages, or leave out long code listings or data.`,
+      reason: `This page is ${Math.ceil(bytes / 1000)} KB, more than the ${MAX_EVENT_BYTES / 1000} KB one save can hold. Split it into smaller pages, or leave out long code or data.`,
       bytes,
       removed: clean.removed,
     }

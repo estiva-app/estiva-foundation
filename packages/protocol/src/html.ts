@@ -86,9 +86,11 @@ export interface HtmlRemoved {
   attributes: number
   /** CSS declarations and rules dropped that are none of the above. */
   css: number
+  /** Marks and comments asked for (`data-signal`, `data-comment`) on words no block holds, so no passage can carry them. */
+  marks: number
 }
 
-const emptyRemoved = (): HtmlRemoved => ({ scripts: 0, fonts: 0, pictures: 0, lost: [], elements: {}, attributes: 0, css: 0 })
+const emptyRemoved = (): HtmlRemoved => ({ scripts: 0, fonts: 0, pictures: 0, lost: [], elements: {}, attributes: 0, css: 0, marks: 0 })
 
 export interface SanitizeOptions {
   /** Whether a picture's address is the company's file store; none is, unless this says so. */
@@ -284,7 +286,8 @@ export function sanitizeCssDeclarations(text: string, removed: HtmlRemoved = emp
 }
 
 function sanitizeRule(selector: string, block: string, removed: HtmlRemoved): string | undefined {
-  if (!selector || selector.includes('<')) {
+  // An unclosed bracket or a stray `}` would end a block the reader wraps the page's styles in.
+  if (!selector || selector.includes('<') || !balanced(selector)) {
     removed.css++
     return undefined
   }
@@ -340,6 +343,15 @@ function sanitizeKeyframes(text: string, removed: HtmlRemoved): string {
     if (rule) out.push(rule)
   }
   return out.join('')
+}
+
+/**
+ * A `<style>`'s stylesheet with its `media` condition kept as an `@media` rule, so a print-only sheet stays print-only.
+ * The condition is checked as any `@media` prelude is.
+ */
+export function styleText(css: string, media: string | undefined): string {
+  const condition = media?.trim()
+  return condition && condition.toLowerCase() !== 'all' ? `@media ${condition}{${css}\n}` : css
 }
 
 /** A link's address, if it may stay: one of the allowed schemes, or a place in the page. */
@@ -419,7 +431,7 @@ export function sanitizeHtml(nodes: readonly HtmlNode[], options: SanitizeOption
       }
       const name = node.name
       if (name === 'style') {
-        const css = sanitizeCss(node.children.map((c) => (c.type === 'text' ? c.text : '')).join(''), removed)
+        const css = sanitizeCss(styleText(node.children.map((c) => (c.type === 'text' ? c.text : '')).join(''), node.attrs.media), removed)
         if (css) styles.push(css)
         continue
       }

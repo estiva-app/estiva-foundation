@@ -173,10 +173,10 @@ describe('a person marks a passage, and someone deletes the highlight (HIGH-4)',
     const addr = `30852:${MARKER}:${D}`
     // Read off the module, so the file still loads on a build without it and every other test fails on its assertion.
     const filter = protocol.toldFilter?.(MARKER) ?? { kinds: [], '#p': [], '#t': [] }
-    const matches = (e) =>
+    const matches = (e: { kind: number; tags: string[][] }) =>
       filter.kinds.includes(e.kind) &&
-      e.tags.some((t) => t[0] === 'p' && filter['#p'].includes(t[1])) &&
-      e.tags.some((t) => t[0] === 't' && filter['#t'].includes(t[1]))
+      e.tags.some((t: string[]) => t[0] === 'p' && filter['#p'].includes(t[1])) &&
+      e.tags.some((t: string[]) => t[0] === 't' && filter['#t'].includes(t[1]))
     const del = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: 'true', prev: SAVE, tell: [MARKER] }, 0)
     const mark = markHighlightEvent({ d: D, team: TEAM, title: 'Ship the Desk', sources: { file: PAGE, passages: [passage] }, tell: MARKER }, 0)
     const restore = highlightChangeEvent({ address: addr, d: D, team: TEAM, field: 'deleted', value: '', prev: SAVE }, 0)
