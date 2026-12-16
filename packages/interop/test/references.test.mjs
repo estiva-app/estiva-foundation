@@ -253,10 +253,35 @@ describe('searchFileReferences by fields (ALO-5)', () => {
     const search = listSearch({ events: [mark], matches: [{ a: M1, match: { fields: ['title'] } }] })
     const found = await searchFileReferences('desk', relay.query, { byFields: { kinds: [PROJECT, 30852], query: search.query } })
     assert.deepEqual(found.map((c) => [c.id, c.type, c.title, c.caption]), [[M1, 'highlight', 'The Desk comes first', 'To-do']])
+    // Named files are asked on their own, as signals only (SPEC §6.13): a `30852` search with no `#k` would fill with Artifacts.
+    assert.deepEqual(search.calls, [
+      [{ kinds: [PROJECT], search: 'desk', limit: 20, fields: 'newest' }],
+      [{ kinds: [30852], '#k': ['osnova.highlight'], search: 'desk', limit: 20, fields: 'newest' }],
+    ])
     // Without the relay's search of highlights, a named file is never offered by its title: a candidate or any other named type is not words.
     const plain = searchingRelay([manifest, project, mark])
     assert.deepEqual(await searchFileReferences('desk', plain.query), [])
     assert.ok(plain.own().flat().every((f) => !f.kinds?.includes(30852)))
+  })
+
+  test('finds an Artifact by a word on its page when asked for its type, offered as a document saying Artifact (6d75ae75)', async () => {
+    const leaf = event({
+      kind: 31990,
+      pubkey: 'd'.repeat(64),
+      tags: [['d', 'leaf'], ['k', 'osnova.artifact'], ['web', 'https://leaf.example/o/<bech32>', 'naddr']],
+      content: JSON.stringify({ name: 'Leaf', projections: { 'osnova.artifact': { widget: 'row', noun: 'artifact', slots: { title: { fold: 'title' } } } } }),
+    })
+    const page = event({ kind: 30852, tags: [['d', 'a1'], ['k', 'osnova.artifact'], ['h', 'f1'], ['set', 'title', 'UX review: sharing a page']] })
+    const A1 = `30852:${AUTHOR}:a1`
+    const relay = searchingRelay([manifest, project, leaf, page])
+    const search = listSearch({ events: [page], matches: [{ a: A1, match: { fields: ['text'], around: 'drop the role picker' } }] })
+    const found = await searchFileReferences('role', relay.query, {
+      byFields: { kinds: [30852], types: ['osnova.highlight', 'osnova.artifact'], query: search.query },
+    })
+    assert.deepEqual(found.map((c) => [c.id, c.type, c.title, c.caption, c.summary]), [
+      [A1, 'document', 'UX review: sharing a page', 'Artifact', '…drop the role picker'],
+    ])
+    assert.deepEqual(search.calls, [[{ kinds: [30852], '#k': ['osnova.highlight', 'osnova.artifact'], search: 'role', limit: 20, fields: 'newest' }]])
   })
 
   test('a project found by its summary keeps its own summary, and is offered in the relay\'s order ahead of title hits', async () => {
