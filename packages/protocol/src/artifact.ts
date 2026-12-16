@@ -216,6 +216,37 @@ function assignIds(nodes: readonly HtmlNode[], prior: readonly HtmlNode[] | unde
   }
 }
 
+/**
+ * A block's words for a title. A page often sets a lead-in apart by its style alone (`<strong>Drop the role
+ * picker</strong>Everyone gets…`), which the block's text runs together ("pickerEveryone"). So where an element
+ * closes and the next words start with a capital, with no space between, a space goes in (`i<b>Phone</b>` stays
+ * whole); another block inside it is always set apart.
+ */
+function titleTextOf(element: HtmlElement): string {
+  // What lies between the previous run and the next: nothing, an element's end, or a block's edge.
+  type Gap = 'none' | 'closed' | 'block'
+  const runs: { text: string; gap: Gap }[] = []
+  const wider = (a: Gap, b: Gap): Gap => (a === 'block' || b === 'block' ? 'block' : a === 'closed' || b === 'closed' ? 'closed' : 'none')
+  const walk = (node: HtmlNode, gap: Gap): Gap => {
+    if (node.type === 'text') {
+      runs.push({ text: node.text, gap })
+      return 'none'
+    }
+    const block = node !== element && BLOCK_ATTRIBUTE in node.attrs
+    let next = block ? 'block' : gap
+    for (const child of node.children) next = walk(child, next)
+    return wider(next, block ? 'block' : 'closed')
+  }
+  walk(element, 'none')
+  let line = ''
+  for (const [i, { text, gap }] of runs.entries()) {
+    const joined = i > 0 && /\S$/u.test(line) && /^\S/u.test(text)
+    const space = joined && (gap === 'block' || (gap === 'closed' && /^\p{Lu}/u.test(text)))
+    line += (space ? ' ' : '') + text
+  }
+  return line
+}
+
 /** A signal's title: its passage's words, one line, cut at a word near 80 characters. */
 function titleOf(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -241,7 +272,6 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
 
   const hints: HtmlHint[] = []
   const blocks = htmlBlockDocument(clean.nodes, hints)
-  const texts = blockTexts(clean.nodes)
   const signals: ArtifactSignal[] = []
   const comments: ArtifactComment[] = []
   for (const hint of hints) {
@@ -256,7 +286,7 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
       const reviewed = (prior.signals ?? []).some((s) => (s.word ?? '').toLowerCase() === word && s.blocks.includes(id))
       const twice = signals.some((s) => s.word === word && s.blocks.includes(id))
       if (!reviewed && !twice) {
-        const text = quote ? quote.start + (quote.end ? ` … ${quote.end}` : '') : (texts.get(hint.block) ?? '')
+        const text = quote ? quote.start + (quote.end ? ` … ${quote.end}` : '') : titleTextOf(hint.block)
         signals.push({ word, title: titleOf(text) || word, blocks: [id], ...(quote ? { quote } : {}) })
       }
     }

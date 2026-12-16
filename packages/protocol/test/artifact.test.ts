@@ -133,6 +133,19 @@ describe('the maker\'s marks and comments', () => {
     assert.equal(quoteOf({ tags: plan.comments[0].tags }), undefined, 'a whole block quotes no words')
   })
 
+  it("titles a marked block whose lead-in is set apart by style alone with a space between, not run together", () => {
+    const plan = ok(planArtifactSaveFromHtml(page(
+      '<div data-signal="decision"><strong>Drop the role picker</strong>Everyone gets the default role.</div>' +
+        '<section data-signal="risk"><h3>Late</h3><p>it ships after Friday.</p></section>' +
+        '<p data-signal="idea">Use i<b>Phone</b> sizes and <em>bold</em> words.</p>',
+    )))
+    assert.deepEqual(plan.signals.map((s) => s.title), [
+      'Drop the role picker Everyone gets the default role.',
+      'Late it ships after Friday.',
+      'Use iPhone sizes and bold words.',
+    ])
+  })
+
   it('makes a signal the relay takes: pinned to the save, in the Artifact\'s team', () => {
     const plan = ok(planArtifactSaveFromHtml(marked))
     const d = '6f1c1a52-6c1e-4d0f-9a43-2b1c0e2a7c11'
