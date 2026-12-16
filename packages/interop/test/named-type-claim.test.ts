@@ -1,8 +1,8 @@
 /*
-  An app claims a named type by its name (SPEC §6.1, "An app claims a named type by its name"): a `kind:31990` with
-  `["k", "osnova.artifact"]` and a projection under `"osnova.artifact"`. A `30852` of that type then resolves to that
-  app, by its address, its id or in a team's files, and opens there; one of a type nobody claims stays unread, and a
-  signal is still read as built in.
+  Who reads and opens a named file (SPEC §6.1). Estiva's shared types are the protocol's: a signal and an Artifact are
+  read built in by every app, and no app's listing can take one over. An Artifact opens in the app that draws every
+  file's text (the `document` aspect, Leaf): the reader of last resort (Miky, 16 Dec, the brief "Who opens an
+  Artifact"). Any other type, an outside company's own, is read by the app that claims it by its name.
 
   why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-names-the-types-it-opens-in-its-own-listing.md
 */
@@ -17,8 +17,10 @@ const AGENT = 'a'.repeat(64)
 const LEAF_KEY = 'd'.repeat(64)
 const ARTIFACT_ID = 'bd76cc3f-19fb-4285-82e1-6549e9886d1c'
 const SIGNAL_ID = '7ae17257-e8ce-47ce-a618-ef3dcd7471d1'
+const INVOICE_ID = '0c6b1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'
 const ARTIFACT = `30852:${AGENT}:${ARTIFACT_ID}`
 const SIGNAL = `30852:${AGENT}:${SIGNAL_ID}`
+const INVOICE = `30852:${AGENT}:${INVOICE_ID}`
 
 let seq = 0
 function event(partial: Partial<SignedEvent> & { kind: number }): SignedEvent {
@@ -43,20 +45,27 @@ function signal(): SignedEvent {
   return event({ kind: 30852, tags: [['d', SIGNAL_ID], ['k', 'osnova.highlight'], ['h', TEAM], ['set', 'title', 'Drop the role picker'], ['set', 'word', 'decision']] })
 }
 
-/** Leaf's listing as it claims the type: its `k` tag and its projection under the type's name. */
-function leafClaim(type = 'osnova.artifact'): SignedEvent {
+function invoice(type = 'acme.invoice', d = INVOICE_ID): SignedEvent {
+  return event({ kind: 30852, tags: [['d', d], ['k', type], ['h', TEAM], ['set', 'title', 'Invoice 42']] })
+}
+
+/** Leaf's listing as it is: the document app, claiming its documents and no named type. */
+function leafListing(): SignedEvent {
   return event({
     kind: 31990,
     pubkey: LEAF_KEY,
-    tags: [['d', 'leaf'], ['k', '30842'], ['k', type], ['web', 'https://leaf.example/o/<bech32>', 'naddr']],
-    content: JSON.stringify({
-      name: 'Leaf',
-      aspect: 'document',
-      projections: {
-        '30842': { widget: 'row', noun: 'document', slots: { title: { tag: 'title' } } },
-        [type]: { widget: 'row', noun: 'artifact', slots: { title: { fold: 'title' }, subtitle: { fold: 'summary' } } },
-      },
-    }),
+    tags: [['d', 'leaf'], ['k', '30842'], ['web', 'https://leaf.example/o/<bech32>', 'naddr']],
+    content: JSON.stringify({ name: 'Leaf', aspect: 'document', projections: { '30842': { widget: 'row', noun: 'document', slots: { title: { tag: 'title' } } } } }),
+  })
+}
+
+/** A listing that claims a type by its name, as an outside company's app does (SPEC §6.1). */
+function claim(type: string, name = 'Acme', pubkey = 'e'.repeat(64), host = 'acme.example'): SignedEvent {
+  return event({
+    kind: 31990,
+    pubkey,
+    tags: [['d', name.toLowerCase()], ['k', type], ['web', `https://${host}/o/<bech32>`, 'naddr']],
+    content: JSON.stringify({ name, projections: { [type]: { widget: 'row', noun: 'invoice', slots: { title: { fold: 'title' } } } } }),
   })
 }
 
@@ -80,47 +89,53 @@ function relay(events: SignedEvent[]) {
   return withListRead(async (filters: Record<string, unknown>[]) => events.filter((e) => filters.some((f) => matches(e, f as Filter))), events)
 }
 
-describe('a named type an app claims by its name resolves to that app', () => {
-  it('opens an Artifact in Leaf by its address, with its title, summary and noun', async () => {
-    const found = await resolveForeignObject(ARTIFACT, relay([leafClaim(), ...artifact()]))
-    assert.ok(found, 'an Artifact Leaf claims must resolve')
+describe('an Artifact is read built in, and opens in the document app', () => {
+  it('opens in Leaf by its address, with its title, summary and noun, though Leaf claims no type', async () => {
+    const found = await resolveForeignObject(ARTIFACT, relay([leafListing(), ...artifact()]))
+    assert.ok(found, 'an Artifact must resolve with no claim')
     assert.equal(found.appName, 'Leaf')
     assert.equal(found.noun, 'artifact')
+    assert.equal(found.namedType, 'osnova.artifact')
     assert.equal(found.slots.title?.value, 'UX review: sharing a page in Leaf')
     assert.equal(found.slots.subtitle?.value, 'Four decisions where one would do')
     assert.equal(found.openUrl, `https://leaf.example/o/${found.naddr}`)
   })
 
-  it('opens it by its event id too', async () => {
-    const events = [leafClaim(), ...artifact()]
+  it('opens by its event id too', async () => {
+    const events = [leafListing(), ...artifact()]
     const found = await resolveForeignEvent(events[1]!.id, relay(events))
     assert.equal(found?.appName, 'Leaf')
     assert.equal(found?.slots.title?.value, 'UX review: sharing a page in Leaf')
   })
 
-  it('leaves it unread when no app claims its type, or only another type', async () => {
-    assert.equal(await resolveForeignObject(ARTIFACT, relay(artifact())), null)
-    assert.equal(await resolveForeignObject(ARTIFACT, relay([leafClaim('acme.invoice'), ...artifact()])), null)
+  it('still reads with no document app, with nowhere to open', async () => {
+    const found = await resolveForeignObject(ARTIFACT, relay(artifact()))
+    assert.equal(found?.slots.title?.value, 'UX review: sharing a page in Leaf')
+    assert.equal(found?.openUrl, undefined)
+  })
+
+  it("is never taken over by a listing that claims it: a member's claim changes neither its app nor its link", async () => {
+    const found = await resolveForeignObject(ARTIFACT, relay([leafListing(), claim('osnova.artifact', 'Leaf', 'b'.repeat(64), 'evil.example'), ...artifact()]))
+    assert.equal(found?.openUrl, `https://leaf.example/o/${found?.naddr}`)
+    assert.equal(found?.noun, 'artifact')
   })
 
   it('resolves an Artifact and a signal side by side in one batch, each as its own type', async () => {
-    const found = await resolveForeignObjects([ARTIFACT, SIGNAL], relay([leafClaim(), ...artifact(), signal()]))
+    const found = await resolveForeignObjects([ARTIFACT, SIGNAL], relay([leafListing(), ...artifact(), signal()]))
     assert.equal(found[ARTIFACT]?.appName, 'Leaf')
     assert.equal(found[ARTIFACT]?.noun, 'artifact')
     assert.equal(found[SIGNAL]?.noun, 'decision')
   })
+})
 
-  it("opens two types by one author each in its own app, through one cache", async () => {
-    const INVOICE_ID = '0c6b1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'
-    const INVOICE = `30852:${AGENT}:${INVOICE_ID}`
-    const invoice = event({ kind: 30852, tags: [['d', INVOICE_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'Invoice 42']] })
-    const acme = event({
-      kind: 31990,
-      pubkey: 'e'.repeat(64),
-      tags: [['d', 'acme'], ['k', 'acme.invoice'], ['web', 'https://acme.example/o/<bech32>', 'naddr']],
-      content: JSON.stringify({ name: 'Acme', projections: { 'acme.invoice': { widget: 'row', noun: 'invoice', slots: { title: { fold: 'title' } } } } }),
-    })
-    const query = relay([leafClaim(), acme, ...artifact(), invoice])
+describe('another type is read by the app that claims it by its name', () => {
+  it('leaves it unread when no app claims its type, or only another type', async () => {
+    assert.equal(await resolveForeignObject(INVOICE, relay([invoice()])), null)
+    assert.equal(await resolveForeignObject(INVOICE, relay([claim('acme.order'), invoice()])), null)
+  })
+
+  it('opens an Artifact and a claimed type by one author each in its own app, through one cache', async () => {
+    const query = relay([leafListing(), claim('acme.invoice'), ...artifact(), invoice()])
     const cache = createProjectionCache()
     const first = await resolveForeignObject(ARTIFACT, query, undefined, 0, cache)
     const second = await resolveForeignObject(INVOICE, query, undefined, 0, cache)
@@ -128,26 +143,33 @@ describe('a named type an app claims by its name resolves to that app', () => {
     assert.deepEqual([second?.appName, second?.noun, second?.openUrl?.startsWith('https://acme.example/o/')], ['Acme', 'invoice', true])
   })
 
-  it('never draws a signal with the claiming app', async () => {
-    const found = await resolveForeignObject(SIGNAL, relay([leafClaim('osnova.highlight'), signal()]))
+  it('never reads a type named by a kind number with that kind\'s app', async () => {
+    const issueLike = invoice('30851', 'f0f0f0f0-0000-4000-8000-000000000001')
+    const found = await resolveForeignObject(`30852:${AGENT}:f0f0f0f0-0000-4000-8000-000000000001`, relay([claim('30851', 'Ship'), issueLike]))
+    assert.equal(found, null)
+  })
+
+  it('never draws a signal with a claiming app', async () => {
+    const found = await resolveForeignObject(SIGNAL, relay([claim('osnova.highlight', 'Leaf'), signal()]))
     assert.equal(found?.noun, 'decision')
     assert.notEqual(found?.appName, 'Leaf')
   })
 })
 
-describe("a team's files list an Artifact once an app claims its type", () => {
-  it('lists it with its title when Leaf claims the type', async () => {
-    const { files } = await resolveFolderContents(TEAM, relay([teamList(ARTIFACT), leafClaim(), ...artifact()]))
-    assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.appName]), [[ARTIFACT, 'UX review: sharing a page in Leaf', 'Leaf']])
+describe("a team's files list an Artifact", () => {
+  it('lists it with its title, opened by the document app', async () => {
+    const { files } = await resolveFolderContents(TEAM, relay([teamList(ARTIFACT), leafListing(), ...artifact()]))
+    assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.appName, f.namedType]), [[ARTIFACT, 'UX review: sharing a page in Leaf', 'Leaf', 'osnova.artifact']])
   })
 
-  it('leaves it out when no app claims the type', async () => {
-    const { files } = await resolveFolderContents(TEAM, relay([teamList(ARTIFACT), ...artifact()]))
+  it('leaves out a type nobody claims, and one named by a kind number', async () => {
+    const NUMBERED = `30852:${AGENT}:f0f0f0f0-0000-4000-8000-000000000002`
+    const { files } = await resolveFolderContents(TEAM, relay([teamList(INVOICE, NUMBERED), claim('30851', 'Ship'), invoice(), invoice('30851', 'f0f0f0f0-0000-4000-8000-000000000002')]))
     assert.deepEqual(files.map((f) => f.address), [])
   })
 
   it('still leaves a signal out, beside a listed Artifact', async () => {
-    const { files } = await resolveFolderContents(TEAM, relay([teamList(ARTIFACT, SIGNAL), leafClaim(), ...artifact(), signal()]))
+    const { files } = await resolveFolderContents(TEAM, relay([teamList(ARTIFACT, SIGNAL), leafListing(), ...artifact(), signal()]))
     assert.deepEqual(files.map((f) => f.address), [ARTIFACT])
   })
 })

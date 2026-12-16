@@ -8,18 +8,25 @@ manifests already published still mean what they meant.
 
 ## 0.145.0 — 2026-12-16
 
-**Manifest: a manifest may now claim a named type by its name** (SPEC §6.1, "An app claims a named type by its
-name"; record an-app-names-the-types-it-opens-in-its-own-listing). A `kind:31990` with `["k", "<type>"]` and a
-projection under `"<type>"` owns the `30852` files of that type: `resolveManifest(pointer, query, cache, type)`
-answers it (a recommendation for the type first, then the newest claim), its projection also under `"30852"`, and
-`namedType` set. Manifests already published mean what they meant: a claim of `"30852"` by number is still not read,
-and a signal still reads as built in.
+**An Artifact is read built in, like a signal, and opens in the document app** (SPEC §6.1; Miky, 16 Dec, on the
+brief "Who opens an Artifact"). `osnova.artifact` is a shared type no app claims: every app reads it with a built-in
+projection (title, summary, its page as `body`; noun `artifact`), and it opens in the app that declares the
+`document` aspect (Leaf), the reader of last resort. A listing claiming `osnova.artifact` changes nothing.
+`ARTIFACT_TYPE` and `ARTIFACT_MANIFEST_ADDRESS` are exported.
 
-- `resolveForeignObject`, `resolveForeignEvent`, `resolveForeignObjects` and `projectListedFiles` draw a `30852` of
-  a claimed type with its claimant (its name, noun, `openUrl`); one of a type nobody claims stays `null`, as before.
-  Only such a file pays a second read, by its address.
-- `resolveFolderContents` lists a `30852` whose type an app claims (an Artifact Leaf claims); a signal stays out
-  unless `kinds` names `30852`, as before.
+**Manifest: an outside company's type is claimed by its name** (SPEC §6.1, "An app claims a named type by its
+name"; record an-app-names-the-types-it-opens-in-its-own-listing). A `kind:31990` with `["k", "<type>"]` and a
+projection under `"<type>"` opens the `30852` files of that type: `resolveManifest(pointer, query, cache, type)`
+answers it (a recommendation for the type first, then the newest claim), its projection also under `"30852"`, its
+records the protocol's own change rule (a claim never redefines how a type folds), and `namedType` set. A `k` that is
+a kind number is no type. Manifests already published mean what they meant: a claim of `"30852"` by number is still
+not read, and a signal still reads as built in.
+
+- `resolveForeignObject`, `resolveForeignEvent`, `resolveForeignObjects` and `projectListedFiles` draw an Artifact,
+  and a `30852` of a claimed type with its claimant (its name, noun, `openUrl`); one of a type nobody claims stays
+  `null`, as before. Only such a file pays a second read, by its address.
+- `resolveFolderContents` lists an Artifact and a `30852` whose type an app claims; a signal stays out unless
+  `kinds` names `30852`, as before.
 - A named type's first values are its title and summary (`set` tags), a signal's its title, word and sources.
 - `ForeignObject.namedType`: a `30852`'s `k`, for a list, a row or an icon.
 - `searchFileReferences`' `byFields.types`: the named types a search of `30852` asks for, in its own `#k` filter

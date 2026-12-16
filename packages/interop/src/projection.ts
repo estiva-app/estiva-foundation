@@ -2017,6 +2017,49 @@ function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
   }
 }
 
+/** A page an AI made, kept with its own look (TYPES.md `osnova.artifact`). */
+export const ARTIFACT_TYPE = 'osnova.artifact'
+/** Where a resolved Artifact's built-in reading says it came from: the protocol, not an app. */
+export const ARTIFACT_MANIFEST_ADDRESS = 'spec:6.1/osnova.artifact'
+
+/**
+ * An Artifact as every app reads it (SPEC §6.1, TYPES.md `osnova.artifact`): a shared type like a signal, which no
+ * app claims, so no app's listing can take over how it is drawn or where it opens (Miky, 16 Dec, on the brief "Who
+ * opens an Artifact"). Its title and summary are its first values, its page the `description` field; its records are
+ * the protocol's own change rule.
+ */
+const ARTIFACT_MANIFEST: Manifest = {
+  name: 'Artifact',
+  about: 'A page an AI made and saved to a team, kept with its own look.',
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    [String(KIND_NAMED_FILE)]: {
+      widget: 'card',
+      noun: 'artifact',
+      slots: {
+        title: { fold: 'title' },
+        subtitle: { fold: 'summary' },
+        body: { fold: 'description' },
+      },
+    },
+  },
+}
+
+/**
+ * An Artifact's reading, opened by the app that draws every file's text (the `document` aspect, SPEC §7.8): Leaf
+ * draws the whole page, the reader of last resort, while each app shows it where it is used. With no document app
+ * it still reads, with nowhere to open.
+ */
+function artifactOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
+  return {
+    manifest: { ...ARTIFACT_MANIFEST, ...(opener ? { name: opener.manifest.name } : {}) },
+    address: ARTIFACT_MANIFEST_ADDRESS,
+    viaRecommendation: false,
+    namedType: ARTIFACT_TYPE,
+    ...(opener?.webTemplate ? { webTemplate: opener.webTemplate } : {}),
+  }
+}
+
 /**
  * The app that claims a named type by its name (SPEC §6.1, "An app claims a named type by its name"): a recommendation
  * for the type first, then the newest claim projecting it, as for a kind. Its projection for the type is put under
@@ -2030,7 +2073,8 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
     const projection = manifest?.projections?.[type]
     if (!manifest || !projection) return null
     return {
-      manifest: { ...manifest, projections: { ...manifest.projections, [String(KIND_NAMED_FILE)]: projection } },
+      // The protocol's change rule, never the claimant's: claiming a type never redefines how it folds (SPEC §6.1).
+      manifest: { ...manifest, records: BARE_FILE_MANIFEST.records, projections: { ...manifest.projections, [String(KIND_NAMED_FILE)]: projection } },
       address: `${event.kind}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`,
       viaRecommendation,
       webTemplate: webTemplate(event, 'naddr'),
@@ -2058,8 +2102,14 @@ function isHighlight(root: SignedEvent | undefined): boolean {
 
 /** A `30852`'s named type, its `k`; undefined for any other kind. */
 function namedTypeOf(root: SignedEvent | undefined): string | undefined {
-  return root?.kind === KIND_NAMED_FILE ? tagValue(root, 'k') : undefined
+  const type = root?.kind === KIND_NAMED_FILE ? tagValue(root, 'k') : undefined
+  // A type's name is never a kind number (SPEC §6.1): a `30852` saying `30851` would borrow an issue's app and reading.
+  return type && !/^\d+$/.test(type) ? type : undefined
 }
+
+/** One key per named type and author, kept whole: a `k` may hold any character, so it is never split back out. */
+const typeKey = (type: string, pubkey: string): string => JSON.stringify([type, pubkey])
+const typeOfKey = (key: string): [string, string] => JSON.parse(key) as [string, string]
 
 /**
  * A highlight's noun is its word — "decision", "update" — read at draw time,
@@ -2438,6 +2488,10 @@ export async function resolveManifest(
    */
   namedType?: string,
 ): Promise<ResolvedManifest | null> {
+  // An Artifact is shared like a signal: read built in, opened by the document app, never by a claim (SPEC §6.1).
+  if (pointer.kind === KIND_NAMED_FILE && namedType === ARTIFACT_TYPE) {
+    return artifactOpenedBy(await resolveAspectApp('document', query, cache, 'naddr').catch(() => null))
+  }
   if (pointer.kind === KIND_NAMED_FILE && namedType && namedType !== HIGHLIGHT_TYPE) {
     // One answer per type, whoever wrote the file: the claim is the app's, not the author's.
     return throughCache(cache, `type:${namedType}:${pointer.pubkey}`, () => resolveClaimedType(namedType, pointer, query, cache))
@@ -5352,15 +5406,15 @@ export async function projectListedFiles(events: readonly SignedEvent[], query: 
   const claimed = new Map<string, ResolvedManifest | null>()
   const [manifests] = await Promise.all([
     manifestsOf(pointers, query, cache),
-    ...[...new Set([...typeOfFile].map(([file, type]) => `${type}\n${file.split(':')[0]}`))].map(async (key) => {
-      const [type, pubkey] = key.split('\n')
+    ...[...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
+      const [type, pubkey] = typeOfKey(key)
       claimed.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
     }),
   ])
   return textUnread(
     projectEvents(events, (pointer) => {
       const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
-      return type ? (claimed.get(`${type}\n${pointer.pubkey}`) ?? undefined) : manifests.get(manifestKeyOf(pointer))
+      return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? undefined) : manifests.get(manifestKeyOf(pointer))
     }),
   )
 }
@@ -9259,11 +9313,11 @@ export async function resolveFolderContents(
       ...new Set(
         events.flatMap((e) => {
           const type = namedTypeOf(e)
-          return type && type !== HIGHLIGHT_TYPE ? [`${type}\n${e.pubkey}`] : []
+          return type && type !== HIGHLIGHT_TYPE ? [typeKey(type, e.pubkey)] : []
         }),
       ),
     ].map(async (key) => {
-      const [type, pubkey] = key.split('\n')
+      const [type, pubkey] = typeOfKey(key)
       claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
     }),
   )
@@ -9307,7 +9361,7 @@ export async function resolveFolderContents(
             ? manifests.get(manifestKeyOf(pointer))
             : undefined
           : type
-            ? (claimedTypes.get(`${type}\n${pointer.pubkey}`) ?? undefined)
+            ? (claimedTypes.get(typeKey(type, pointer.pubkey)) ?? undefined)
             : undefined
     // No app claims this kind, so there is no projection to draw it with.
     if (!resolved) continue
