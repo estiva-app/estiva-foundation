@@ -23,6 +23,7 @@ import {
   type ReferenceType,
 } from '@estiva-app/conversation'
 import {
+  HIGHLIGHT_TYPE,
   isClosedStatus,
   KIND_BARE_FILE,
   KIND_NAMED_FILE,
@@ -147,8 +148,11 @@ export async function fileCandidates(
     return {
       id: o.address,
       uri: pickedFileUri(o.address, { projectOrigin }),
-      type: typeOf(o.kind)!,
+      // A named file other than a signal (an Artifact) goes where a document goes, its word saying which it is.
+      type: o.kind === KIND_NAMED_FILE && o.namedType && o.namedType !== HIGHLIGHT_TYPE ? 'document' : typeOf(o.kind)!,
       kind: o.kind,
+      // Its type, so a row draws an Artifact's own icon (the kit's `thingKindOf(kind, namedType)`).
+      ...(o.namedType ? { namedType: o.namedType } : {}),
       title: o.slots.title!.value,
       // An issue reads "CON-33 · Conversation standard": the ref first, so a hit by ref shows it (Miky, 2026-10-05).
       caption: [wordOf(o), ref, parent?.slots.title?.value].filter(Boolean).join(' · '),
@@ -179,6 +183,11 @@ export interface SearchFileReferencesOptions extends Omit<FileCandidatesOptions,
     query: SearchQueryFn
     /** The relay's `file_search.max_page_size`, which refuses a larger page. Default 20, production's. */
     limit?: number
+    /**
+     * The named types (`30852`'s `k`) to find, among those the relay searches; a search of `30852` names them in its
+     * own `#k` (SPEC §6.13, "A named type is searched by its `k`"). Default: signals only, as `[` offers them.
+     */
+    types?: readonly string[]
   }
 }
 
@@ -222,7 +231,9 @@ export async function searchFileReferences(
   const fieldKinds = new Set(byFields?.kinds.filter((kind) => typeOf(kind)) ?? [])
   const [byTitle, found] = await Promise.all([
     searchByTitle(wanted, query, limit, fieldKinds, options),
-    byFields && fieldKinds.size ? searchByFields(wanted, byFields.query, [...fieldKinds], byFields.limit ?? 20, query, options) : [],
+    byFields && fieldKinds.size
+      ? searchByFields(wanted, byFields.query, [...fieldKinds], byFields.types ?? [HIGHLIGHT_TYPE], byFields.limit ?? 20, query, options)
+      : [],
   ])
   return [...found, ...byTitle]
 }
@@ -271,11 +282,23 @@ async function searchByFields(
   wanted: string,
   search: SearchQueryFn,
   kinds: readonly number[],
+  types: readonly string[],
   limit: number,
   query: QueryFn,
   options: Omit<FileCandidatesOptions, 'at'>,
 ): Promise<ReferenceCandidate[]> {
-  const { events, matches } = await search([{ kinds, search: wanted, limit, fields: 'newest' }])
+  // `30852` holds every named type, so it is asked on its own with the types wanted in `#k` (SPEC §6.13): a `#k` on
+  // the other kinds' filter would match none of them, and none at all would fill the page with every type.
+  const others = kinds.filter((kind) => kind !== KIND_NAMED_FILE)
+  const filters = [
+    ...(others.length ? [{ kinds: others, search: wanted, limit, fields: 'newest' }] : []),
+    ...(kinds.includes(KIND_NAMED_FILE) && types.length ? [{ kinds: [KIND_NAMED_FILE], '#k': [...types], search: wanted, limit, fields: 'newest' }] : []),
+  ]
+  if (!filters.length) return []
+  // One search per filter, each answering its own best page; the other kinds' matches rank first, as before.
+  const answers = await Promise.all(filters.map((filter) => search([filter])))
+  const events = answers.flatMap((answer) => answer.events)
+  const matches = answers.flatMap((answer) => answer.matches)
   const why = new Map(matches.map((m) => [m.a, m.match]))
   const at = new Map<string, number>()
   const objects = (await projectListedFiles(events, query, options.cache)).filter((o) => o.address && why.has(o.address))

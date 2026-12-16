@@ -1406,6 +1406,12 @@ export interface ResolvedManifest {
   address: string
   viaRecommendation: boolean
   /**
+   * The named type (a `30852`'s `k`) this manifest was resolved for, when an app claimed it by name (SPEC §6.1,
+   * "An app claims a named type by its name"). Its projection for the type is then under `"30852"` too, so every
+   * reader keyed by kind draws it. Absent for a kind, and for a signal, the one type read without a claim.
+   */
+  namedType?: string
+  /**
    * NIP-89 `web` template, `<bech32>` not yet substituted.
    *
    * The owning app's, for every kind that has an owner. For the bare file it
@@ -1882,6 +1888,8 @@ export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 
 /** The fields a highlight's first record may carry (TYPES.md `osnova.highlight`). */
 const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word', 'sources']
+/** Any other named type's first values (SPEC §6.1): its title and summary. */
+const NAMED_TYPE_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'summary']
 
 /** A highlight marked from a file: its `sources` (a first value, grown by changes) holds a passage (SPEC §6.1). */
 const markedFromAFile = (folded: Record<string, { value: string }>) => !!folded.sources?.value && folded.sources.value !== '[]'
@@ -2008,6 +2016,100 @@ function highlightOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
     ...(opener?.webTemplate ? { webTemplate: opener.webTemplate } : {}),
   }
 }
+
+/** A page an AI made, kept with its own look (TYPES.md `osnova.artifact`). */
+export const ARTIFACT_TYPE = 'osnova.artifact'
+/** Where a resolved Artifact's built-in reading says it came from: the protocol, not an app. */
+export const ARTIFACT_MANIFEST_ADDRESS = 'spec:6.1/osnova.artifact'
+
+/**
+ * An Artifact as every app reads it (SPEC §6.1, TYPES.md `osnova.artifact`): a shared type like a signal, which no
+ * app claims, so no app's listing can take over how it is drawn or where it opens (Miky, 16 Dec, on the brief "Who
+ * opens an Artifact"). Its title and summary are its first values, its page the `description` field; its records are
+ * the protocol's own change rule.
+ */
+const ARTIFACT_MANIFEST: Manifest = {
+  name: 'Artifact',
+  about: 'A page an AI made and saved to a team, kept with its own look.',
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    [String(KIND_NAMED_FILE)]: {
+      widget: 'card',
+      noun: 'artifact',
+      slots: {
+        title: { fold: 'title' },
+        subtitle: { fold: 'summary' },
+        body: { fold: 'description' },
+      },
+    },
+  },
+}
+
+/**
+ * An Artifact's reading, opened by the app that draws every file's text (the `document` aspect, SPEC §7.8): Leaf
+ * draws the whole page, the reader of last resort, while each app shows it where it is used. With no document app
+ * it still reads, with nowhere to open.
+ */
+function artifactOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
+  return {
+    manifest: { ...ARTIFACT_MANIFEST, ...(opener ? { name: opener.manifest.name } : {}) },
+    address: ARTIFACT_MANIFEST_ADDRESS,
+    viaRecommendation: false,
+    namedType: ARTIFACT_TYPE,
+    ...(opener?.webTemplate ? { webTemplate: opener.webTemplate } : {}),
+  }
+}
+
+/**
+ * The app that claims a named type by its name (SPEC §6.1, "An app claims a named type by its name"): a recommendation
+ * for the type first, then the newest claim projecting it, as for a kind. Its projection for the type is put under
+ * `"30852"` as well, so every reader keyed by kind draws a file of the type with it. `null` when no app claims it:
+ * such a file is not listed and has nowhere to open.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-names-the-types-it-opens-in-its-own-listing.md
+ */
+async function resolveClaimedType(type: string, pointer: AddressPointer, query: QueryFn, cache?: ProjectionCache): Promise<ResolvedManifest | null> {
+  const narrowed = (event: SignedEvent, viaRecommendation: boolean): ResolvedManifest | null => {
+    const manifest = parseManifest(event)
+    const projection = manifest?.projections?.[type]
+    if (!manifest || !projection) return null
+    return {
+      // The protocol's change rule, never the claimant's: claiming a type never redefines how it folds (SPEC §6.1).
+      manifest: { ...manifest, records: BARE_FILE_MANIFEST.records, projections: { ...manifest.projections, [String(KIND_NAMED_FILE)]: projection } },
+      address: `${event.kind}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`,
+      viaRecommendation,
+      webTemplate: webTemplate(event, 'naddr'),
+      namedType: type,
+    }
+  }
+  const [claims, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)])
+  const recommendedAddress = recommended[0]?.tags.find((t) => t[0] === 'a')?.[1]
+  const recommendedClaim = recommendedAddress && claims.find((e) => `${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}` === recommendedAddress)
+  if (recommendedClaim) {
+    const resolved = narrowed(recommendedClaim, true)
+    if (resolved) return resolved
+  }
+  for (const candidate of [...claims].sort(newestFirst)) {
+    const resolved = narrowed(candidate, false)
+    if (resolved) return resolved
+  }
+  return null
+}
+
+/** Whether a `30852` is a signal (`osnova.highlight`), the one named type every app reads without a claim. */
+function isHighlight(root: SignedEvent | undefined): boolean {
+  return root?.kind === KIND_NAMED_FILE && tagValue(root, 'k') === HIGHLIGHT_TYPE
+}
+
+/** A `30852`'s named type, its `k`; undefined for any other kind. */
+function namedTypeOf(root: SignedEvent | undefined): string | undefined {
+  const type = root?.kind === KIND_NAMED_FILE ? tagValue(root, 'k') : undefined
+  // A type's name is never a kind number (SPEC §6.1): a `30852` saying `30851` would borrow an issue's app and reading.
+  return type && !/^\d+$/.test(type) ? type : undefined
+}
+
+/** One key per named type and author, kept whole: a `k` may hold any character, so it is never split back out. */
+const typeKey = (type: string, pubkey: string): string => JSON.stringify([type, pubkey])
+const typeOfKey = (key: string): [string, string] => JSON.parse(key) as [string, string]
 
 /**
  * A highlight's noun is its word — "decision", "update" — read at draw time,
@@ -2153,8 +2255,13 @@ async function claimsFor(kind: string, query: QueryFn, cache?: ProjectionCache):
 }
 
 /** The author's newest recommendation for `kind`, as its own question answers, from the cached sweep when complete. */
-async function recommendationFor(pointer: AddressPointer, query: QueryFn, cache?: ProjectionCache): Promise<SignedEvent[]> {
-  const kind = String(pointer.kind)
+async function recommendationFor(
+  pointer: AddressPointer,
+  query: QueryFn,
+  cache?: ProjectionCache,
+  /** A named type's name, asked where a kind is asked by its number (SPEC §6.1). */
+  kind: string = String(pointer.kind),
+): Promise<SignedEvent[]> {
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache)
     if (all.complete) return all.events.filter((e) => e.pubkey === pointer.pubkey && tagValue(e, 'd') === kind).sort(newestFirst).slice(0, 1)
@@ -2375,7 +2482,20 @@ export async function resolveManifest(
   pointer: AddressPointer,
   query: QueryFn,
   cache?: ProjectionCache,
+  /**
+   * For a `30852`, its named type when known (its `k`): a type an app claims by name resolves to that app (SPEC
+   * §6.1). Left out, or a signal's, a `30852` reads as a signal, as before.
+   */
+  namedType?: string,
 ): Promise<ResolvedManifest | null> {
+  // An Artifact is shared like a signal: read built in, opened by the document app, never by a claim (SPEC §6.1).
+  if (pointer.kind === KIND_NAMED_FILE && namedType === ARTIFACT_TYPE) {
+    return artifactOpenedBy(await resolveAspectApp('document', query, cache, 'naddr').catch(() => null))
+  }
+  if (pointer.kind === KIND_NAMED_FILE && namedType && namedType !== HIGHLIGHT_TYPE) {
+    // One answer per type, whoever wrote the file: the claim is the app's, not the author's.
+    return throughCache(cache, `type:${namedType}:${pointer.pubkey}`, () => resolveClaimedType(namedType, pointer, query, cache))
+  }
   // Before the cache, not only before the network: a bare file's manifest is
   // a constant, and memoising it per author would be one entry per person who
   // ever started a topic. The projection costs zero round trips; the one it
@@ -3008,9 +3128,11 @@ function foldSaid(
   // for a highlight, the one named type drawn (THEJ-1).
   // Only title and word: `about`, `decider` and `status` are always changes
   // (TYPES.md), so a first record cannot name a decider it never tags.
+  // Another named type's are its title and summary (TYPES.md, e.g. `osnova.artifact`): its text is always a change.
   if (root?.kind === KIND_NAMED_FILE) {
+    const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES
     for (const t of root.tags) {
-      if (t[0] !== 'set' || !HIGHLIGHT_FIRST_VALUES.includes(t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
+      if (t[0] !== 'set' || !firstValues.includes(t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
       fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id }
     }
   }
@@ -3946,6 +4068,11 @@ export interface ForeignObject {
   parentKind?: number
   kind: number
   /**
+   * A `30852`'s named type, its `k` (`osnova.highlight`, `osnova.artifact`): what a list, a row or an icon tells
+   * apart where the kind number cannot (SPEC §6.1). Absent on every other kind.
+   */
+  namedType?: string
+  /**
    * The layout hint the owner declared — **a type or an ordered chain of them.**
    *
    * `["message", "card"]` means *render me as a message if you know it, else as
@@ -4286,7 +4413,9 @@ function buildObject(args: {
     // detail, and the widget's job is to draw a link, not to know the spec.
     object.openUrl = args.webTemplate?.replace('<bech32>', naddr)
   }
-  if (pointer.kind === KIND_NAMED_FILE) {
+  const namedType = namedTypeOf(root)
+  if (namedType) object.namedType = namedType
+  if (isHighlight(root)) {
     object.noun = highlightNoun(slots)
     object.meta = highlightMeta(meta, object.noun, root)
   } else if (shape.noun.noun !== undefined) object.noun = shape.noun.noun
@@ -4396,18 +4525,19 @@ export async function resolveForeignEvent(
     // offer a way in. `unreachable` needs a projection to be a useful state.
     return null
   }
-  // A named-type file of any type but a highlight has no reading, by its id as by its address (THEJ-1).
-  if (!readsAsItsType(root)) return null
-
   // Whoever signed it is the app's own author, which is what a `#k` lookup
   // needs when no recommendation exists. The pointer's `author` is a hint and
   // may disagree with the event; the event wins, because it is the thing.
+  // A named-type file resolves by its type: a signal as built in, another type by the app claiming it (SPEC §6.1).
   const resolved = await resolveManifest(
     { kind: root.kind, pubkey: root.pubkey, identifier: '', relays: pointer.relays },
     query,
     cache,
+    namedTypeOf(root),
   )
   if (!resolved) return null
+  // A named-type file of a type nobody claims has no reading, by its id as by its address (THEJ-1).
+  if (!readsAsItsType(root, resolved.namedType)) return null
 
   const projection = resolved.manifest.projections?.[String(root.kind)]
   if (!projection) return null
@@ -4453,7 +4583,7 @@ export async function resolveForeignObject(
 ): Promise<ForeignObject | null> {
   const pointer = addressPointerOf(naddr)
   if (!pointer) return null
-  const resolved = await resolveManifest(pointer, query, cache)
+  const resolved = await resolveManifest(pointer, query, cache, options.namedType)
   if (!resolved) return null
   const plan = planObject(naddr, pointer, resolved, depth, forms)
   if (!plan) return null
@@ -4484,7 +4614,13 @@ export async function resolveForeignObject(
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : []
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache)
   const assembled = assembleObject(plan, answered, childChanges, childOwners, options.archivedChildren)
-  if (assembled.otherType) return null
+  if (assembled.otherType) {
+    // Not a signal: read again as its own type, by the app that claims it (SPEC §6.1). Only such a file pays the
+    // second read; one of a type nobody claims stays unread.
+    const type = assembled.namedType
+    if (!type || options.namedType || !(await resolveManifest(pointer, query, cache, type))) return null
+    return resolveForeignObject(naddr, query, lookupPeople, depth, cache, { ...options, namedType: type }, forms)
+  }
   if (assembled.object.unreachable) return assembled.object
   if (options.archivedWith) {
     await markArchivedParents([{ object: assembled.object, manifest: resolved.manifest }], query, cache, FILE_KINDS)
@@ -4649,9 +4785,19 @@ export async function resolveForeignObjects(
       query,
     ),
   ])
+  // A named-type file that is not a signal is read again as its own type, by the app that claims it (SPEC §6.1).
+  const ownTypes = assembled.filter(({ built }) => built.otherType && built.namedType)
+  const asOwnType = new Map(
+    await Promise.all(
+      ownTypes.map(
+        async ({ reference, built }) =>
+          [reference, await resolveForeignObject(reference, query, lookupPeople, 0, cache, { ...options, namedType: built.namedType })] as const,
+      ),
+    ),
+  )
   for (const { reference, plan, built } of assembled) {
     if (built.otherType) {
-      results[reference] = null
+      results[reference] = asOwnType.get(reference) ?? null
       continue
     }
     if (built.object.unreachable) {
@@ -5250,8 +5396,27 @@ export async function projectListedFiles(events: readonly SignedEvent[], query: 
     if (identifier !== undefined) pointers.push({ kind: event.kind, pubkey: event.pubkey, identifier, relays: [] })
   }
   if (pointers.length === 0) return []
-  const manifests = await manifestsOf(pointers, query, cache)
-  return textUnread(projectEvents(events, (pointer) => manifests.get(manifestKeyOf(pointer))))
+  // A named-type file other than a signal is drawn by the app claiming its type, once per type and author (SPEC §6.1);
+  // one of a type nobody claims is not drawn.
+  const typeOfFile = new Map<string, string>()
+  for (const event of events) {
+    const type = namedTypeOf(event)
+    if (type && type !== HIGHLIGHT_TYPE) typeOfFile.set(`${event.pubkey}:${tagValue(event, 'd') ?? ''}`, type)
+  }
+  const claimed = new Map<string, ResolvedManifest | null>()
+  const [manifests] = await Promise.all([
+    manifestsOf(pointers, query, cache),
+    ...[...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
+      const [type, pubkey] = typeOfKey(key)
+      claimed.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
+    }),
+  ])
+  return textUnread(
+    projectEvents(events, (pointer) => {
+      const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
+      return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? undefined) : manifests.get(manifestKeyOf(pointer))
+    }),
+  )
 }
 
 /**
@@ -5388,6 +5553,11 @@ function parentFilters(pointers: readonly AddressPointer[], manifests: ReadonlyM
 
 /** What {@link resolveForeignObject} and {@link resolveForeignObjects} may read beyond the file itself. */
 export interface ArchiveReadOptions {
+  /**
+   * A `30852`'s named type, once a first read found it is not a signal (SPEC §6.1): it is read again by the app that
+   * claims the type. Callers leave it out.
+   */
+  namedType?: string
   /**
    * Also read whether each file's parent is archived, and mark the file
    * archived **with** it (`archived.with`) — FOL-46. For the page a link opens,
@@ -5895,11 +6065,18 @@ interface AssembledObject {
   children?: ForeignObject[]
   /** A named-type file of a type nothing here reads: the resolve answers `null`, as for a kind no app claims. */
   otherType?: true
+  /** With `otherType`: the file's own type, read again by the app claiming it, if one does (SPEC §6.1). */
+  namedType?: string
 }
 
-/** Whether a root is read by the manifest it was planned with: always, but for a `30852` only a highlight. */
-function readsAsItsType(root: SignedEvent): boolean {
-  return root.kind !== KIND_NAMED_FILE || tagValue(root, 'k') === HIGHLIGHT_TYPE
+/**
+ * Whether a root is read by the manifest it was planned with: always, but a `30852` only by a manifest for its own
+ * type — a signal's built-in one, or the app's that claimed its type by name (`namedType`, SPEC §6.1).
+ */
+function readsAsItsType(root: SignedEvent, namedType?: string): boolean {
+  if (root.kind !== KIND_NAMED_FILE) return true
+  const type = tagValue(root, 'k')
+  return namedType ? type === namedType : type === HIGHLIGHT_TYPE
 }
 
 /** A placeholder for {@link AssembledObject.otherType}; never handed to a caller. */
@@ -5983,7 +6160,7 @@ function assembleObject(
   }
 
   // A named-type file of any type but a highlight has no reading here (SPEC §6.1, THEJ-1).
-  if (!readsAsItsType(root)) return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true }
+  if (!readsAsItsType(root, plan.resolved.namedType)) return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true, namedType: namedTypeOf(root) }
 
   const folded = foldOf(events, address, manifest, root, plan.forms)
 
@@ -6647,11 +6824,12 @@ function buildChildObject(args: {
     naddr,
     eventId: root.id,
     kind: root.kind,
+    ...(namedTypeOf(root) ? { namedType: namedTypeOf(root) } : {}),
     widget: projection.widget,
     appName: manifest.name,
-    ...(root.kind === KIND_NAMED_FILE ? { noun: highlightNoun(slots) } : nounOf(projection)),
+    ...(isHighlight(root) ? { noun: highlightNoun(slots) } : nounOf(projection)),
     slots,
-    meta: root.kind === KIND_NAMED_FILE ? highlightMeta(meta, highlightNoun(slots), root) : meta,
+    meta: isHighlight(root) ? highlightMeta(meta, highlightNoun(slots), root) : meta,
     comments: [],
     listsChildren: listsChildrenOf(projection, manifest),
     // Same field in both builders: a consumer must not get it on a file read one
@@ -9030,10 +9208,11 @@ export async function resolveFolderContents(
   // A highlight is shown by every app but listed in no team's files yet: it is
   // read by what it is about, as a Journal is (THEJ-1; record
   // every-app-shows-a-highlight-as-it-shows-a-conversation, "Consequences").
-  // A caller naming `30852` in `kinds` asked for them, and gets them.
-  const listable = kinds?.includes(KIND_NAMED_FILE)
-    ? everyAddress
-    : everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE)
+  // A caller naming `30852` in `kinds` asked for them, and gets them. Another
+  // named type is listed when an app claims it by name (SPEC §6.1), which only
+  // its first record can say: every `30852` is read, and sorted below.
+  const listable = everyAddress
+  const listsHighlights = !!kinds?.includes(KIND_NAMED_FILE)
   const addresses = kinds
     ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN))
     : listable
@@ -9127,6 +9306,21 @@ export async function resolveFolderContents(
     queryChunked(rootFilters.filter((filter) => 'fields' in filter), query),
   ])
   const events = [...plainEvents, ...listedEvents]
+  // Each named type listed here but a signal, resolved by the app claiming it, once per type and author (SPEC §6.1).
+  const claimedTypes = new Map<string, ResolvedManifest | null>()
+  await Promise.all(
+    [
+      ...new Set(
+        events.flatMap((e) => {
+          const type = namedTypeOf(e)
+          return type && type !== HIGHLIGHT_TYPE ? [typeKey(type, e.pubkey)] : []
+        }),
+      ),
+    ].map(async (key) => {
+      const [type, pubkey] = typeOfKey(key)
+      claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
+    }),
+  )
   // A team listed in this one; a DM listed here is still never looked after.
   const nestedRows = new Map<string, TeamRows>()
   for (const { address, pointer } of pointers) {
@@ -9154,14 +9348,25 @@ export async function resolveFolderContents(
   // Whose app reads a parent outside this listing: its child's, when that app draws it.
   const manifestByAddress = new Map<string, Manifest>()
   for (const { address, pointer } of pointers) {
-    const resolved = manifests.get(manifestKeyOf(pointer))
+    const root = events.find(
+      (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
+    )
+    // A named-type file is drawn by the app claiming its type; a signal only when asked for (above).
+    const type = namedTypeOf(root)
+    const resolved =
+      pointer.kind !== KIND_NAMED_FILE
+        ? manifests.get(manifestKeyOf(pointer))
+        : type === HIGHLIGHT_TYPE
+          ? listsHighlights
+            ? manifests.get(manifestKeyOf(pointer))
+            : undefined
+          : type
+            ? (claimedTypes.get(typeKey(type, pointer.pubkey)) ?? undefined)
+            : undefined
     // No app claims this kind, so there is no projection to draw it with.
     if (!resolved) continue
     const projection = resolved.manifest.projections?.[String(pointer.kind)]
     if (!projection) continue
-    const root = events.find(
-      (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
-    )
     // The disclosure rule. Absent, not "unavailable".
     if (!root) continue
 

@@ -6,6 +6,14 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.65.0 — 2026-12-16
+
+**SPEC: §6.1 *An app claims a named type by its name* (estiva-docs#630).** A
+`ReferenceCandidate` may carry `namedType`, a named file's `k`
+(`osnova.artifact`), so a `[` or ⌘K row draws an Artifact's own icon (the kit's
+`thingKindOf(kind, namedType)`) where the kind number cannot tell it from a
+signal. Read only: nothing written changes.
+
 ## 0.64.0 — 2026-12-11
 
 **SPEC: §11.8 *was placed on it* and §6.14 (HIGH-8, estiva-docs#615).** A
