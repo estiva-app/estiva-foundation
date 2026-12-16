@@ -181,7 +181,9 @@ function balanced(raw: string): boolean {
 function cssValueRefused(value: string): 'picture' | 'other' | undefined {
   if (!balanced(value)) return 'other'
   const plain = cssPlain(value)
-  if (plain.includes('<') || plain.includes('@import')) return 'other'
+  // `<` anywhere, a comment or a string included: the kept text is written as it came, comments and all, so a `</style`
+  // in a comment would end the stylesheet for anyone who writes it into a page without this file's escape.
+  if (value.includes('<') || plain.includes('<') || plain.includes('@import')) return 'other'
   if (/(^|[^a-z-])(image-set|-webkit-image-set|image|element|cross-fade|expression|src)\s*\(/.test(plain)) return 'picture'
   for (const m of plain.matchAll(/url\s*\(\s*(['"]?)\s*([^)'"\s]*)/g)) {
     if (!m[2].startsWith('#')) return 'picture'
