@@ -4,6 +4,16 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.82.1 — 2026-12-16
+
+**A signal Claude marks on a whole block that opens with a lead-in is titled by that lead-in alone** (CLAUD-7; Miky,
+16 Dec: "Lead-in alone"). `<strong>Drop the role picker</strong>Everyone gets…` gave the title "Drop the role
+pickerEveryone gets…", seen in Ship's signal lists; it is now "Drop the role picker". A lead-in is a heading, or a bold
+run of two words or more that is not a label ending in a colon ("Note:"). Any other block keeps its own words as its
+title. The block's text, its quote and its id are unchanged.
+
+**Wire:** no shape changes. Only the words of a new signal's `title` differ; signals already saved keep theirs.
+
 ## 0.82.0 — 2026-12-15
 
 **Wire bytes: new, for a new type; and a reader change.** An Artifact

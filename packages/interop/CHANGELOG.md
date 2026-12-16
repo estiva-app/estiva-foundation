@@ -6,6 +6,19 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.146.0 — 2026-12-16
+
+**A card read draws an Artifact as an Artifact** (CLAUD-7). `resolveForeignRoots`, the read behind cards, `[` and
+search rows, chose every `30852`'s reading by its kind alone, so an Artifact read as a signal: noun "signal", opened by
+the signal's app (Peek), and a type nobody claims was drawn as a signal too. It now reads each `30852`'s type from the
+first record the list read already returns, as `projectListedFiles` does: an Artifact gets its built-in reading,
+noun "artifact", `namedType`, and opens in the document app; a type nobody claims is not drawn. No read is added for
+an Artifact or a signal; a file of an outside type costs one cached claim read per type and author, and a claim that
+cannot be read leaves only that type's files undrawn.
+
+**Manifest:** nothing a manifest declares changes; how a `30852` is read on a card now follows SPEC §6.1, as the full
+read already did.
+
 ## 0.145.0 — 2026-12-16
 
 **An Artifact is read built in, like a signal, and opens in the document app** (SPEC §6.1; Miky, 16 Dec, on the

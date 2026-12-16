@@ -5150,8 +5150,12 @@ export async function resolveForeignRoots(
     movedInAddressesOf(named, childFilter, resolved.manifest.records).filter((address) => !held.has(address)),
   )
   const moved = movedIn.flatMap((address) => addressPointerOf(address) ?? [])
-  const childEvents = [...answered, ...(moved.length ? await queryChunked(listReadFilters(moved), query) : [])]
-  const all = projectEvents(events, (pointer) => manifests.get(manifestKeyOf(pointer)))
+  const [childEvents, byType] = await Promise.all([
+    moved.length ? queryChunked(listReadFilters(moved), query).then((more) => [...answered, ...more]) : answered,
+    // A 30852 is asked for by its kind alone; its type is in the first record just read (an Artifact is not a signal).
+    namedTypeReadings(answered, query, cache),
+  ])
+  const all = projectEvents(events, (pointer) => readingOf(pointer, byType, manifests))
   // The children's own first records came back too; only the files asked for are answers.
   const projected = lists.length ? all.filter((object) => !!object.address && pointers.has(object.address)) : all
   for (const { childFilter, resolved, address } of lists) {
@@ -5176,7 +5180,7 @@ export async function resolveForeignRoots(
   if (options.archivedWith) {
     const manifestOf = (object: ForeignObject) => {
       const pointer = object.address ? addressPointerOf(object.address) : undefined
-      return pointer ? manifests.get(manifestKeyOf(pointer))?.manifest : undefined
+      return pointer ? readingOf(pointer, byType, manifests)?.manifest : undefined
     }
     await markArchivedParents(
       objects.map((object) => ({ object, manifest: manifestOf(object) })),
@@ -5396,27 +5400,48 @@ export async function projectListedFiles(events: readonly SignedEvent[], query: 
     if (identifier !== undefined) pointers.push({ kind: event.kind, pubkey: event.pubkey, identifier, relays: [] })
   }
   if (pointers.length === 0) return []
-  // A named-type file other than a signal is drawn by the app claiming its type, once per type and author (SPEC §6.1);
-  // one of a type nobody claims is not drawn.
+  const [manifests, byType] = await Promise.all([manifestsOf(pointers, query, cache), namedTypeReadings(events, query, cache)])
+  return textUnread(projectEvents(events, (pointer) => readingOf(pointer, byType, manifests)))
+}
+
+/** A file's reading: its named type's when it has one (none, for a type nobody claims), else its kind's. */
+function readingOf(
+  pointer: AddressPointer,
+  byType: (pointer: AddressPointer) => ResolvedManifest | null | undefined,
+  manifests: ReadonlyMap<string, ResolvedManifest>,
+): ResolvedManifest | undefined {
+  const typed = byType(pointer)
+  return typed === undefined ? manifests.get(manifestKeyOf(pointer)) : (typed ?? undefined)
+}
+
+/**
+ * How each named-type file among `events` other than a signal is drawn: an Artifact built in, another type by the app
+ * claiming it, once per type and author (SPEC §6.1). The lookup answers `null` for one of a type nobody claims, which
+ * is not drawn, and `undefined` for any other file, which its kind's reading draws.
+ */
+async function namedTypeReadings(
+  events: readonly SignedEvent[],
+  query: QueryFn,
+  cache?: ProjectionCache,
+): Promise<(pointer: AddressPointer) => ResolvedManifest | null | undefined> {
   const typeOfFile = new Map<string, string>()
   for (const event of events) {
-    const type = namedTypeOf(event)
+    const type = event.kind === KIND_NAMED_FILE ? namedTypeOf(event) : undefined
     if (type && type !== HIGHLIGHT_TYPE) typeOfFile.set(`${event.pubkey}:${tagValue(event, 'd') ?? ''}`, type)
   }
   const claimed = new Map<string, ResolvedManifest | null>()
-  const [manifests] = await Promise.all([
-    manifestsOf(pointers, query, cache),
-    ...[...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
+  await Promise.all(
+    [...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
-      claimed.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
-    }),
-  ])
-  return textUnread(
-    projectEvents(events, (pointer) => {
-      const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
-      return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? undefined) : manifests.get(manifestKeyOf(pointer))
+      // A claim that cannot be read leaves that type's files undrawn, never the rest of the read.
+      const resolved = await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type).catch(() => null)
+      claimed.set(key, resolved)
     }),
   )
+  return (pointer) => {
+    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
+    return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? null) : undefined
+  }
 }
 
 /**

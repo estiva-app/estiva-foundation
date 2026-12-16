@@ -8,7 +8,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveForeignRoots } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
 
@@ -125,6 +125,32 @@ describe('an Artifact is read built in, and opens in the document app', () => {
     assert.equal(found[ARTIFACT]?.appName, 'Leaf')
     assert.equal(found[ARTIFACT]?.noun, 'artifact')
     assert.equal(found[SIGNAL]?.noun, 'decision')
+  })
+
+  it('reads as an Artifact on a card too, opening in Leaf, beside a signal read in the same card read (CLAUD-7)', async () => {
+    const found = await resolveForeignRoots([ARTIFACT, SIGNAL], relay([leafListing(), ...artifact(), signal()]))
+    const card = found.find((o) => o.address === ARTIFACT)
+    assert.equal(card?.noun, 'artifact')
+    assert.equal(card?.namedType, 'osnova.artifact')
+    assert.equal(card?.appName, 'Leaf')
+    assert.equal(card?.openUrl, `https://leaf.example/o/${card?.naddr}`)
+    assert.equal(found.find((o) => o.address === SIGNAL)?.noun, 'decision')
+  })
+
+  it('still reads the other cards when the claim of an outside type cannot be read', async () => {
+    const base = relay([leafListing(), ...artifact(), invoice()])
+    const failing = (async (filters: Record<string, unknown>[]) => {
+      if (filters.some((f) => (f.kinds as number[] | undefined)?.includes(31990) && JSON.stringify(f).includes('acme.invoice'))) throw new Error('relay busy')
+      return base(filters)
+    }) as typeof base
+    // As a search row's caller reads it: a rejected read draws nothing at all.
+    const found = await resolveForeignRoots([ARTIFACT, INVOICE], failing).catch(() => [])
+    assert.deepEqual(found.map((o) => o.address), [ARTIFACT])
+  })
+
+  it('leaves a card of a type nobody claims unread, never read as a signal', async () => {
+    const found = await resolveForeignRoots([INVOICE], relay([leafListing(), invoice()]))
+    assert.deepEqual(found, [])
   })
 })
 
