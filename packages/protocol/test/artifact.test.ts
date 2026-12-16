@@ -211,6 +211,16 @@ describe('what review found (CLAUD-2 /land)', () => {
     }
   })
 
+  it('keeps no stylesheet text that could close its style element, even inside a comment (6d75ae75 /land)', () => {
+    for (const head of [
+      '<style media="screen /* </style><img src=x onerror=alert(1)> */">p{color:red}</style>',
+      '<style>p{color:red /* </style><img src=x onerror=alert(1)> */}</style>',
+    ]) {
+      const body = ok(planArtifactSaveFromHtml(page('<p>x</p>', head))).body
+      assert.ok(!/onerror|<\\?\/style><img/.test(body), body)
+    }
+  })
+
   it("never lets the page style the element a reader clips it with", () => {
     const css = ok(planArtifactSaveFromHtml(page('<p>x</p>', '<style>:host{contain:none!important} :host(*){overflow:visible} ::slotted(*){color:red} p{color:blue}</style>'))).body
     assert.ok(!/:host|slotted/.test(css), css)

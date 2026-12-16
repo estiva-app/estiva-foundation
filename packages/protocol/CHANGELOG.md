@@ -4,6 +4,15 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.83.0 — 2026-12-16
+
+**Wire bytes: an Artifact's saved body can hold less.** `sanitizeHtml` drops a
+CSS value or `@`-rule condition (a `<style media>` included) holding `<`
+anywhere, inside a comment or a string too, where it used to look only past
+the comments. The kept stylesheet is written as it came, comments and all, so
+a reader that put it in a page without `serializeHtml`'s escape could have had
+it end its `<style>` early. Nothing else changes for a reader.
+
 ## 0.82.0 — 2026-12-15
 
 **Wire bytes: new, for a new type; and a reader change.** An Artifact
