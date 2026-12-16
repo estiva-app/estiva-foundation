@@ -93,13 +93,16 @@ jobs:
       # one in devDependencies — nostr-tools is the independent oracle in
       # test/oracle.test.mjs — and that distinction is the whole point: a
       # cross-check costs consumers nothing, a dependency puts a second major of
-      # @noble/* in every consumer's tree.
+      # @noble/* in every consumer's tree. parse5 is the one other runtime
+      # dependency, for the Artifact save only and kept out of the apps' bundles
+      # (Miky, 15 Dec, CLAUD-2's Journal: "The protocol package may use parse5
+      # for the Artifact save"); this check had stayed red on main since 0.82.0.
       - name: nostr-tools stays a devDependency
         run: |
           node -e "
             const p = require('./packages/protocol/package.json');
             const deps = Object.keys(p.dependencies || {});
-            const unexpected = deps.filter(d => !d.startsWith('@noble/'));
+            const unexpected = deps.filter(d => !d.startsWith('@noble/') && d !== 'parse5');
             if (unexpected.length) {
               console.error('::error::Unexpected runtime dependency: ' + unexpected.join(', '));
               process.exit(1);
