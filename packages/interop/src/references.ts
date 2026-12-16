@@ -151,6 +151,8 @@ export async function fileCandidates(
       // A named file other than a signal (an Artifact) goes where a document goes, its word saying which it is.
       type: o.kind === KIND_NAMED_FILE && o.namedType && o.namedType !== HIGHLIGHT_TYPE ? 'document' : typeOf(o.kind)!,
       kind: o.kind,
+      // Its type, so a row draws an Artifact's own icon (the kit's `thingKindOf(kind, namedType)`).
+      ...(o.namedType ? { namedType: o.namedType } : {}),
       title: o.slots.title!.value,
       // An issue reads "CON-33 · Conversation standard": the ref first, so a hit by ref shows it (Miky, 2026-10-05).
       caption: [wordOf(o), ref, parent?.slots.title?.value].filter(Boolean).join(' · '),

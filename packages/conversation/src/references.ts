@@ -38,6 +38,11 @@ export interface ReferenceCandidate {
   uri: string
   type: ReferenceType
   kind: number
+  /**
+   * A named file's type (`30852`'s `k`, e.g. `osnova.artifact`), so a row draws its own icon where the kind number
+   * cannot tell an Artifact from a signal (SPEC §6.1). Absent on every other kind.
+   */
+  namedType?: string
   /** A file's current title; a message's author. */
   title: string
   /** An issue's project title, a message's opening words; `''` when there is none. */

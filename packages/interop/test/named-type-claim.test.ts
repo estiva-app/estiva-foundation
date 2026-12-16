@@ -8,7 +8,7 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
 
@@ -108,6 +108,24 @@ describe('a named type an app claims by its name resolves to that app', () => {
     assert.equal(found[ARTIFACT]?.appName, 'Leaf')
     assert.equal(found[ARTIFACT]?.noun, 'artifact')
     assert.equal(found[SIGNAL]?.noun, 'decision')
+  })
+
+  it("opens two types by one author each in its own app, through one cache", async () => {
+    const INVOICE_ID = '0c6b1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'
+    const INVOICE = `30852:${AGENT}:${INVOICE_ID}`
+    const invoice = event({ kind: 30852, tags: [['d', INVOICE_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'Invoice 42']] })
+    const acme = event({
+      kind: 31990,
+      pubkey: 'e'.repeat(64),
+      tags: [['d', 'acme'], ['k', 'acme.invoice'], ['web', 'https://acme.example/o/<bech32>', 'naddr']],
+      content: JSON.stringify({ name: 'Acme', projections: { 'acme.invoice': { widget: 'row', noun: 'invoice', slots: { title: { fold: 'title' } } } } }),
+    })
+    const query = relay([leafClaim(), acme, ...artifact(), invoice])
+    const cache = createProjectionCache()
+    const first = await resolveForeignObject(ARTIFACT, query, undefined, 0, cache)
+    const second = await resolveForeignObject(INVOICE, query, undefined, 0, cache)
+    assert.deepEqual([first?.appName, first?.noun], ['Leaf', 'artifact'])
+    assert.deepEqual([second?.appName, second?.noun, second?.openUrl?.startsWith('https://acme.example/o/')], ['Acme', 'invoice', true])
   })
 
   it('never draws a signal with the claiming app', async () => {

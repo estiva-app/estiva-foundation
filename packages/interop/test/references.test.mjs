@@ -278,8 +278,9 @@ describe('searchFileReferences by fields (ALO-5)', () => {
     const found = await searchFileReferences('role', relay.query, {
       byFields: { kinds: [30852], types: ['osnova.highlight', 'osnova.artifact'], query: search.query },
     })
-    assert.deepEqual(found.map((c) => [c.id, c.type, c.title, c.caption, c.summary]), [
-      [A1, 'document', 'UX review: sharing a page', 'Artifact', '…drop the role picker'],
+    // Its type rides along, so the row draws the Artifact's own icon, not a document's.
+    assert.deepEqual(found.map((c) => [c.id, c.type, c.namedType, c.title, c.caption, c.summary]), [
+      [A1, 'document', 'osnova.artifact', 'UX review: sharing a page', 'Artifact', '…drop the role picker'],
     ])
     assert.deepEqual(search.calls, [[{ kinds: [30852], '#k': ['osnova.highlight', 'osnova.artifact'], search: 'role', limit: 20, fields: 'newest' }]])
   })
