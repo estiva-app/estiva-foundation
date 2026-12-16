@@ -5433,7 +5433,9 @@ async function namedTypeReadings(
   await Promise.all(
     [...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
-      claimed.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
+      // A claim that cannot be read leaves that type's files undrawn, never the rest of the read.
+      const resolved = await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type).catch(() => null)
+      claimed.set(key, resolved)
     }),
   )
   return (pointer) => {
