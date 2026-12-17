@@ -4,7 +4,13 @@
  */
 import { describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { deviceFirst, deviceSigner } from '../dist/index.js'
+import * as identity from '../dist/index.js'
+import { SignerTokenExpired, deviceFirst, deviceSigner } from '../dist/index.js'
+
+/** Read through the namespace, so a build without it fails this file's assertions rather than its import. */
+const signedOutOfEstivaId = (error: unknown): boolean =>
+  typeof (identity as Record<string, unknown>).signedOutOfEstivaId === 'function' &&
+  (identity as unknown as { signedOutOfEstivaId: (e: unknown) => boolean }).signedOutOfEstivaId(error)
 
 const MINE = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
@@ -107,6 +113,25 @@ describe('signing and decrypting on the device first', () => {
     const m = make(fake((r) => ({ id: r.id, error: 'not_signed_in' })))
     await assert.rejects(m.first.sign(unsigned, 'tok', MINE), { name: 'SignerTokenExpired' })
     await assert.rejects(m.first.decrypt('ct', 'tok'), { name: 'Nip44Refused', status: 401 })
+  })
+
+  it('tells a signed-out Estiva ID apart from an expired token, and tells the app at once, so it ends the sign-in without renewing', async () => {
+    let told = 0
+    const first = deviceFirst({
+      base: 'https://id.example',
+      signer: fake((r) => ({ id: r.id, error: 'not_signed_in' })).signer,
+      signViaEstivaId: async () => assert.fail('asked Estiva ID to sign for a browser signed out of it'),
+      fetch: (async () => assert.fail('asked Estiva ID to decrypt for a browser signed out of it')) as never,
+      onSignedOut: () => told++,
+    })
+    const signing = await first.sign(unsigned, 'tok', MINE).catch((e: unknown) => e)
+    assert.ok(signedOutOfEstivaId(signing), 'signing: not told apart from an expired token')
+    assert.ok(signing instanceof SignerTokenExpired, 'signing: code that reads an expired token no longer sees an ended sign-in')
+    const decrypting = await first.decrypt('ct', 'tok').catch((e: unknown) => e)
+    assert.ok(signedOutOfEstivaId(decrypting), 'decrypting: not told apart from an expired token')
+    assert.equal((decrypting as { status?: number }).status, 401)
+    assert.equal(told, 2)
+    assert.equal(signedOutOfEstivaId(new SignerTokenExpired()), false, 'an expired token read as signed out')
   })
 
   it('says the sign-in ended when the signer belongs to someone else', async () => {

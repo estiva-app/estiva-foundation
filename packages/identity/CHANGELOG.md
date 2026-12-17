@@ -1,5 +1,9 @@
 # @estiva-app/identity
 
+## 0.10.0 — 2026-12-17
+
+- `deviceFirst` and `deviceKeys`: the signer's "not signed in" (or another person's key) is now `SignedOutOfEstivaId` when signing and `Nip44SignedOut` when encrypting or decrypting, told apart with `signedOutOfEstivaId(error)`, and `onSignedOut` is called on each such answer. Both still carry the old names (`SignerTokenExpired`, `Nip44Refused` 401), so code that reads them as an ended sign-in keeps doing so. An app ends its sign-in on them **without renewing its token**: the token renews fine, because a refresh token lives with the sign-in on the server and not with the browser's cookie, so renewing and asking again only meets the same answer (SPEC §4.3; 77d13eb4).
+
 ## 0.9.0 — 2026-12-14
 
 - `deviceKeys`: what an app needs to sign and decrypt on the person's device, moved here from Peek so Ship and Leaf use the same (PEEKS-7). It makes the signer when first needed (only on a registered app's own address), keeps the Continue card's address while a request waits on the key (`lockedUrl`, `subscribe`), takes it away once the key answers, tells Safari's tap-in-the-app's-frame (`keyOpensInFrame`, `tapFrameUrl`), wipes Safari's frame copy on the sign-in screen (`checkWhileSignedOut`), and reports a key that answered here and was then lost, once per page (`onLost`, `forgetKeyAnswered` on sign-out).

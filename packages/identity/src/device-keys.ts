@@ -60,6 +60,12 @@ export interface DeviceKeysOptions {
    * says the reason and roughly when, never the key, the content or who.
    */
   onLost?: (lost: Error) => void
+  /**
+   * The signer says the person is not signed in to Estiva ID on this browser
+   * (or holds another person's key): end the app's own sign-in now, without
+   * renewing its token, and show its sign-in screen (SPEC §4.3, §4.4).
+   */
+  onSignedOut?: () => void
   /** For tests. */
   now?: () => number
   fetch?: Nip44Fetch
@@ -187,6 +193,7 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       signViaEstivaId: options.signViaEstivaId,
       ...(options.waiting ? { waiting: options.waiting } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.onSignedOut ? { onSignedOut: options.onSignedOut } : {}),
     }))
 
   /** A note in the app's own storage that the key answered here: a lock after it, with no sign-out since, means Safari lost it. */
