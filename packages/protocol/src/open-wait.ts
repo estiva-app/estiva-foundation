@@ -41,9 +41,14 @@ export function waitingOn(kind: 'id' | 'relay', ask?: RelayAsk): () => void {
 /** The kinds a request's filters name, for {@link RelayAsk}: the tally checks and trims them itself. */
 export function filterKinds(filters: readonly unknown[]): number[] {
   const kinds: number[] = []
-  for (const filter of filters) {
-    const named = filter && typeof filter === 'object' ? (filter as { kinds?: unknown }).kinds : undefined
-    if (Array.isArray(named)) for (const k of named) if (typeof k === 'number') kinds.push(k)
+  try {
+    for (const filter of filters) {
+      const named = filter && typeof filter === 'object' ? (filter as { kinds?: unknown }).kinds : undefined
+      if (Array.isArray(named)) for (const k of named) if (typeof k === 'number') kinds.push(k)
+    }
+  } catch {
+    // Called where the request is made, outside the tally's own guard: a filter it cannot read names no kinds.
+    return []
   }
   return kinds
 }
