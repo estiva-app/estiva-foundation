@@ -74,7 +74,12 @@ export class Nip44SignedOut extends Nip44Refused {
 
 /** Whether `error` is the signer's "not signed in" (or another person's key), on which an app ends its sign-in without renewing. */
 export function signedOutOfEstivaId(error: unknown): boolean {
-  return error instanceof SignedOutOfEstivaId || error instanceof Nip44SignedOut
+  // The marker too, not only instanceof: an app bundling two copies of this package gets the other copy's class.
+  return (
+    error instanceof SignedOutOfEstivaId ||
+    error instanceof Nip44SignedOut ||
+    (error instanceof Error && (error as { signedOut?: unknown }).signedOut === true)
+  )
 }
 
 /** The status Estiva ID's `/sign` and `/nip44/*` give for a reason the signer reports. */
