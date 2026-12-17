@@ -52,7 +52,8 @@ export interface DeviceSignerRequest {
 }
 
 export interface DeviceSignerReply {
-  id: string
+  /** The request it answers; absent on the one unasked message, "signed out". */
+  id?: string
   result?: string
   error?: string
   message?: string
@@ -118,6 +119,13 @@ export interface DeviceSignerOptions {
    * it was refused): the Continue card can go. Not called for other requests.
    */
   onUnlocked?: () => void
+  /**
+   * The signer said unasked that the person is no longer signed in to Estiva
+   * ID on this browser (`{ error: "not_signed_in" }` with no id, SPEC §4.3):
+   * its own check found the sign-in gone while the app had nothing to ask
+   * (8f51dd07). May come more than once, and beside requests refused the same way.
+   */
+  onSignedOut?: () => void
   /** For tests. */
   answerMs?: number
   stallMs?: number
@@ -149,6 +157,7 @@ export function deviceSigner({
   transport,
   onLocked,
   onUnlocked,
+  onSignedOut,
   answerMs = DEVICE_ANSWER_MS,
   stallMs = DEVICE_STALL_MS,
   loadMs = DEVICE_LOAD_MS,
@@ -179,6 +188,11 @@ export function deviceSigner({
   }
 
   const stop = transport.listen((reply) => {
+    if (reply.id === undefined) {
+      // The one unasked message; anything else without an id is not for us.
+      if (reply.error === 'not_signed_in') onSignedOut?.()
+      return
+    }
     const waiting = pending.get(reply.id)
     if (!waiting) return
     heard = true
@@ -334,7 +348,8 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
   const stop = host.addMessageListener((event) => {
     if (event.origin !== origin || event.source !== frame.contentWindow) return
     const reply = event.data as DeviceSignerReply
-    if (typeof reply?.id !== 'string') return
+    if (typeof reply !== 'object' || reply === null) return
+    if (typeof reply.id !== 'string' && reply.id !== undefined) return
     for (const listener of listeners) listener(reply)
   })
 

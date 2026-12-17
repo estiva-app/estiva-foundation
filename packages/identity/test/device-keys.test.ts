@@ -12,7 +12,7 @@ const CARD = 'https://id.estiva.app/unlock?app=Ship'
 const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 interface Req { id: string; method: string; params: string[] }
-interface Rep { id: string; result?: string; error?: string }
+interface Rep { id?: string; result?: string; error?: string }
 
 function store() {
   const map = new Map<string, string>()
@@ -31,6 +31,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
   const viaId: unknown[] = []
   const frames: { src: string; hidden: boolean; removed: boolean }[] = []
   const storage = opts.storage ?? store()
+  let signedOut = 0
   const keys = deviceKeys({
     base: 'https://id.estiva.app/',
     app: 'ship',
@@ -72,6 +73,9 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
       return { ...unsigned, pubkey: ME, id: 'e'.repeat(64), sig: 'f'.repeat(128) }
     },
     onLost: (error) => lost.push(error.message),
+    onSignedOut: () => {
+      signedOut += 1
+    },
     now: () => 1_000_000,
   })
   // A flush of queued work, not a wait: no clock passes.
@@ -84,8 +88,23 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
     }
     throw new Error(`no ${method} reached the signer`)
   }
-  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, viaId, frames, storage, held, tick }
+  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, viaId, frames, storage, held, tick, signedOut: () => signedOut }
 }
+
+describe('deviceKeys when the signer says unasked that the sign-in ended (8f51dd07)', () => {
+  it('ends the app’s sign-in at once, though the app has asked nothing since', async () => {
+    const t = setup()
+    const signing = t.keys.sign({ kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }, 'token')
+    const request = await t.held('sign_event')
+    t.deliver({ id: request.id, result: JSON.stringify({ kind: 1, created_at: 1765400000, tags: [], content: 'hi', pubkey: ME, id: 'e'.repeat(64), sig: 'f'.repeat(128) }) })
+    await signing
+    assert.equal(t.signedOut(), 0)
+    // The tab comes back into view; the signer's own check finds Estiva ID's cookie gone.
+    t.deliver({ error: 'not_signed_in' })
+    assert.equal(t.signedOut(), 1)
+    assert.equal(t.viaId.length, 0)
+  })
+})
 
 describe('deviceKeys while no key is open on this browser', () => {
   it('keeps the Continue card while a request waits, and takes it away once the key answers', async () => {

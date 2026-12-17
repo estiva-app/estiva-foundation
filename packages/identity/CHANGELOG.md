@@ -1,5 +1,9 @@
 # @estiva-app/identity
 
+## 0.11.0 — 2026-12-17
+
+- `deviceSigner` and `deviceKeys`: `onSignedOut` is also called when the signer says **unasked** that the person is no longer signed in to Estiva ID on this browser — `{ error: "not_signed_in" }` with no id, sent when the signer's own check (the tab back in view, coming online, every few minutes) finds the sign-in gone (SPEC §4.3; 8f51dd07). An app with nothing to ask the signer, Leaf back in view, now shows its sign-in screen at once instead of at its next read. `frameTransport` passes a message without an id from the frame; any other such message is ignored. `onSignedOut` may be called more than once, and beside requests refused the same way: keep it idempotent.
+
 ## 0.10.0 — 2026-12-17
 
 - `deviceFirst` and `deviceKeys`: the signer's "not signed in" (or another person's key) is now `SignedOutOfEstivaId` when signing and `Nip44SignedOut` when encrypting or decrypting, told apart with `signedOutOfEstivaId(error)`, and `onSignedOut` is called on each such answer. Both still carry the old names (`SignerTokenExpired`, `Nip44Refused` 401), so code that reads them as an ended sign-in keeps doing so. An app ends its sign-in on them **without renewing its token**: the token renews fine, because a refresh token lives with the sign-in on the server and not with the browser's cookie, so renewing and asking again only meets the same answer (SPEC §4.3; 77d13eb4).
