@@ -11,7 +11,7 @@ const MINE = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
 
 interface Req { id: string; method: string; params: string[] }
-interface Rep { id: string; result?: string; error?: string; message?: string }
+interface Rep { id?: string; result?: string; error?: string; message?: string }
 
 /** A signer whose answers the test writes. */
 function fakeSigner(answer: (request: Req) => Rep | Rep[] | undefined) {
@@ -196,6 +196,49 @@ describe('signing on the device', () => {
     fake.reply(signedBy(MINE, fake.sent[1] as Req))
     await slow
     assert.equal(failed, false)
+  })
+})
+
+describe('the signer says unasked that the sign-in ended (8f51dd07)', () => {
+  it('tells the app, with no request waiting, so it shows its sign-in screen now', () => {
+    const fake = fakeSigner(() => undefined)
+    let signedOut = 0
+    deviceSigner({ transport: fake.transport, onLocked: () => {}, onSignedOut: () => (signedOut += 1) })
+    fake.reply({ error: 'not_signed_in' })
+    assert.equal(signedOut, 1)
+  })
+
+  it('takes no other message without an id as a sign-out, and leaves a waiting request alone', async () => {
+    const fake = fakeSigner(() => undefined)
+    let signedOut = 0
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {}, onSignedOut: () => (signedOut += 1) })
+    const signing = signer.signEvent(unsigned)
+    fake.reply({ error: 'kind_not_allowed' })
+    fake.reply({ result: 'pong' })
+    assert.equal(signedOut, 0)
+    const request = fake.sent[0] as Req
+    fake.reply(signedBy(MINE, request))
+    assert.equal((await signing).pubkey, MINE)
+  })
+
+  it('reaches the app through the frame, and only from Estiva ID’s frame', () => {
+    let onMessage: (event: { source: unknown; origin: string; data: unknown }) => void = () => {}
+    const window = { postMessage() {} }
+    const transport = frameTransport('https://id.estiva.app', {
+      createFrame: () => ({ src: '', hidden: false, contentWindow: window, addEventListener() {}, remove() {} }),
+      appendFrame() {},
+      addMessageListener: (listener) => {
+        onMessage = listener
+        return () => {}
+      },
+    })
+    let signedOut = 0
+    deviceSigner({ transport, onLocked: () => {}, onSignedOut: () => (signedOut += 1) })
+    onMessage({ source: {}, origin: 'https://id.estiva.app', data: { error: 'not_signed_in' } })
+    onMessage({ source: window, origin: 'https://evil.example', data: { error: 'not_signed_in' } })
+    assert.equal(signedOut, 0)
+    onMessage({ source: window, origin: 'https://id.estiva.app', data: { error: 'not_signed_in' } })
+    assert.equal(signedOut, 1)
   })
 })
 

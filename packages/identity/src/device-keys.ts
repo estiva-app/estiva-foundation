@@ -179,6 +179,8 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       onLocked: lockedHere,
       // Only once every request that met the lock has its answer: another request finishing says nothing about the key.
       onUnlocked: unlockedHere,
+      // The signer's own check found the sign-in gone: the app hears it now, not at its next read (8f51dd07).
+      ...(options.onSignedOut ? { onSignedOut: options.onSignedOut } : {}),
     })
     return made
   }
