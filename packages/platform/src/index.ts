@@ -203,4 +203,11 @@ export {
   type TimedPage,
   type TimedWindow,
 } from './page-timings.js'
-export { waitingOn, type Waiting, type WaitDone } from './open-tally.js'
+export {
+  kindsAsked,
+  waitingOn,
+  type RelayAsk,
+  type RelayLane,
+  type Waiting,
+  type WaitDone,
+} from './open-tally.js'
