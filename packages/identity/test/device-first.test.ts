@@ -4,7 +4,13 @@
  */
 import { describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { SignerTokenExpired, deviceFirst, deviceSigner, signedOutOfEstivaId } from '../dist/index.js'
+import * as identity from '../dist/index.js'
+import { SignerTokenExpired, deviceFirst, deviceSigner } from '../dist/index.js'
+
+/** Read through the namespace, so a build without it fails this file's assertions rather than its import. */
+const signedOutOfEstivaId = (error: unknown): boolean =>
+  typeof (identity as Record<string, unknown>).signedOutOfEstivaId === 'function' &&
+  (identity as unknown as { signedOutOfEstivaId: (e: unknown) => boolean }).signedOutOfEstivaId(error)
 
 const MINE = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
