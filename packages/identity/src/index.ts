@@ -127,6 +127,9 @@ export {
   type DeviceFirstOptions,
   type Nip44Fetch,
   Nip44Refused,
+  Nip44SignedOut,
+  SignedOutOfEstivaId,
   deviceFirst,
+  signedOutOfEstivaId,
   statusForReason,
 } from './device-first.js'

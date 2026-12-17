@@ -42,6 +42,41 @@ export class Nip44Refused extends Error {
   }
 }
 
+/**
+ * The signer on the device says the person is not signed in to Estiva ID on
+ * this browser, or holds someone else's key (SPEC §4.3: the app treats its own
+ * sign-in as ended, §4.4).
+ *
+ * A {@link SignerTokenExpired} still, so code that reads an expired token as an
+ * ended sign-in keeps doing so, under the same name. It is not an expired
+ * token, though: the app's own token renews fine, because a refresh token lives
+ * with the sign-in on the server and not with the browser's cookie. Renewing
+ * and asking again only meets the same answer (77d13eb4, 17 Dec: Edge dropped
+ * Estiva ID's cookie overnight; Ship and Leaf said "Could not load" on every
+ * wake, and Peek renewed about 20 times a minute). Tell it apart with
+ * {@link signedOutOfEstivaId} and end the sign-in without renewing.
+ */
+export class SignedOutOfEstivaId extends SignerTokenExpired {
+  readonly signedOut = true
+  constructor() {
+    super()
+    this.message = 'Signed out of Estiva ID on this browser'
+  }
+}
+
+/** The same answer to an encrypt or decrypt: a 401 under the name the app already classifies on. */
+export class Nip44SignedOut extends Nip44Refused {
+  readonly signedOut = true
+  constructor() {
+    super(401, 'Signed out of Estiva ID on this browser')
+  }
+}
+
+/** Whether `error` is the signer's "not signed in" (or another person's key), on which an app ends its sign-in without renewing. */
+export function signedOutOfEstivaId(error: unknown): boolean {
+  return error instanceof SignedOutOfEstivaId || error instanceof Nip44SignedOut
+}
+
 /** The status Estiva ID's `/sign` and `/nip44/*` give for a reason the signer reports. */
 export function statusForReason(code: string): number {
   switch (code) {
@@ -77,6 +112,13 @@ export interface DeviceFirstOptions {
   pubkey?: () => string | undefined
   /** Tells that this page now asks Estiva ID (once). */
   onFallback?: (why: 'not_on_device' | 'no_answer') => void
+  /**
+   * The signer said the person is not signed in to Estiva ID on this browser
+   * (or holds another person's key): the app ends its own sign-in now and shows
+   * its sign-in screen (SPEC §4.3, §4.4). Called on each such answer, before the
+   * request rejects with {@link SignedOutOfEstivaId} or {@link Nip44SignedOut}.
+   */
+  onSignedOut?: () => void
 }
 
 export interface DeviceFirst {
@@ -155,7 +197,10 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
         return undefined
       }
       answered = true
-      if (error instanceof DeviceSignerSignedOut) throw signedOut()
+      if (error instanceof DeviceSignerSignedOut) {
+        options.onSignedOut?.()
+        throw signedOut()
+      }
       if (error instanceof DeviceSignerRefused) throw refused(error)
       throw error
     }
@@ -192,7 +237,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
       if (!mine) return options.signViaEstivaId(unsigned, token, expectedPubkey)
       const signed = await onDevice(
         (signer) => signerFor(signer, mine).sign(unsigned),
-        () => new SignerTokenExpired(),
+        () => new SignedOutOfEstivaId(),
         (error) => new SignRefused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       return signed ?? options.signViaEstivaId(unsigned, token, expectedPubkey)
@@ -204,7 +249,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
           if (mine) await sameAsSignIn(signer, mine)
           return signer.encryptToSelf(plaintext)
         },
-        () => new Nip44Refused(401, 'Signed out of Estiva ID'),
+        () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       if (ciphertext !== undefined) return ciphertext
@@ -217,7 +262,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
           if (mine) await sameAsSignIn(signer, mine)
           return signer.decryptFromSelf(ciphertext)
         },
-        () => new Nip44Refused(401, 'Signed out of Estiva ID'),
+        () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       if (plaintext !== undefined) return plaintext
