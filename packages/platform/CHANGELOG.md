@@ -1,5 +1,15 @@
 # @estiva-app/platform
 
+## 0.28.0 — 2026-12-17
+
+A page-open timing also says its **slowest relay request** (EVE-9; record
+a-page-open-timing-also-carries-its-slowest-relay-request): `slowestRelayMs` (its wait inside the open),
+`slowestRelayLane` (`web`, `live`, `catch-up`, `info`), `slowestRelayBeforeLive` and `slowestRelayKinds` (the event
+kinds its filters name, at most 12, numbers only). `waitingOn('relay', ask?)` takes the request's `RelayAsk`; the tally
+keeps only what the list allows. `kindsAsked(filters)` reads the kinds for an app's own requests. Sent only by an app
+whose timer keeps a tally, and passed on only by an Estiva ID whose list has the fields (estiva-id#141). Additive; no
+caller changes.
+
 ## 0.27.0 — 2026-12-09
 
 **`LiveClient.watch(filters, listener)`**: hear what matches a filter, stored and live, on the tab's one connection,

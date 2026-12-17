@@ -72,7 +72,7 @@ import {
   type UnsignedEvent,
 } from './events.js'
 import { Negentropy, NegentropySet } from './negentropy.js'
-import { waitingOn } from './open-wait.js'
+import { filterKinds, waitingOn } from './open-wait.js'
 
 /**
  * `WebSocket` and the timer functions are not in `lib.es2022`, and this package
@@ -793,8 +793,9 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
         retryRateLimited: subOptions?.retryRateLimited ?? true,
         busyRetries: 0,
         busyTimer: null,
-        // The page waits on the relay until its stored answers end; live updates after that are not a wait.
-        waited: waitingOn('relay'),
+        // The page waits on the relay until its stored answers end; live updates after that are not a wait. Asked
+        // before the socket is live, its wait includes connecting, and says so.
+        waited: waitingOn('relay', { lane: 'live', beforeLive: state !== 'live', kinds: filterKinds(filters) }),
       }
       subscriptions.set(id, sub)
       if (state === 'live') openSubscription(sub)
@@ -808,7 +809,7 @@ export function createLiveRelay(options: LiveRelayOptions): LiveRelay {
       }
     },
     reconcile(filter, held, reconcileOptions) {
-      const waited = waitingOn('relay')
+      const waited = waitingOn('relay', { lane: 'catch-up', beforeLive: state !== 'live', kinds: filterKinds([filter]) })
       const outcome = new Promise<ReconcileOutcome>((resolve) => {
         if (stopped || state === 'failed') {
           resolve({ ok: false, reason: 'refused', message: 'the connection is closed' })

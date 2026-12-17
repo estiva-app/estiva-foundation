@@ -9,8 +9,8 @@ import * as platform from '../dist/index.js'
 import { browserPage, createPageTimer, type CarriedOpen, type PageTimerOptions, type TimedWindow } from '../dist/index.js'
 
 /** A request starts waiting; read off the module so a build without the tally fails on what it sends, not on the import. */
-const waitingOn = (kind: 'id' | 'relay'): (() => void) =>
-  (platform as { waitingOn?: (kind: 'id' | 'relay') => () => void }).waitingOn?.(kind) ?? (() => {})
+const waitingOn = (kind: 'id' | 'relay', ask?: unknown): (() => void) =>
+  (platform as { waitingOn?: (kind: 'id' | 'relay', ask?: unknown) => () => void }).waitingOn?.(kind, ask) ?? (() => {})
 
 /** One turn of the event loop: the timer reads the token before it sends. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -671,6 +671,104 @@ test('a request whose end was never told stops counting as a wait once it began 
   const body = h.bodies()[1] as Record<string, unknown>
   assert.equal(body.spentRelayMs, 0)
   assert.equal(body.spentWorkMs, 400)
+})
+
+// The slowest relay request (record a-page-open-timing-also-carries-its-slowest-relay-request).
+
+const SLOWEST = ['slowestRelayMs', 'slowestRelayLane', 'slowestRelayBeforeLive', 'slowestRelayKinds'] as const
+const slowestOf = (body: Record<string, unknown>) =>
+  Object.fromEntries(SLOWEST.filter((k) => k in body).map((k) => [k, body[k]]))
+
+test('a page load sends its slowest relay request: how long it waited, its kind, whether it waited for the connection, and the kinds it asked, sorted once each', async () => {
+  const h = harness({ tally: {} })
+  h.timer.loaded()
+  h.placeholders(1)
+  const web = waitingOn('relay', { lane: 'web', kinds: [9] })
+  h.advance(300)
+  web() // 300
+  const live = waitingOn('relay', { lane: 'live', beforeLive: true, kinds: [30851, 9, 9, 1059] })
+  const id = waitingOn('id')
+  h.advance(3600)
+  id()
+  live() // 3900: the slowest, overlapping Estiva ID's wait
+  const info = waitingOn('relay', { lane: 'info' })
+  h.advance(100)
+  info()
+  h.advance(300)
+  h.placeholders(0) // ready at 4300
+  h.advance(1000)
+  await flush()
+  const body = h.bodies()[0] as Record<string, unknown>
+  assert.equal(body.waitMs, 4300)
+  assert.deepEqual(slowestOf(body), {
+    slowestRelayMs: 3600,
+    slowestRelayLane: 'live',
+    slowestRelayBeforeLive: true,
+    slowestRelayKinds: [9, 1059, 30851],
+  })
+})
+
+test('the slowest relay request counts only its wait inside the open: one already waiting at the click from the click, one still waiting at ready until ready', async () => {
+  const h = harness({ tally: {} })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(100)
+  h.placeholders(0)
+  h.advance(1000) // the page load is sent; now 1100
+  const before = waitingOn('relay', { lane: 'catch-up', beforeLive: false, kinds: [9] }) // 5 s before the click
+  h.advance(5000) // 6100: the click
+  h.timer.opened()
+  h.placeholders(1)
+  h.advance(800)
+  before() // 6900: 800 ms inside the open
+  const after = waitingOn('relay', { lane: 'web', kinds: [1059] })
+  h.advance(900)
+  h.placeholders(0) // ready at 7800, `after` still waiting: 900 ms inside the open
+  h.advance(1000)
+  after()
+  await flush()
+  const body = h.bodies()[1] as Record<string, unknown>
+  assert.equal(body.waitMs, 1700)
+  assert.deepEqual(slowestOf(body), { slowestRelayMs: 900, slowestRelayLane: 'web', slowestRelayKinds: [1059] })
+})
+
+test('a slowest relay request sends only what the list allows: no kind of request off the list, no kinds when it names more than twelve, nothing but numbers among them', async () => {
+  for (const [ask, expected] of [
+    [{ lane: 'plantedlane', beforeLive: true, kinds: [9] }, { slowestRelayMs: 500 }],
+    [{ lane: 'live', kinds: Array.from({ length: 13 }, (_, i) => i) }, { slowestRelayMs: 500, slowestRelayLane: 'live' }],
+    [
+      { lane: 'web', kinds: [9, 'plantedaddress', { '#h': ['plantedteam'] }, 70_000, 1.5], ids: ['plantedid'] },
+      { slowestRelayMs: 500, slowestRelayLane: 'web', slowestRelayKinds: [9] },
+    ],
+    [undefined, { slowestRelayMs: 500 }],
+  ] as const) {
+    const h = harness({ tally: {} })
+    h.timer.loaded()
+    h.placeholders(1)
+    const done = waitingOn('relay', ask)
+    h.advance(500)
+    done()
+    h.placeholders(0)
+    h.advance(1000)
+    await flush()
+    const body = h.bodies()[0] as Record<string, unknown>
+    assert.deepEqual(slowestOf(body), expected)
+    assert.doesNotMatch(JSON.stringify(body), /planted/)
+    h.timer.stop()
+  }
+})
+
+test('an open that waited on no relay request sends no slowest one', async () => {
+  const h = harness({ tally: {} })
+  h.timer.loaded()
+  h.placeholders(1)
+  const id = waitingOn('id')
+  h.advance(500)
+  id()
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.deepEqual(slowestOf(h.bodies()[0] as Record<string, unknown>), {})
 })
 
 test('an app that keeps no tally sends none of it, whatever requests it makes', async () => {

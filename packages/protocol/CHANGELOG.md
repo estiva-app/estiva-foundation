@@ -4,6 +4,15 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.83.0 — 2026-12-17
+
+**A read on the live connection tells the page's open tally what kind of request it is** (EVE-9; record
+a-page-open-timing-also-carries-its-slowest-relay-request): a subscription says `live`, a catch-up `catch-up`, each
+whether the socket was not live yet when it was asked, and the event kinds its filters name. Nothing else of a filter
+is told. `waitingOn(kind, ask?)` and `filterKinds(filters)` in `open-wait.ts`; inert when no app keeps a tally.
+
+**Wire:** nothing changes.
+
 ## 0.82.1 — 2026-12-16
 
 **A signal Claude marks on a whole block that opens with a lead-in is titled by that lead-in alone** (CLAUD-7; Miky,

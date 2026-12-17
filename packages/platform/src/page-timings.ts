@@ -30,7 +30,7 @@
  * so a tab opening pages all day never crowds out a crash report.
  */
 import type { FetchLike } from './error-reports.js'
-import { installOpenTally, type TallyMarks } from './open-tally.js'
+import { installOpenTally, type RelayLane, type TallyMarks } from './open-tally.js'
 
 /** How a page was opened: a page load that was not a reload, a reload, or a navigation inside the app. */
 export type OpenHow = 'new-tab' | 'reload' | 'in-app'
@@ -76,6 +76,15 @@ export interface PageTimingBody {
   relayAsks?: number
   /** Page loads in an app that keeps a copy: whether it held anything before the open. */
   kept?: boolean
+  /**
+   * The open's slowest relay request: how long it waited inside the open, what kind of request it was, whether the
+   * live connection was not open yet when it was asked, and the kinds of event it asked for.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-its-slowest-relay-request.md
+   */
+  slowestRelayMs?: number
+  slowestRelayLane?: RelayLane
+  slowestRelayBeforeLive?: boolean
+  slowestRelayKinds?: number[]
 }
 
 /** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
@@ -310,6 +319,13 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         body.spentWorkMs = spent.work
         body.idAsks = spent.idAsks
         body.relayAsks = spent.relayAsks
+        const slowest = spent.slowestRelay
+        if (slowest) {
+          body.slowestRelayMs = slowest.ms
+          if (slowest.lane) body.slowestRelayLane = slowest.lane
+          if (slowest.beforeLive !== undefined) body.slowestRelayBeforeLive = slowest.beforeLive
+          if (slowest.kinds) body.slowestRelayKinds = slowest.kinds
+        }
       }
       if (kept !== undefined) body.kept = kept
       deliver(body).catch(() => {
