@@ -105,6 +105,7 @@ export {
   type FrameHost,
   DEVICE_ANSWER_MS,
   DEVICE_LOAD_MS,
+  DEVICE_RETRY_MS,
   DEVICE_STALL_MS,
   DeviceSignerRefused,
   DeviceSignerSignedOut,

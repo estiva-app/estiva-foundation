@@ -186,7 +186,7 @@ describe('signing and decrypting on the device first', () => {
       base: 'https://id.example',
       pubkey: () => MINE,
       signer: f.signer,
-      signViaEstivaId: async (u) => {
+      signViaEstivaId: async (u: typeof unsigned) => {
         signedViaId++
         return { ...u, id: 'x'.repeat(64), sig: 'y'.repeat(128) } as never
       },

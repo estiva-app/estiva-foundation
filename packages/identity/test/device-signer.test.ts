@@ -200,80 +200,240 @@ describe('signing on the device', () => {
 })
 
 describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
-  /** A signer page that answers nothing until the test brings it back with a reload. */
-  function reloadable() {
-    const sent: Req[] = []
-    let deliver: (reply: Rep) => void = () => {}
-    let page = 0
-    let answersFromPage = Infinity
-    return {
-      sent,
-      reloads: () => page,
-      answerFromPage: (n: number) => (answersFromPage = n),
-      reply: (r: Rep) => deliver(r),
-      transport: {
-        send(request: Req) {
-          sent.push(request)
-          if (page >= answersFromPage) queueMicrotask(() => deliver(signedBy(MINE, request)))
-        },
-        listen(onReply: (r: Rep) => void) {
-          deliver = onReply
-          return () => {}
-        },
-        reload() {
-          page += 1
-        },
-        close() {},
+  /**
+   * Estiva ID's signer page in a browser's frame: each page load is the test's to finish, a page signs what it is
+   * sent only if the test says it answers, and the network or the tab coming back is the test's to say.
+   */
+  function browser() {
+    const pages: { sent: Req[]; load: () => void; answer: (r: Req) => void; answers: boolean; removed: boolean }[] = []
+    let onMessage: (event: { source: unknown; origin: string; data: unknown }) => void = () => {}
+    let wake = () => {}
+    const windows: unknown[] = []
+    const say = (source: unknown, data: Rep) => onMessage({ source, origin: 'https://id.estiva.app', data })
+    const transport = frameTransport('https://id.estiva.app', {
+      createFrame: () => {
+        const page = { sent: [] as Req[], load: () => {}, answer: (_: Req) => {}, answers: false, removed: false }
+        const contentWindow = {
+          postMessage(request: Req) {
+            page.sent.push(request)
+            if (page.answers) queueMicrotask(() => page.answer(request))
+          },
+        }
+        windows.push(contentWindow)
+        page.answer = (r) => say(contentWindow, signedBy(MINE, r))
+        pages.push(page)
+        return {
+          src: '',
+          hidden: false,
+          contentWindow,
+          addEventListener: (_: 'load', listener: () => void) => {
+            page.load = listener
+          },
+          remove() {
+            page.removed = true
+          },
+        }
+      },
+      appendFrame() {},
+      addMessageListener: (listener) => {
+        onMessage = listener
+        return () => {}
+      },
+    })
+    const options = {
+      transport,
+      onLocked: () => {},
+      onWake: (listener: () => void) => {
+        wake = listener
+        return () => {}
       },
     }
+    const hold = (_: Req, locked: Rep) => say(windows[0], locked)
+    return { pages, signer: deviceSigner(options as never), hold, wake: () => wake() }
+  }
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  const pass = async (ms: number) => {
+    mock.timers.tick(ms)
+    await flush()
+  }
+  /** A request's end: its event's pubkey, or the name of what it failed with; undefined while it waits. */
+  function outcome(asked: Promise<{ pubkey: string }>) {
+    const seen: { is?: string } = {}
+    asked.then((event) => (seen.is = event.pubkey), (error: Error) => (seen.is = error.name))
+    return seen
   }
 
-  it('loads the page again and asks again when the first answer does not come, and signs the request once', async () => {
+  it('a laptop waking: the page that loaded with no network is replaced, and the request is signed once', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
-    const fake = reloadable()
-    fake.answerFromPage(1)
-    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
-    const signing = signer.signEvent(unsigned)
-    mock.timers.tick(5_000)
-    const signed = await signing
-    assert.equal(signed.pubkey, MINE)
-    assert.equal(fake.reloads(), 1)
-    assert.equal(fake.sent.length, 2)
-    // Sent again under a new id, so a late answer from the old page meets nothing waiting.
-    assert.notEqual(fake.sent[0]?.id, fake.sent[1]?.id)
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    assert.equal(b.pages.length, 2)
+    assert.equal(b.pages[0]?.removed, true)
+    Object.assign(b.pages[1] ?? {}, { answers: true })
+    b.pages[1]?.load()
+    await flush()
+    assert.equal(signing.is, MINE)
+    assert.equal(b.pages[1]?.sent.length, 1)
   })
 
-  it('says "no answer" only after the page was loaded again twice and stayed silent', async () => {
+  it('fails once the new page was silent too, and signs a late answer to nothing', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
-    const fake = reloadable()
-    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
-    let failed: unknown
-    const signing = signer.signEvent(unsigned).catch((e) => (failed = e))
-    mock.timers.tick(5_000)
-    mock.timers.tick(15_000)
-    await new Promise(setImmediate)
-    assert.equal(failed, undefined)
-    mock.timers.tick(30_000)
-    await signing
-    assert.equal((failed as Error)?.name, 'DeviceSignerNoAnswer')
-    assert.equal(fake.reloads(), 2)
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    await pass(14_999)
+    assert.equal(signing.is, undefined)
+    await pass(1)
+    assert.equal(signing.is, 'DeviceSignerNoAnswer')
+    assert.equal(b.pages.length, 2)
+  })
+
+  it('lets a new page finish its own slow sign-in check while more requests keep coming', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const asked = [outcome(b.signer.signEvent(unsigned))]
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    // An app opening: a request a second, while the new page needs 9 s before it can answer anything.
+    for (let second = 0; second < 9; second++) {
+      asked.push(outcome(b.signer.signEvent(unsigned)))
+      await pass(1_000)
+    }
+    assert.equal(b.pages.length, 2)
+    for (const request of b.pages[1]?.sent ?? []) b.pages[1]?.answer(request)
+    await flush()
+    assert.deepEqual(asked.map((a) => a.is), asked.map(() => MINE))
+  })
+
+  it('fails the first request on time though others keep coming after it', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const first = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    for (let second = 0; second < 21; second++) {
+      b.signer.signEvent(unsigned).catch(() => {})
+      b.pages.at(-1)?.load()
+      await pass(1_000)
+    }
+    assert.equal(first.is, 'DeviceSignerNoAnswer')
+  })
+
+  it('counts the second deadline from when the new page has loaded', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    // A phone: the new page takes 16 s to load.
+    await pass(16_000)
+    assert.equal(signing.is, undefined)
+    Object.assign(b.pages[1] ?? {}, { answers: true })
+    b.pages[1]?.load()
+    await flush()
+    assert.equal(signing.is, MINE)
+  })
+
+  it('sends a request once to the new page when the old one never loaded', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    // 20 s for a page that never loads, then the request's own 5 s.
+    await pass(20_000)
+    await pass(5_000)
+    Object.assign(b.pages[1] ?? {}, { answers: true })
+    b.pages[1]?.load()
+    await flush()
+    assert.equal(signing.is, MINE)
+    assert.equal(b.pages[1]?.sent.length, 1)
+  })
+
+  it('asks again at once when the network or the tab comes back, with the whole wait again', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    await pass(14_000)
+    b.wake()
+    assert.equal(b.pages.length, 3)
+    b.pages[2]?.load()
+    await flush()
+    // Past the old deadline: the new page still has its time.
+    await pass(9_000)
+    assert.equal(signing.is, undefined)
+    for (const request of b.pages[2]?.sent ?? []) b.pages[2]?.answer(request)
+    await flush()
+    assert.equal(signing.is, MINE)
+  })
+
+  it('leaves a working page alone when the tab comes back', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    Object.assign(b.pages[0] ?? {}, { answers: true })
+    b.pages[0]?.load()
+    await b.signer.signEvent(unsigned)
+    const next = b.signer.signEvent(unsigned)
+    b.wake()
+    await next
+    assert.equal(b.pages.length, 1)
+  })
+
+  it('after a failure, Try again asks a new page at once', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const failed = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    await pass(15_000)
+    await pass(1_000)
+    assert.equal(failed.is, 'DeviceSignerNoAnswer')
+    const again = outcome(b.signer.signEvent(unsigned))
+    assert.equal(b.pages.length, 3)
+    Object.assign(b.pages[2] ?? {}, { answers: true })
+    b.pages[2]?.load()
+    await flush()
+    assert.equal(again.is, MINE)
+    assert.equal(b.pages[2]?.sent.length, 1)
   })
 
   it('never loads again a page holding a request that waits on the passkey tap', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
-    const fake = reloadable()
-    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
-    const waitingOnTap = signer.signEvent(unsigned)
-    waitingOnTap.catch(() => {})
-    fake.reply({ id: (fake.sent[0] as Req).id, result: 'auth_url', error: 'https://id.estiva.app/unlock?app=Peek' })
-    const silent = signer.encryptToSelf('x').catch((e) => e)
-    mock.timers.tick(30_000)
-    mock.timers.tick(30_000)
-    mock.timers.tick(30_000)
-    assert.equal(((await silent) as Error).name, 'DeviceSignerNoAnswer')
-    assert.equal(fake.reloads(), 0)
-    fake.reply(signedBy(MINE, fake.sent[0] as Req))
-    assert.equal((await waitingOnTap).pubkey, MINE)
+    const b = browser()
+    const onTap = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    const held = b.pages[0]?.sent[0] as Req
+    // The page is asked again while it holds that one, and stays silent on the rest.
+    const locked = { id: held.id, result: 'auth_url', error: 'https://id.estiva.app/unlock?app=Peek' }
+    const silent = outcome(b.signer.signEvent(unsigned))
+    await flush()
+    b.hold(held, locked)
+    await pass(30_000)
+    b.wake()
+    await pass(30_000)
+    assert.equal(silent.is, 'DeviceSignerNoAnswer')
+    assert.equal(b.pages.length, 1)
+    b.pages[0]?.answer(held)
+    await flush()
+    assert.equal(onTap.is, MINE)
   })
 })
 

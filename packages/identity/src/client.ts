@@ -52,6 +52,7 @@
  * - **`navigate`** — the one genuinely untestable act. Injected so a test can
  *   observe where the flow *would* go.
  */
+import { pageWake } from './page-wake.js'
 import { type KeyValueStore, type ShellReason, clearGuard, markGuard } from './shell.js'
 
 /**
@@ -124,29 +125,6 @@ function webStore(which: 'local' | 'session'): KeyValueStore | null {
 function webLock<T>(name: string, run: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator?.locks
   return locks ? locks.request(name, run) : run()
-}
-
-/** The default for `onWake`: declared here for the same reason as the stores above. */
-interface EventTargetLike {
-  addEventListener(type: string, listener: () => void): void
-  removeEventListener(type: string, listener: () => void): void
-}
-declare const document: (EventTargetLike & { visibilityState?: string }) | undefined
-declare const window: EventTargetLike | undefined
-
-/** A tab shown again, or the network back: the moments a throttled or failed renewal is owed. */
-function pageWake(wake: () => void): () => void {
-  const doc = typeof document === 'undefined' ? undefined : document
-  const win = typeof window === 'undefined' ? undefined : window
-  const shown = () => {
-    if (doc?.visibilityState === 'visible') wake()
-  }
-  doc?.addEventListener('visibilitychange', shown)
-  win?.addEventListener('online', wake)
-  return () => {
-    doc?.removeEventListener('visibilitychange', shown)
-    win?.removeEventListener('online', wake)
-  }
 }
 
 /** A form-encoded `/token` request (RFC 6749 §4.1.3, §6). */
