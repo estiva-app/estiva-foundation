@@ -71,6 +71,28 @@ test('a filter by kinds or ids sees only what is held now: a dropped or replaced
   assert.deepEqual(snap.answer([{ kinds: [9, 30078], '#h': ['g1'] }]), null, 'a filter never asked')
 })
 
+test('a question about one file does not gather every change held (EVE-10)', async () => {
+  const { snap } = await fresh()
+  const changes = [...Array(2000)].map((_, i) => ev(1851, i, [['a', `30851:${'a'.repeat(64)}:file-${i}`]]))
+  const asked = (i: number) => ({ kinds: [1851], '#a': [`30851:${'a'.repeat(64)}:file-${i}`] })
+  snap.absorb(changes.map((_, i) => asked(i)), changes)
+
+  const add = Set.prototype.add
+  let gathered = 0
+  Set.prototype.add = function (value) {
+    gathered += 1
+    return add.call(this, value)
+  }
+  let answer: SignedEvent[] | null
+  try {
+    answer = snap.answer([asked(7)])
+  } finally {
+    Set.prototype.add = add
+  }
+  assert.deepEqual(answer?.map((e) => e.id), [changes[7]!.id])
+  assert.ok(gathered < 50, `one file's question gathered ${gathered} of 2000 changes`)
+})
+
 test('a tag value other kinds carry too is judged by the whole filter, whichever list it is looked up by', async () => {
   const { snap } = await fresh()
   const message = ev(9, 10, [['h', 'g1'], ['p', 'b'.repeat(64)]])

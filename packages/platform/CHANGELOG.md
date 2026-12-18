@@ -1,5 +1,11 @@
 # @estiva-app/platform
 
+## 0.28.2 — 2026-12-18
+
+A question about one file no longer walks every change the copy on the device holds (EVE-10). The copy compared its
+indexes by gathering each of them, so a lookup by address also gathered every event of the kind; it now sizes them
+first and gathers only the smallest. Answers are the same.
+
 ## 0.28.1 — 2026-12-18
 
 An error whose report could not be sent (no network) is sent when the same error is reported again, once (PEEKS-26). It

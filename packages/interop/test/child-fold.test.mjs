@@ -102,6 +102,36 @@ const change = (target, field, value, by = GARDENER) =>
 
 const titles = (card) => card.children.map((c) => c.slots.title.value)
 
+describe('cards drawn together', () => {
+  /** How often building `beds` cards from one answer reads the tags of one of its events: a change of the first plant. */
+  async function readsOfOneChange(beds) {
+    const names = [...Array(beds)].map((_, i) => `bed${i}`)
+    const events = [manifestOf(GARDEN)]
+    for (const name of names) {
+      events.push(bed(name), plant(`${name}-a`, name), plant(`${name}-b`, name), change(plantAddress(`${name}-b`), 'stage', 'flowering'))
+    }
+    const watched = change(plantAddress('bed0-a'), 'stage', 'fruiting')
+    const { tags } = watched
+    let reads = 0
+    let relayReading = false
+    Object.defineProperty(watched, 'tags', { enumerable: true, get: () => (relayReading || reads++, tags) })
+    const { query } = countingRelay([...events, watched])
+    const cards = await resolveForeignObjects(names.map(bedAddress), async (filters) => {
+      relayReading = true
+      const answered = await query(filters)
+      relayReading = false
+      return answered
+    })
+    assert.deepEqual(cards[bedAddress('bed0')].children.map((c) => c.slots.stage.value), ['fruiting', 'flowering'])
+    assert.equal(Object.values(cards).filter((card) => card.children.length === 2).length, beds)
+    return reads
+  }
+
+  test('do not walk the whole answer again for each card and child (EVE-10)', async () => {
+    assert.equal(await readsOfOneChange(60), await readsOfOneChange(2), 'sixty cards read an event of one of them as often as two do')
+  })
+})
+
 describe('a child moved to another parent', () => {
   test('is not on its old parent’s card, and is on neither card once moved to none', async () => {
     const events = [manifestOf(GARDEN), bed('east'), bed('west'), plant('tomato', 'east'), plant('basil', 'east')]

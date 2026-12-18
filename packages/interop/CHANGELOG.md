@@ -6,6 +6,18 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.146.1 — 2026-12-18
+
+**Reading many files costs files plus events, not files times events** (EVE-10). The reads that build many files from
+one pooled answer walked all of it again for each file: cards and their children (`resolveForeignObjects`), lists
+(`resolveForeignRoots`), parents (`resolveParents`), a team's files (`resolveFolderContents`), the conversations of
+listed files (`listedConversationsOf`) and the per-file split of a list read (`createLoadQuery`). On a reopen of Peek's
+Desk the cards alone held the page for seconds, and every answer waiting behind it. Each file now looks up its events
+in one index per answer (`src/answerIndex.ts`). What the reads answer is the same. `test/growth.test.mjs` counts the
+work at two sizes, so a walk per file fails there.
+
+**Manifest:** nothing a manifest declares changes, nor how a declaration is read.
+
 ## 0.146.0 — 2026-12-16
 
 **A card read draws an Artifact as an Artifact** (CLAUD-7). `resolveForeignRoots`, the read behind cards, `[` and

@@ -31,6 +31,7 @@ import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile
   the copy that lived here — a `kind:9` is never a comment (CON-20 migrated
   them), a reply is never a root, and `ts` is trusted only inside its own second.
 */
+import { carrying, eachOnce, newestOf, versionsOf } from './answerIndex.js'
 import { anchorsOf, byOrder, isCommentOn, isReply, MAX_MENTIONED_PEOPLE, mentionTagsFor, orderingMs } from '@estiva-app/conversation'
 
 /**
@@ -3195,9 +3196,10 @@ function foldOf(events: SignedEvent[], address: string, manifest: Manifest, root
   const records = foldRuleOf(manifest)
   // A converted file's changes are on every form it has had (§6.15): the convert itself is on the form it left.
   const targets = new Set(forms ?? [address])
+  const about = targets.size === 1 ? carrying(events, records.targetTag, [...targets][0]!) : events
   return foldChanges(
     manifest.records
-      ? events.filter((e) => e.kind === records.changeKind && targets.has(tagValue(e, records.targetTag) ?? ''))
+      ? about.filter((e) => e.kind === records.changeKind && targets.has(tagValue(e, records.targetTag) ?? ''))
       : [],
     records,
     root,
@@ -3302,7 +3304,7 @@ function archiveOf(
   const folders = targetFolders(root)
   let last: SignedEvent | undefined
   let archived: string | undefined
-  for (const change of changes) {
+  for (const change of carrying(changes, rule.targetTag, address)) {
     // The target is the first target tag, as every other fold reads it: a
     // change archiving one file must not archive another it also mentions.
     if (change.kind !== rule.changeKind || tagValue(change, rule.targetTag) !== address) continue
@@ -4603,13 +4605,13 @@ export async function resolveForeignObject(
   ])
   // A file that changed type opens as what it is now, by the address of any form it has had (§6.15), with the
   // conversation of every form: read again as its current form, naming them all. Only a converted file pays for it.
-  const converted = forms ? undefined : formsOfOpened(plan.address, opened)
+  const converted = forms ? undefined : formsOfOpened(plan.address, opened, formChangesOf(opened))
   if (converted) {
     const [kind, pubkey, ...d] = converted[0].split(':')
     const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays: pointer.relays ?? [] })
     return resolveForeignObject(current, query, lookupPeople, depth, cache, options, converted)
   }
-  const answered = [...read, ...opened]
+  const answered = eachOnce([...read, ...opened])
   const followUp = childChangeFilters(plan, answered)
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : []
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache)
@@ -4746,7 +4748,7 @@ export async function resolveForeignObjects(
     Promise.all(kinds.map((kind) => creatorsOrNone(kind, query, cache))),
     Promise.all(folders.map((folder) => folderFilesOf(folder, query, lookupPeople, cache))),
   ])
-  const events = [...read, ...opened]
+  const events = eachOnce([...read, ...opened])
   const creatorsByKind = new Map(kinds.map((kind, i) => [kind, creatorLists[i]]))
   const filesByFolder = new Map(folders.map((folder, i) => [folder, fileLists[i]]))
 
@@ -4821,8 +4823,9 @@ export async function resolveForeignObjects(
   }
   // A file that changed type is what it is now, by the address of any form it had (§6.15): each one is read again
   // as its current form, with every form's conversation, as resolveForeignObject reads it. Only a converted file pays.
+  const formChanges = formChangesOf(opened)
   const converted = plans.flatMap(({ reference, plan }) => {
-    const forms = formsOfOpened(plan.address, opened)
+    const forms = formsOfOpened(plan.address, opened, formChanges)
     return forms ? [{ reference, forms, relays: plan.pointer.relays ?? [] }] : []
   })
   await Promise.all(
@@ -5158,12 +5161,13 @@ export async function resolveForeignRoots(
   const all = projectEvents(events, (pointer) => readingOf(pointer, byType, manifests))
   // The children's own first records came back too; only the files asked for are answers.
   const projected = lists.length ? all.filter((object) => !!object.address && pointers.has(object.address)) : all
+  // The moves only find who moved in; each child folds from its list read alone. Pooled once, for every parent.
+  const pooled = [...answered, ...named]
   for (const { childFilter, resolved, address } of lists) {
     const parent = projected.find((object) => object.address === address)
     if (!parent) continue
     const children = childrenFrom({
-      // The moves only find who moved in; each child folds from its list read alone.
-      events: [...answered, ...named],
+      events: pooled,
       childFilter,
       manifest: resolved.manifest,
       webTemplate: resolved.webTemplate,
@@ -5336,7 +5340,7 @@ function listReadFilters(pointers: Iterable<AddressPointer>): Record<string, unk
 
 /** Whether `events` hold the first record `pointer` names: what a list read answered. */
 function listedIn(events: readonly SignedEvent[], pointer: AddressPointer): boolean {
-  return events.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
+  return versionsOf(events, pointer).length > 0
 }
 
 /**
@@ -5527,10 +5531,7 @@ export async function resolveParents(
 
   for (const { reference, pointer } of drawn) {
     const manifest = manifests.get(manifestKeyOf(pointer))!
-    const root = events
-      .filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
-      .sort(byOrder)
-      .at(-1)
+    const root = newestOf(events, pointer)
     if (!root) continue
     const folded = foldOf(events, pointerToAddress(pointer), manifest, root)
     results[reference] = parentRefOf(manifest, pointer.kind, root, folded) ?? null
@@ -5806,10 +5807,7 @@ async function walkArchivedAbove(
     const events = [...listed, ...plain, ...(await readUnlisted(unanswered.map((address) => addressPointerOf(address)!), query))]
     const read = new Map<string, { archive?: Archive; parent?: string; manifest?: Manifest }>()
     for (const [index, { key, address, pointer, manifest }] of ancestors.entries()) {
-      const root = events
-        .filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
-        .sort(byOrder)
-        .at(-1)
+      const root = newestOf(events, pointer)
       // Not readable here: the walk ends, and nothing above it is claimed.
       if (!root) continue
       const parent = manifest?.projections?.[String(pointer.kind)]
@@ -5948,27 +5946,47 @@ const KIND_PROJECT_FILE = 30850
 /** The kinds a file's form may be: every file kind but a project's, which takes no other form (§6.15). */
 const FORM_KINDS_OF_FILES = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT_FILE)
 
+/** A change that converted a file: the form it names, and the one it left. */
+interface FormChange {
+  form: string
+  left?: string
+}
+
+/** Every conversion in an open read's answer, by the file's id. */
+function formChangesOf(opened: readonly SignedEvent[]): Map<string, FormChange[]> {
+  const byId = new Map<string, FormChange[]>()
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
+    const id = form === undefined ? undefined : fileIdOf(form)
+    if (form === undefined || id === undefined) continue
+    byId.set(id, [...(byId.get(id) ?? []), { form, left: tagValue(e, 'a') }])
+  }
+  return byId
+}
+
 /**
  * The forms of the opened file at `address`, its current one first, when the
  * open read's answer holds more than one (§6.15); `undefined` for a file with
  * one form, which is every file that never converted.
  */
-function formsOfOpened(address: string, opened: readonly SignedEvent[]): string[] | undefined {
+function formsOfOpened(
+  address: string,
+  opened: readonly SignedEvent[],
+  /** {@link formChangesOf} `opened`, once for every file asked about. */
+  formChanges: ReadonlyMap<string, readonly FormChange[]>,
+): string[] | undefined {
   // `fileIdFormOf` answers the four base types only, and a To-do is a `30852`.
   const id = FORM_KINDS_OF_FILES.includes(Number(address.split(':', 1)[0])) ? fileIdOf(address) : undefined
   if (!id || !isFileId(id)) return undefined
   // A form counts once a `form` change names it, or leaves it; a first record none names is ignored by readers (§6.15).
   const named = new Set<string>()
-  for (const e of opened) {
-    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
-    if (form === undefined || fileIdOf(form) !== id) continue
+  for (const { form, left } of formChanges.get(id) ?? []) {
     named.add(form)
-    const left = tagValue(e, 'a')
     if (left) named.add(left)
   }
   if (named.size === 0) return undefined
   const roots = new Map<string, SignedEvent>()
-  for (const e of opened) {
+  for (const e of carrying(opened, 'd', id)) {
     const at = `${e.kind}:${e.pubkey}:${id}`
     if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue(e, 'd') === id && named.has(at)) roots.set(at, e)
   }
@@ -6142,7 +6160,8 @@ function unreadType(address: string, naddr: string, pointer: AddressPointer): Fo
  */
 function assembleObject(
   plan: ObjectPlan,
-  answered: SignedEvent[],
+  /** The answer, {@link eachOnce}: shared by every card of a set, so never copied per card. */
+  events: SignedEvent[],
   childChanges: SignedEvent[] = [],
   childOwners: Set<string> = new Set(),
   /** {@link ArchiveReadOptions}' `archivedChildren`. */
@@ -6150,12 +6169,8 @@ function assembleObject(
 ): AssembledObject {
   const { naddr, pointer, address, resolved, projection, commentKinds, childFilter, openUrl } = plan
   const { manifest, viaRecommendation } = resolved
-  const seen = new Set<string>()
-  const events = answered.filter((e) => !seen.has(e.id) && !!seen.add(e.id))
 
-  const root = events.find(
-    (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
-  )
+  const root = versionsOf(events, pointer)[0]
   if (!root) {
     // We know which app owns this and how it would be drawn; we just cannot see
     // the object. Say so rather than returning null and looking like a typo.
@@ -6202,9 +6217,15 @@ function assembleObject(
 
     Then narrowed to §6.4's *comment* strength (CON-15): the `a` tag is also the
     index of a mention, and a mention is not this object's discussion. See
-    `isCommentOn` (`@estiva-app/conversation`) for the per-kind rule.
+    `isCommentOn` (`@estiva-app/conversation`) for the per-kind rule. Every event
+    it can list names the object by an `A`, an `a`, or the file's id in an `O`.
   */
-  const comments = events
+  const forms = plan.forms ?? [address]
+  const id = fileIdOf(forms[0]!)
+  const comments = eachOnce([
+    ...forms.flatMap((form) => [...carrying(events, 'A', form), ...carrying(events, 'a', form)]),
+    ...(id === undefined ? [] : carrying(events, 'O', id)),
+  ])
     .filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds))
     .sort(byOrder)
     .map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }))
@@ -6530,8 +6551,8 @@ function movedInAddressesOf(
 ): string[] {
   if (!childFilter.movedIn || !records) return []
   const prefix = `${childFilter.kind}:`
-  const targets = events
-    .filter((e) => e.kind === records.changeKind && hasTagValue(e, MOVED_TO_TAG, childFilter.parent))
+  const targets = carrying(events, MOVED_TO_TAG, childFilter.parent)
+    .filter((e) => e.kind === records.changeKind)
     .map((e) => tagValue(e, records.targetTag))
     .filter((address): address is string => !!address && address.startsWith(prefix))
   return [...new Set(targets)]
@@ -6587,7 +6608,7 @@ function childrenFrom(args: {
   // newest version of each, and only those not already found as created here.
   const movedIn = new Set(movedInAddressesOf(events, childFilter, manifest.records).filter((a) => !createdAddresses.has(a)))
   const movedInRoots = new Map<string, SignedEvent>()
-  for (const event of childChanges) {
+  for (const event of movedIn.size === 0 ? [] : childChanges) {
     const address = event.kind === childFilter.kind ? childAddressOf(event) : undefined
     if (!address || !movedIn.has(address)) continue
     const current = movedInRoots.get(address)
@@ -6619,7 +6640,8 @@ function childrenFrom(args: {
         it was found, not proof that it is still here.
     */
     // Read by the list read, which leaves out a deleted child and one that is not the reader's: not drawn, rather than drawn from its first record.
-    if (childrenListed && !childChanges.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address)) return []
+    const listed = carrying(childChanges, 'd', tagValue(event, 'd') ?? '')
+    if (childrenListed && !listed.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address)) return []
     const folded = address ? foldOf(childChanges, address, manifest, event) : {}
     if (movedBy && folded[movedBy] && folded[movedBy].value !== childFilter.parent) return []
     if (address && movedIn.has(address) && folded[movedBy!]?.value !== childFilter.parent) return []
@@ -6676,7 +6698,7 @@ async function childOwnersOf(
   const movedIn = new Set(movedInAddressesOf(answered, childFilter, resolved.manifest.records))
   const authors = new Set([
     ...childRootsOf(answered, childFilter).map((e) => e.pubkey),
-    ...childChanges
+    ...(movedIn.size === 0 ? [] : childChanges)
       .filter((e) => e.kind === childFilter.kind && movedIn.has(childAddressOf(e) ?? ''))
       .map((e) => e.pubkey),
   ])
@@ -6693,8 +6715,8 @@ async function childOwnersOf(
 
 /** The child roots a `list` filter asked for, picked back out of a pooled answer on its own criteria. */
 function childRootsOf(events: SignedEvent[], childFilter: NonNullable<ReturnType<typeof childFilterFor>>): SignedEvent[] {
-  return events
-    .filter((e) => e.kind === childFilter.kind && hasTagValue(e, childFilter.via, childFilter.parent))
+  return carrying(events, childFilter.via, childFilter.parent)
+    .filter((e) => e.kind === childFilter.kind)
     .sort(byOrder)
 }
 
@@ -6737,7 +6759,7 @@ function childChangeFilters(plan: ObjectPlan, answered: SignedEvent[]): Record<s
   const records = resolved.manifest.records
   // Children kept in order are read by the list read whether or not their app folds anything.
   if (!childFilter || (!records && !plan.childrenOpened)) return []
-  if (!answered.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)) {
+  if (versionsOf(answered, pointer).length === 0) {
     return []
   }
   const created = childRootsOf(answered, childFilter).flatMap((e) => childAddressOf(e) ?? [])
@@ -9373,9 +9395,7 @@ export async function resolveFolderContents(
   // Whose app reads a parent outside this listing: its child's, when that app draws it.
   const manifestByAddress = new Map<string, Manifest>()
   for (const { address, pointer } of pointers) {
-    const root = events.find(
-      (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
-    )
+    const root = versionsOf(events, pointer)[0]
     // A named-type file is drawn by the app claiming its type; a signal only when asked for (above).
     const type = namedTypeOf(root)
     const resolved =
@@ -9397,7 +9417,7 @@ export async function resolveFolderContents(
 
     const records = foldRuleOf(resolved.manifest)
     const folded = foldChanges(
-      events.filter((e) => e.kind === records.changeKind && hasTagValue(e, records.targetTag, address)),
+      carrying(events, records.targetTag, address).filter((e) => e.kind === records.changeKind),
       records,
       root,
     )
