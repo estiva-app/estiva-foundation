@@ -222,8 +222,6 @@ export interface PageTimer {
 }
 
 const HOUR_MS = 60 * 60_000
-/** A freeze is reported once its frame is drawn: an open that ends right after one waits this long before it is sent. */
-const FREEZE_TOLD_AFTER_MS = 100
 /** The newest bodies kept in `sent` for a probe. */
 const MAX_KEPT = 50
 
@@ -271,6 +269,8 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
   const tally = options.tally ? installOpenTally(() => page.now()) : undefined
   /** When this page's code called `loaded()`: the end of the code step. */
   let codeAt: number | undefined
+  /** A timing waiting for the task it ended in to be over (see `finish`). */
+  let held: (() => void) | undefined
 
   function end(): void {
     tally?.drop()
@@ -348,14 +348,18 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
       }
       if (kept !== undefined) body.kept = kept
       const go = () => {
+        if (held !== go) return
+        held = undefined
         addFreezes(body, done.start, at)
         deliver(body).catch(() => {
           // A timing that cannot be sent is dropped.
         })
       }
-      // A hidden tab may be closing, so its timing goes now, with the freezes told so far.
-      const early = at + FREEZE_TOLD_AFTER_MS - page.now()
-      if (page.freezes && early > 0 && !page.hidden()) timers.set(go, early)
+      held?.()
+      held = go
+      // The browser tells a freeze as its task ends, and a click can be handled inside the freeze (laying the page out
+      // to find what was clicked), so the timing goes in the next task. A hidden tab may be closing: its goes now.
+      if (page.freezes && !page.hidden()) timers.set(go, 0)
       else go()
     } catch {
       // Never break the page while timing it.
@@ -407,7 +411,10 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     const current = open
     if (!current) return
     try {
-      if (page.hidden()) return leave(current)
+      if (page.hidden()) {
+        held?.()
+        return leave(current)
+      }
       const now = page.now()
       current.screen = listed(options.screen())
       if (!current.settled) {
@@ -515,6 +522,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     },
     leaving() {
       try {
+        held?.()
         const current = open
         if (!current) return
         end()
@@ -554,22 +562,26 @@ export interface TimedWindow {
     ): void
     disconnect(): void
   }
-  /** Chromium reports long animation frames with it; a browser that does not leaves the freezes out. */
+  /** Chromium reports long tasks with it; a browser that does not leaves the freezes out. */
   PerformanceObserver?: {
-    new (callback: (list: { getEntries(): ArrayLike<FrameEntry> }) => void): {
+    new (callback: (list: { getEntries(): ArrayLike<LongTask> }) => void): {
       observe(options: { type: string; buffered: boolean }): void
-      takeRecords(): ArrayLike<FrameEntry>
+      takeRecords(): ArrayLike<LongTask>
     }
     readonly supportedEntryTypes?: readonly string[]
   }
 }
 
-interface FrameEntry {
+interface LongTask {
   startTime: number
   duration: number
 }
 
-const LONG_FRAME = 'long-animation-frame'
+/**
+ * Not long animation frames: those are told only once drawn, which a person leaving a frozen page can keep from happening
+ * for as long as the next page takes. A long task is told as it ends.
+ */
+const LONG_TASK = 'longtask'
 /** Longer than any open runs (a minute, then it gives up): an older freeze belongs to no open still to be sent. */
 const FREEZE_KEPT_MS = 2 * 60_000
 
@@ -577,18 +589,18 @@ const FREEZE_KEPT_MS = 2 * 60_000
 function watchFreezes(win: TimedWindow): TimedPage['freezes'] {
   try {
     const Observer = win.PerformanceObserver
-    if (!Observer?.supportedEntryTypes?.includes(LONG_FRAME)) return undefined
+    if (!Observer?.supportedEntryTypes?.includes(LONG_TASK)) return undefined
     let kept: Freeze[] = []
-    const add = (entries: ArrayLike<FrameEntry>) => {
+    const add = (entries: ArrayLike<LongTask>) => {
       const since = win.performance.now() - FREEZE_KEPT_MS
       kept = kept.filter((freeze) => freeze.start + freeze.ms > since)
       for (let i = 0; i < entries.length; i++) {
-        const { startTime: start, duration: ms } = entries[i] as FrameEntry
+        const { startTime: start, duration: ms } = entries[i] as LongTask
         kept.push({ start, ms })
       }
     }
     const observer = new Observer((list) => add(list.getEntries()))
-    observer.observe({ type: LONG_FRAME, buffered: true })
+    observer.observe({ type: LONG_TASK, buffered: true })
     return () => {
       // Reported, but not handed over yet.
       add(observer.takeRecords())

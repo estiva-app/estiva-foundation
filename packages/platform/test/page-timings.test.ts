@@ -831,18 +831,37 @@ test('an open with no freeze says so with zeros, and a browser that does not rep
   }
 })
 
-test('an open the person leaves during a freeze still carries it, though the browser reports it only afterwards', async () => {
+test('an open the person leaves by clicking during a freeze carries it, though the browser tells it only as the click ends', async () => {
   const told: { start: number; ms: number }[] = []
   const h = freezing(told)
   h.timer.loaded()
   h.placeholders(1)
   h.advance(4000)
-  h.timer.opened() // the click is handled before the frozen frame is drawn
-  told.push({ start: 500, ms: 3500 })
-  h.advance(100)
+  h.timer.opened()
+  told.push({ start: 500, ms: 4300 }) // the click was handled at 4000, inside it
+  h.advance(0)
   await flush()
   assert.equal(h.bodies()[0]?.ready, 'left')
   assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 3500, longestFreezeAtMs: 500, frozenMs: 3500 })
+})
+
+test('an open left by a click still goes, once, when the page then leaves for sign-in or is hidden before the click is over', async () => {
+  for (const away of ['leaving', 'hide'] as const) {
+    const h = freezing([{ start: 500, ms: 700 }])
+    h.timer.loaded()
+    h.placeholders(1)
+    h.advance(2000)
+    h.timer.opened()
+    if (away === 'leaving') h.timer.leaving()
+    else h.hide()
+    await flush()
+    const gone = h.bodies().filter((body) => body.ready === 'left' && body.how === 'new-tab')
+    assert.equal(gone.length, 1, away)
+    assert.equal(gone[0]?.longestFreezeMs, 700, away)
+    h.advance(5000)
+    await flush()
+    assert.equal(h.bodies().filter((body) => body.how === 'new-tab').length, 1, away)
+  }
 })
 
 test('a tab hidden while loading sends its open at once, with the freezes reported so far', async () => {
@@ -855,28 +874,26 @@ test('a tab hidden while loading sends its open at once, with the freezes report
   assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 700, longestFreezeAtMs: 200, frozenMs: 700 })
 })
 
-test('a real tab reports the long frames from before the timer started, and only where the browser has them', () => {
+test('a real tab knows its freezes from before the timer started and one that ended just now, and has none to tell in a browser that does not report them', () => {
   const windowWith = (supported: string[]) => {
-    const asked: object[] = []
     let waiting: { startTime: number; duration: number }[] = []
     class Observer {
       static supportedEntryTypes = supported
-      observe(options: object) {
-        asked.push(options)
-        waiting = [{ startTime: 400, duration: 2000 }]
+      observe({ type, buffered }: { type: string; buffered: boolean }) {
+        if (type === 'longtask' && buffered) waiting = [{ startTime: 400, duration: 2000 }]
       }
       takeRecords() {
-        const now = waiting
-        waiting = []
-        return now
+        return waiting.splice(0)
       }
     }
-    const win = { performance: { now: () => 3000 }, PerformanceObserver: Observer } as unknown as TimedWindow
-    return { page: browserPage(win) as { freezes?: () => unknown }, asked }
+    const win = { performance: { now: () => 5000 }, PerformanceObserver: Observer } as unknown as TimedWindow
+    const page = browserPage(win) as { freezes?: () => unknown }
+    return { page, end: (startTime: number, duration: number) => waiting.push({ startTime, duration }) }
   }
-  const chromium = windowWith(['navigation', 'long-animation-frame'])
-  assert.deepEqual(chromium.page.freezes?.(), [{ start: 400, ms: 2000 }])
-  assert.deepEqual(chromium.page.freezes?.(), [{ start: 400, ms: 2000 }], 'kept for the next open')
-  assert.deepEqual(chromium.asked, [{ type: 'long-animation-frame', buffered: true }])
+  const chromium = windowWith(['navigation', 'longtask'])
+  chromium.end(3000, 1500)
+  const both = [{ start: 400, ms: 2000 }, { start: 3000, ms: 1500 }]
+  assert.deepEqual(chromium.page.freezes?.(), both)
+  assert.deepEqual(chromium.page.freezes?.(), both, 'still there for the next open')
   assert.equal(windowWith(['navigation']).page.freezes, undefined)
 })
