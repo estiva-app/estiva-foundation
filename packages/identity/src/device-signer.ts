@@ -159,19 +159,17 @@ export interface DeviceSigner {
   /** The signed-in person's pubkey, as the signer knows it. */
   getPublicKey(): Promise<string>
   signEvent(unsigned: Omit<UnsignedEvent, 'pubkey'> & { pubkey?: string }): Promise<SignedEvent>
-  /** NIP-44, the person to themselves (read state, mutes, follows). */
-  encryptToSelf(plaintext: string): Promise<string>
-  decryptFromSelf(ciphertext: string): Promise<string>
+  /**
+   * NIP-44, the person to themselves (read state, mutes, follows). `as` is the pubkey this app's own sign-in holds:
+   * when the signer's person is someone else, nothing is encrypted or decrypted, and it is {@link DeviceSignerSignedOut}.
+   */
+  encryptToSelf(plaintext: string, as?: string): Promise<string>
+  decryptFromSelf(ciphertext: string, as?: string): Promise<string>
   /**
    * A {@link Signer} for the person this app signed in. The signer's own
    * pubkey is compared with it once; a difference is {@link DeviceSignerSignedOut}.
    */
   asSigner(pubkey: string): Signer
-  /**
-   * Resolves when the signer's person is `pubkey`, asked once; {@link DeviceSignerSignedOut} when it is someone else.
-   * For an app to call before it encrypts or decrypts, as {@link asSigner} does before it signs (SPEC §4.3).
-   */
-  signedInAs(pubkey: string): Promise<void>
   close(): void
 }
 
@@ -392,40 +390,44 @@ export function deviceSigner({
     return JSON.parse(raw) as SignedEvent
   }
 
-  /** Who is signed in, compared once for each pubkey an app holds; `begun` is {@link silences} as the check began. */
-  const checks = new Map<string, { asked: Promise<void>; begun: number; passed: boolean }>()
+  /** The signer's person now, who must be `as` when the app names one. */
+  const person = async (as: string | undefined): Promise<string> => {
+    const theirs = await ask('get_public_key')
+    if (as && theirs !== as) throw new DeviceSignerSignedOut()
+    return theirs
+  }
 
   const self: DeviceSigner = {
     getPublicKey: () => ask('get_public_key'),
     signEvent,
-    async encryptToSelf(plaintext) {
-      return ask('nip44_encrypt', [await self.getPublicKey(), plaintext])
+    async encryptToSelf(plaintext, as) {
+      return ask('nip44_encrypt', [await person(as), plaintext])
     },
-    async decryptFromSelf(ciphertext) {
-      return ask('nip44_decrypt', [await self.getPublicKey(), ciphertext])
-    },
-    signedInAs(pubkey) {
-      const last = checks.get(pubkey)
-      // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
-      if (last && (last.passed || last.begun === silences)) return last.asked
-      const check = { asked: Promise.resolve(), begun: silences, passed: false }
-      check.asked = self.getPublicKey().then((theirs) => {
-        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-        check.passed = true
-      })
-      checks.set(pubkey, check)
-      check.asked.catch(() => {
-        if (checks.get(pubkey) === check) checks.delete(pubkey)
-      })
-      return check.asked
+    async decryptFromSelf(ciphertext, as) {
+      return ask('nip44_decrypt', [await person(as), ciphertext])
     },
     asSigner(pubkey) {
+      /** Asked once; `begun` is {@link silences} as the check began. */
+      let last: { asked: Promise<unknown>; begun: number; passed: boolean } | undefined
+      const check = (): Promise<unknown> => {
+        // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
+        if (last && (last.passed || last.begun === silences)) return last.asked
+        const mine = { asked: person(pubkey), begun: silences, passed: false }
+        last = mine
+        mine.asked.then(
+          () => (mine.passed = true),
+          () => {
+            if (last === mine) last = undefined
+          },
+        )
+        return mine.asked
+      }
       return {
         pubkey,
         // Estiva ID's signer, on the device rather than at the server.
         kind: 'estiva-id',
         async sign(unsigned) {
-          await self.signedInAs(pubkey)
+          await check()
           const signed = await signEvent(unsigned)
           if (signed.pubkey !== pubkey) throw new DeviceSignerSignedOut()
           return signed
