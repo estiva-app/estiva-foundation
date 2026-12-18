@@ -167,6 +167,11 @@ export interface DeviceSigner {
    * pubkey is compared with it once; a difference is {@link DeviceSignerSignedOut}.
    */
   asSigner(pubkey: string): Signer
+  /**
+   * Resolves when the signer's person is `pubkey`, asked once; {@link DeviceSignerSignedOut} when it is someone else.
+   * For an app to call before it encrypts or decrypts, as {@link asSigner} does before it signs (SPEC §4.3).
+   */
+  signedInAs(pubkey: string): Promise<void>
   close(): void
 }
 
@@ -387,6 +392,9 @@ export function deviceSigner({
     return JSON.parse(raw) as SignedEvent
   }
 
+  /** Who is signed in, compared once for each pubkey an app holds; `begun` is {@link silences} as the check began. */
+  const checks = new Map<string, { asked: Promise<void>; begun: number; passed: boolean }>()
+
   const self: DeviceSigner = {
     getPublicKey: () => ask('get_public_key'),
     signEvent,
@@ -396,32 +404,28 @@ export function deviceSigner({
     async decryptFromSelf(ciphertext) {
       return ask('nip44_decrypt', [await self.getPublicKey(), ciphertext])
     },
+    signedInAs(pubkey) {
+      const last = checks.get(pubkey)
+      // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
+      if (last && (last.passed || last.begun === silences)) return last.asked
+      const check = { asked: Promise.resolve(), begun: silences, passed: false }
+      check.asked = self.getPublicKey().then((theirs) => {
+        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
+        check.passed = true
+      })
+      checks.set(pubkey, check)
+      check.asked.catch(() => {
+        if (checks.get(pubkey) === check) checks.delete(pubkey)
+      })
+      return check.asked
+    },
     asSigner(pubkey) {
-      let checked: Promise<void> | undefined
-      let answered = false
-      /** {@link silences} as the check began. */
-      let begun = 0
-      const check = () => {
-        // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
-        if (checked && (answered || begun === silences)) return checked
-        begun = silences
-        const mine = self.getPublicKey().then((theirs) => {
-          if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-          answered = true
-          checked = mine
-        })
-        checked = mine
-        mine.catch(() => {
-          if (checked === mine) checked = undefined
-        })
-        return mine
-      }
       return {
         pubkey,
         // Estiva ID's signer, on the device rather than at the server.
         kind: 'estiva-id',
         async sign(unsigned) {
-          await check()
+          await self.signedInAs(pubkey)
           const signed = await signEvent(unsigned)
           if (signed.pubkey !== pubkey) throw new DeviceSignerSignedOut()
           return signed

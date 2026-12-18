@@ -148,18 +148,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
 
   // Whose key the signer holds is compared with the app's own sign-in once, before anything is encrypted or
   // decrypted (SPEC §4.3): a person who switched accounts in another tab is signed out here, not read as someone else.
-  const checked = new Map<string, Promise<void>>()
-  const sameAsSignIn = (signer: DeviceSigner, pubkey: string): Promise<void> => {
-    let found = checked.get(pubkey)
-    if (!found) {
-      found = signer.getPublicKey().then((theirs) => {
-        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-      })
-      found.catch(() => checked.delete(pubkey))
-      checked.set(pubkey, found)
-    }
-    return found
-  }
+  const sameAsSignIn = (signer: DeviceSigner, pubkey: string): Promise<void> => signer.signedInAs(pubkey)
 
   /** Whose sign-in this app holds: the caller's, else the event's, else the app's own. */
   const signedInAs = (given?: string): string | undefined => given || options.pubkey?.() || undefined
