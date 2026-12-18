@@ -141,6 +141,11 @@ export interface DeviceSignerOptions {
    * (8f51dd07). May come more than once, and beside requests refused the same way.
    */
   onSignedOut?: () => void
+  /**
+   * Whether a request has met silence and is being asked again: `true` when the first one does, `false` once none
+   * waits any more, answered or failed. For an app to say that it is waiting (PEEKS-26).
+   */
+  onSilent?: (silent: boolean) => void
   /** For tests. */
   answerMs?: number
   stallMs?: number
@@ -184,6 +189,7 @@ export function deviceSigner({
   onLocked,
   onUnlocked,
   onSignedOut,
+  onSilent,
   answerMs = DEVICE_ANSWER_MS,
   stallMs = DEVICE_STALL_MS,
   loadMs = DEVICE_LOAD_MS,
@@ -198,6 +204,19 @@ export function deviceSigner({
   let heard = false
   /** Whether a request failed for want of an answer, with nothing heard since: the page is likely dead. */
   let gaveUp = false
+
+  let saidSilent = false
+  /** Tells the app when the first request meets silence, and when none waits in it any more. */
+  const tellSilent = () => {
+    const silent = [...pending.values()].some((entry) => entry.silent)
+    if (silent === saidSilent) return
+    saidSilent = silent
+    try {
+      onSilent?.(silent)
+    } catch {
+      // What the app draws never stands between a request and its answer.
+    }
+  }
 
   /** Settles with `loading`, or after loadMs whatever happens. */
   const loadedOrLate = (loading: Promise<void>): Promise<void> =>
@@ -234,11 +253,14 @@ export function deviceSigner({
     if (reply.result === 'auth_url' && typeof reply.error === 'string') {
       // NIP-46: the same id is answered again once the key opens; no deadline meanwhile.
       waiting.timer = undefined
+      waiting.silent = false
+      tellSilent()
       locked.add(reply.id)
       onLocked(reply.error)
       return
     }
     pending.delete(reply.id)
+    tellSilent()
     settled(reply.id)
     if (typeof reply.error === 'string') {
       if (reply.error === 'not_signed_in') waiting.reject(new DeviceSignerSignedOut())
@@ -313,10 +335,12 @@ export function deviceSigner({
       gaveUp = true
       // The next new request waits 5 s again, not 30.
       heard = false
+      tellSilent()
       entry.reject(new DeviceSignerNoAnswer())
       return
     }
     entry.silent = true
+    tellSilent()
     const reload = settling ? undefined : canReload()
     if (reload) reloadPage(reload, () => true)
     else arm(entry)
@@ -391,6 +415,7 @@ export function deviceSigner({
         waiting.reject(new DeviceSignerNoAnswer())
       }
       pending.clear()
+      tellSilent()
       if (locked.size) {
         locked.clear()
         onUnlocked?.()

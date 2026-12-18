@@ -1,5 +1,11 @@
 # @estiva-app/identity
 
+## 0.13.0 — 2026-12-18
+
+- `deviceKeys`: `signerSilent()`, true while a request has met silence and is being asked again; `subscribe` hears each change. An app still loading says "Wait a moment…" on it (PEEKS-26). `deviceSigner` gains `onSilent` for the same.
+- `deviceKeys`: the two `onSignerReport` errors have their own names, `DeviceSignerSilent` and `SigningThroughEstivaId`: built on one line, the second was dropped as a repeat of the first. A silence is told when it happens, if the browser is online, and again, as the same error, when the signer next answers. With `@estiva-app/platform` 0.28.1, whose reporter sends an error again when its first report could not go out, a laptop that woke with no network still reports it.
+- `SignerNoAnswer` from a silent signer reads "Estiva ID did not answer. Try again.", for the screens that show an error's own words.
+
 ## 0.12.0 — 2026-12-18
 
 - `deviceFirst` and `deviceKeys`: a signer that stays silent on an address it answers for fails the request with `SignerNoAnswer`, which the app shows as a failed load, and the page keeps asking the device (PEEKS-26; SPEC §4.3: silence is unreachable, never absent). Estiva ID's `/sign` and `/nip44/*` are asked only on an address the app's own list says the signer does not answer (a preview, a local build) and on `not_on_device`. A request that names no person, on a page whose sign-in has ended meanwhile, is refused as signed out (`SignedOutOfEstivaId`) where the signer answers.

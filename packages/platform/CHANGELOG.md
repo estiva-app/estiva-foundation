@@ -1,5 +1,10 @@
 # @estiva-app/platform
 
+## 0.28.1 — 2026-12-18
+
+An error whose report could not be sent (no network) is sent when the same error is reported again, once (PEEKS-26). It
+used to count as sent.
+
 ## 0.28.0 — 2026-12-17
 
 A page-open timing also says its **slowest relay request** (EVE-9; record

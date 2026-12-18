@@ -29,10 +29,12 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
   let deliver: (r: Rep) => void = () => {}
   const lost: string[] = []
   const reports: string[] = []
+  const reportNames: string[] = []
   const viaId: unknown[] = []
   const frames: { src: string; hidden: boolean; removed: boolean }[] = []
   const storage = opts.storage ?? store()
   let signedOut = 0
+  let reportsAtSignOut: string[] = []
   const keys = deviceKeys({
     base: 'https://id.estiva.app/',
     app: 'ship',
@@ -64,6 +66,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
         deliver = on
         return () => {}
       },
+      reload: async () => {},
       close() {},
     }),
     userAgent: () => opts.agent ?? CHROME,
@@ -74,9 +77,13 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
       return { ...unsigned, pubkey: ME, id: 'e'.repeat(64), sig: 'f'.repeat(128) }
     },
     onLost: (error) => lost.push(error.message),
-    onSignerReport: (error) => reports.push(error.message),
+    onSignerReport: (error) => {
+      reports.push(error.message)
+      reportNames.push(error.name)
+    },
     onSignedOut: () => {
       signedOut += 1
+      reportsAtSignOut = [...reports]
     },
     now: () => 1_000_000,
   })
@@ -90,23 +97,136 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
     }
     throw new Error(`no ${method} reached the signer`)
   }
-  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, reports, viaId, frames, storage, held, tick, signedOut: () => signedOut }
+  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, reports, reportNames, viaId, frames, storage, held, tick, signedOut: () => signedOut, reportsAtSignOut: () => reportsAtSignOut }
+}
+
+/** Runs `work` in a browser that says it is, or is not, online. */
+async function whileOnline(onLine: boolean, work: () => Promise<void>) {
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine }, configurable: true })
+  try {
+    await work()
+  } finally {
+    if (was) Object.defineProperty(globalThis, 'navigator', was)
+    else delete (globalThis as { navigator?: unknown }).navigator
+  }
+}
+
+const NOTE = { kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }
+const SIGNED = JSON.stringify({ ...NOTE, id: 'e'.repeat(64), sig: 'f'.repeat(128) })
+
+/** One signature the signer never answers, to its failure. */
+async function silentSign(s: ReturnType<typeof setup>) {
+  const signing = assert.rejects(s.keys.sign(NOTE, 'tok', ME), { name: 'SignerNoAnswer' })
+  await s.held('sign_event')
+  mock.timers.tick(30_000)
+  // The page is loaded again, and gets its own deadline from then.
+  await s.tick()
+  mock.timers.tick(15_000)
+  await signing
+}
+
+/** One signature the signer answers. */
+async function answeredSign(s: ReturnType<typeof setup>) {
+  const before = s.sent.length
+  const signing = s.keys.sign(NOTE, 'tok', ME)
+  await s.tick()
+  const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+  assert.ok(request, 'the signer was asked')
+  s.deliver({ id: request.id, result: SIGNED })
+  await signing
 }
 
 describe('deviceKeys tells the app why a page could not sign on the device (PEEKS-26)', () => {
   afterEach(() => mock.timers.reset())
 
+  it('says it is waiting while a silent signer is asked again, and stops once the request fails', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    const heard: boolean[] = []
+    s.keys.subscribe(() => heard.push(s.keys.signerSilent?.()))
+    await silentSign(s)
+    assert.deepEqual(heard, [true, false])
+  })
+
+  it('stops saying it is waiting once the signer answers', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    const heard: boolean[] = []
+    s.keys.subscribe(() => heard.push(s.keys.signerSilent?.()))
+    const signing = s.keys.sign(NOTE, 'tok', ME)
+    await s.held('sign_event')
+    mock.timers.tick(30_000)
+    await s.tick()
+    assert.deepEqual(heard, [true])
+    s.deliver({ id: (await s.held('sign_event')).id, result: SIGNED })
+    await signing
+    assert.deepEqual(heard, [true, false])
+  })
+
+  it('tells of a silence again once the signer answers, since the first report may have been lost', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await silentSign(s)
+    await answeredSign(s)
+    await answeredSign(s)
+    assert.deepEqual(s.reports, ['device signer did not answer', 'device signer did not answer'])
+  })
+
+  it('keeps a silence met with no network until the signer answers', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await whileOnline(false, () => silentSign(s))
+    assert.deepEqual(s.reports, [])
+    await whileOnline(true, () => answeredSign(s))
+    assert.deepEqual(s.reports, ['device signer did not answer'])
+  })
+
+  it('tells a silence met with no network when the signer answers that you are signed out, before the sign-in goes', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await whileOnline(false, () => silentSign(s))
+    const before = s.sent.length
+    const signing = assert.rejects(s.keys.sign(NOTE, 'tok', ME))
+    await s.tick()
+    const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+    s.deliver({ id: request?.id, error: 'not_signed_in' })
+    await signing
+    assert.equal(s.signedOut(), 1)
+    assert.deepEqual(s.reportsAtSignOut(), ['device signer did not answer'])
+  })
+
+  it('tells a silence again when the signer answers with a refusal', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await whileOnline(false, () => silentSign(s))
+    const before = s.sent.length
+    const signing = assert.rejects(s.keys.sign(NOTE, 'tok', ME))
+    await s.tick()
+    const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+    s.deliver({ id: request?.id, error: 'policy_violation' })
+    await signing
+    assert.deepEqual(s.reports, ['device signer did not answer'])
+  })
+
+  it('names the two reports apart, so a reporter that drops repeats by name and line sends both', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await silentSign(s)
+    const before = s.sent.length
+    const signing = s.keys.sign(NOTE, 'tok', ME)
+    await s.tick()
+    const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+    s.deliver({ id: request?.id, error: 'not_on_device' })
+    await signing
+    assert.equal(new Set(s.reportNames).size, 2)
+  })
+
   it('reports a silent signer once, and signs nothing through Estiva ID', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const s = setup()
-    const unsigned = { kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }
-    for (let i = 0; i < 2; i++) {
-      const signing = assert.rejects(s.keys.sign(unsigned, 'tok', ME), { name: 'SignerNoAnswer' })
-      await s.held('sign_event')
-      // The signer answered who is signed in, so it has 30 s, not 5: past both.
-      mock.timers.tick(30_000)
-      await signing
-    }
+    // The signer answered who is signed in, so it has 30 s, not 5: past both.
+    for (let i = 0; i < 2; i++) await silentSign(s)
     assert.deepEqual(s.viaId, [])
     assert.deepEqual(s.reports, ['device signer did not answer'])
   })

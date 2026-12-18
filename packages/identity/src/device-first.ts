@@ -205,7 +205,8 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
         // Asking Estiva ID now would have it sign and read for a person whose key is on this device (PEEKS-26).
         options.onNoAnswer?.()
         const unreachable = new SignerNoAnswer()
-        unreachable.message = 'The signer on this device did not answer'
+        // A screen that shows an error's own words shows these.
+        unreachable.message = 'Estiva ID did not answer. Try again.'
         throw unreachable
       }
       if (error instanceof DeviceSignerSignedOut) {

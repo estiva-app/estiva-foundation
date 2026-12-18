@@ -46,6 +46,54 @@ const unsigned = { kind: 1, created_at: 1765400000, tags: [['t', 'x']], content:
 
 afterEach(() => mock.timers.reset())
 
+describe('telling the app that a silent signer is being asked again (PEEKS-26)', () => {
+  /** A signer that answers nothing by itself, and whose page can be loaded again. */
+  const silentSigner = (onSilent: (silent: boolean) => void, onLocked: (url: string) => void = () => {}) => {
+    const fake = fakeSigner(() => undefined)
+    const signer = deviceSigner({ transport: { ...fake.transport, reload: async () => {} }, onLocked, onSilent })
+    const flush = () => new Promise((resolve) => setImmediate(resolve))
+    return { fake, signer, flush }
+  }
+
+  it('stops saying so once the signer asks for the passkey: the Continue card says what to do', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const told: boolean[] = []
+    const { fake, signer, flush } = silentSigner((silent) => told.push(silent))
+    const key = signer.getPublicKey()
+    mock.timers.tick(5_000)
+    await flush()
+    fake.reply({ id: fake.sent.at(-1)?.id, result: 'auth_url', error: 'https://id.estiva.app/unlock' })
+    assert.deepEqual(told, [true, false])
+    fake.reply({ id: fake.sent.at(-1)?.id, result: 'a1' })
+    assert.equal(await key, 'a1')
+  })
+
+  it('stops saying so when the signer is closed', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const told: boolean[] = []
+    const { signer, flush } = silentSigner((silent) => told.push(silent))
+    const key = assert.rejects(signer.getPublicKey())
+    mock.timers.tick(5_000)
+    await flush()
+    signer.close()
+    await key
+    assert.deepEqual(told, [true, false])
+  })
+
+  it('still asks again, and still answers, when the app throws on hearing it', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const { fake, signer, flush } = silentSigner(() => {
+      throw new Error('a screen broke')
+    })
+    const key = signer.getPublicKey()
+    mock.timers.tick(5_000)
+    await flush()
+    assert.equal(fake.sent.length, 2)
+    fake.reply({ id: fake.sent.at(-1)?.id, result: 'a1' })
+    assert.equal(await key, 'a1')
+  })
+})
+
 describe('signing on the device', () => {
   it('sends the event as NIP-46 sign_event and returns the signed event', async () => {
     const fake = fakeSigner((r) => (r.method === 'sign_event' ? signedBy(MINE, r) : undefined))
