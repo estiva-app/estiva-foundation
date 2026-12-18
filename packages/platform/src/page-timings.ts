@@ -85,6 +85,21 @@ export interface PageTimingBody {
   slowestRelayLane?: RelayLane
   slowestRelayBeforeLive?: boolean
   slowestRelayKinds?: number[]
+  /**
+   * How long the page could not respond inside the open: the longest stretch, when it began (from the open's start,
+   * left out when there was none), and all of them together. All three are left out where the browser does not report
+   * them, so a missing number never reads as no freeze.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-its-longest-freeze.md
+   */
+  longestFreezeMs?: number
+  longestFreezeAtMs?: number
+  frozenMs?: number
+}
+
+/** A stretch in which the page could not respond, on the page's own clock. */
+export interface Freeze {
+  start: number
+  ms: number
 }
 
 /** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
@@ -125,6 +140,8 @@ export interface TimedPage {
   watch(onChange: () => void): () => void
   /** How this page load started. */
   loadHow(): 'new-tab' | 'reload'
+  /** The stretches this page could not respond in lately, an open's length back at least; nothing where the browser does not report them. */
+  freezes?(): readonly Freeze[] | undefined
   /** Keeps an open for the tab's next page, which comes back from Estiva ID's sign-in. */
   carry?(open: CarriedOpen): void
   /** The open the tab's previous page carried here, once: nothing if none, or if it is too old to be the same wait. */
@@ -205,6 +222,8 @@ export interface PageTimer {
 }
 
 const HOUR_MS = 60 * 60_000
+/** A freeze is reported once its frame is drawn: an open that ends right after one waits this long before it is sent. */
+const FREEZE_TOLD_AFTER_MS = 100
 /** The newest bodies kept in `sent` for a probe. */
 const MAX_KEPT = 50
 
@@ -328,11 +347,41 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         }
       }
       if (kept !== undefined) body.kept = kept
-      deliver(body).catch(() => {
-        // A timing that cannot be sent is dropped.
-      })
+      const go = () => {
+        addFreezes(body, done.start, at)
+        deliver(body).catch(() => {
+          // A timing that cannot be sent is dropped.
+        })
+      }
+      // A hidden tab may be closing, so its timing goes now, with the freezes told so far.
+      const early = at + FREEZE_TOLD_AFTER_MS - page.now()
+      if (page.freezes && early > 0 && !page.hidden()) timers.set(go, early)
+      else go()
     } catch {
       // Never break the page while timing it.
+    }
+  }
+
+  /** The open's freezes, each clipped to it. An open carried across sign-in has only those of the page it ended on. */
+  function addFreezes(body: PageTimingBody, start: number, at: number): void {
+    try {
+      const freezes = page.freezes?.()
+      if (!freezes) return
+      let longest = { start: 0, ms: 0 }
+      let all = 0
+      for (const freeze of freezes) {
+        const from = Math.max(freeze.start, start)
+        const ms = Math.min(freeze.start + freeze.ms, at) - from
+        if (!(ms > 0)) continue
+        all += ms
+        if (ms > longest.ms) longest = { start: from, ms }
+      }
+      // Rounded down, so no part is ever longer than the whole.
+      body.longestFreezeMs = Math.floor(longest.ms)
+      if (body.longestFreezeMs > 0) body.longestFreezeAtMs = Math.floor(longest.start - start)
+      body.frozenMs = Math.min(Math.floor(all), body.waitMs)
+    } catch {
+      // Freezes the page could not read are left out; the wait still goes.
     }
   }
 
@@ -505,11 +554,57 @@ export interface TimedWindow {
     ): void
     disconnect(): void
   }
+  /** Chromium reports long animation frames with it; a browser that does not leaves the freezes out. */
+  PerformanceObserver?: {
+    new (callback: (list: { getEntries(): ArrayLike<FrameEntry> }) => void): {
+      observe(options: { type: string; buffered: boolean }): void
+      takeRecords(): ArrayLike<FrameEntry>
+    }
+    readonly supportedEntryTypes?: readonly string[]
+  }
+}
+
+interface FrameEntry {
+  startTime: number
+  duration: number
+}
+
+const LONG_FRAME = 'long-animation-frame'
+/** Longer than any open runs (a minute, then it gives up): an older freeze belongs to no open still to be sent. */
+const FREEZE_KEPT_MS = 2 * 60_000
+
+/** Keeps the page's freezes, those before this call included; nothing where the browser does not report them. */
+function watchFreezes(win: TimedWindow): TimedPage['freezes'] {
+  try {
+    const Observer = win.PerformanceObserver
+    if (!Observer?.supportedEntryTypes?.includes(LONG_FRAME)) return undefined
+    let kept: Freeze[] = []
+    const add = (entries: ArrayLike<FrameEntry>) => {
+      const since = win.performance.now() - FREEZE_KEPT_MS
+      kept = kept.filter((freeze) => freeze.start + freeze.ms > since)
+      for (let i = 0; i < entries.length; i++) {
+        const { startTime: start, duration: ms } = entries[i] as FrameEntry
+        kept.push({ start, ms })
+      }
+    }
+    const observer = new Observer((list) => add(list.getEntries()))
+    observer.observe({ type: LONG_FRAME, buffered: true })
+    return () => {
+      // Reported, but not handed over yet.
+      add(observer.takeRecords())
+      return kept
+    }
+  } catch {
+    // Never break the page while timing it.
+    return undefined
+  }
 }
 
 /** A real tab: placeholders outside `aside` and `nav`, every change to the document, and whether it is seen. */
 export function browserPage(win: TimedWindow): TimedPage {
+  const freezes = watchFreezes(win)
   return {
+    ...(freezes ? { freezes } : {}),
     now: () => win.performance.now(),
     hidden: () => win.document.hidden,
     placeholders() {

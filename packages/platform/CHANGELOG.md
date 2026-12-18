@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.29.0 — 2026-12-18
+
+A page-open timing also says how long the page **could not respond** (EVE-10; record
+a-page-open-timing-also-carries-its-longest-freeze): `longestFreezeMs`, `longestFreezeAtMs` (from the open's start; left
+out when there was none) and `frozenMs` (all of them together), each clipped to the open. `browserPage` reads them from
+Chromium's long animation frames; a browser that does not report those sends none of the three. An open that ends within
+100 ms of now is sent that much later, so a freeze still being drawn is counted; a hidden tab's goes at once. Passed on
+only by an Estiva ID whose list has the fields. Additive; no caller changes.
+
 ## 0.28.2 — 2026-12-18
 
 A question about one file no longer walks every change the copy on the device holds (EVE-10). The copy compared its
