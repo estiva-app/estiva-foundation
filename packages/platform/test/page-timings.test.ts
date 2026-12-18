@@ -845,8 +845,11 @@ test('an open the person leaves by clicking during a freeze carries it, though t
   assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 3500, longestFreezeAtMs: 500, frozenMs: 3500 })
 })
 
-test('an open left by a click still goes, once, when the page then leaves for sign-in or is hidden before the click is over', async () => {
-  for (const away of ['leaving', 'hide'] as const) {
+test('an open left by a click still goes, once, when the page then is hidden or leaves for sign-in before the click is over, and one leaving says nothing of freezes it cannot know yet', async () => {
+  for (const [away, said] of [
+    ['hide', { longestFreezeMs: 700, longestFreezeAtMs: 500, frozenMs: 700 }],
+    ['leaving', {}],
+  ] as const) {
     const h = freezing([{ start: 500, ms: 700 }])
     h.timer.loaded()
     h.placeholders(1)
@@ -855,13 +858,38 @@ test('an open left by a click still goes, once, when the page then leaves for si
     if (away === 'leaving') h.timer.leaving()
     else h.hide()
     await flush()
-    const gone = h.bodies().filter((body) => body.ready === 'left' && body.how === 'new-tab')
-    assert.equal(gone.length, 1, away)
-    assert.equal(gone[0]?.longestFreezeMs, 700, away)
     h.advance(5000)
     await flush()
-    assert.equal(h.bodies().filter((body) => body.how === 'new-tab').length, 1, away)
+    const loads = h.bodies().filter((body) => body.how === 'new-tab')
+    assert.deepEqual(loads.map((body) => body.ready), ['left'], away)
+    assert.deepEqual(freezesIn(loads[0]), said, away)
   }
+})
+
+test('a second move in the same click does not send the first open before its freeze is told', async () => {
+  const told: { start: number; ms: number }[] = []
+  const h = freezing(told)
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(4000)
+  h.timer.opened()
+  h.timer.opened()
+  told.push({ start: 500, ms: 4300 })
+  h.advance(0)
+  await flush()
+  assert.equal(h.bodies().find((body) => body.how === 'new-tab')?.longestFreezeMs, 3500)
+})
+
+test('an open carried across the sign-in pass says nothing of freezes: those of the page it began on are not known', async () => {
+  const h = freezing([{ start: 100, ms: 300 }], { carried: { how: 'new-tab', start: -3000 } })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(500)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.equal(h.bodies()[0]?.waitMs, 3500)
+  assert.deepEqual(freezesIn(h.bodies()[0]), {})
 })
 
 test('a tab hidden while loading sends its open at once, with the freezes reported so far', async () => {

@@ -88,7 +88,7 @@ export interface PageTimingBody {
   /**
    * How long the page could not respond inside the open: the longest stretch, when it began (from the open's start,
    * left out when there was none), and all of them together. All three are left out where the browser does not report
-   * them, so a missing number never reads as no freeze.
+   * them or the page could not know (an open carried across sign-in), so a missing number never reads as no freeze.
    * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-its-longest-freeze.md
    */
   longestFreezeMs?: number
@@ -269,8 +269,11 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
   const tally = options.tally ? installOpenTally(() => page.now()) : undefined
   /** When this page's code called `loaded()`: the end of the code step. */
   let codeAt: number | undefined
-  /** A timing waiting for the task it ended in to be over (see `finish`). */
-  let held: (() => void) | undefined
+  /** The timings waiting for the task they ended in to be over (see `finish`). */
+  const held = new Set<(told: boolean) => void>()
+  const sendHeld = (told: boolean) => {
+    for (const go of [...held]) go(told)
+  }
 
   function end(): void {
     tally?.drop()
@@ -347,26 +350,25 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         }
       }
       if (kept !== undefined) body.kept = kept
-      const go = () => {
-        if (held !== go) return
-        held = undefined
-        addFreezes(body, done.start, at)
+      const go = (told: boolean) => {
+        if (!held.delete(go)) return
+        // Freezes the page cannot know yet, or of a page before this one (sign-in), are left out: never "none".
+        if (told && done.start >= 0) addFreezes(body, done.start, at)
         deliver(body).catch(() => {
           // A timing that cannot be sent is dropped.
         })
       }
-      held?.()
-      held = go
+      held.add(go)
       // The browser tells a freeze as its task ends, and a click can be handled inside the freeze (laying the page out
       // to find what was clicked), so the timing goes in the next task. A hidden tab may be closing: its goes now.
-      if (page.freezes && !page.hidden()) timers.set(go, 0)
-      else go()
+      if (page.freezes && !page.hidden()) timers.set(() => go(true), 0)
+      else go(true)
     } catch {
       // Never break the page while timing it.
     }
   }
 
-  /** The open's freezes, each clipped to it. An open carried across sign-in has only those of the page it ended on. */
+  /** The open's freezes, each clipped to it. */
   function addFreezes(body: PageTimingBody, start: number, at: number): void {
     try {
       const freezes = page.freezes?.()
@@ -412,7 +414,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     if (!current) return
     try {
       if (page.hidden()) {
-        held?.()
+        sendHeld(true)
         return leave(current)
       }
       const now = page.now()
@@ -522,7 +524,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     },
     leaving() {
       try {
-        held?.()
+        sendHeld(false)
         const current = open
         if (!current) return
         end()
