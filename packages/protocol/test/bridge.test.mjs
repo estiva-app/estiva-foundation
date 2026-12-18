@@ -724,6 +724,32 @@ test('a write made while an earlier one waits on an offline device is given up o
   for (const span of spans) assert.ok(span >= 25_000 && span <= 45_000, `given up on after ${spans.join(', ')} ms`)
 })
 
+test('a member added and then removed while the first request hangs is not left added once the relay is back', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const landed = []
+  let asks = 0
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    busyRetryDelaysMs: [],
+    writeWaitMs: protocol.RATE_LIMITED_WRITE_WAIT_MS,
+    fetch: async (_url, init) => {
+      if (++asks === 1) {
+        // The connection hangs for three seconds, then drops: the add never landed.
+        await new Promise((resolve) => setTimeout(resolve, 3_000))
+        throw new TypeError('Failed to fetch')
+      }
+      const { id } = JSON.parse(init.body)
+      landed.push(id)
+      return { status: 200, text: async () => JSON.stringify({ accepted: true, event_id: id }), headers: { get: () => null } }
+    },
+  })
+  const add = relay.publish({ ...EVENT, id: 'add', kind: 9000 })
+  // Removed a second later, while the first request still hangs.
+  const remove = new Promise((resolve) => setTimeout(resolve, 1_000)).then(() => relay.publish({ ...EVENT, id: 'remove', kind: 9001 }))
+  await settleBySecond(Promise.all([add, remove]))
+  assert.deepEqual(landed, ['add', 'remove'])
+})
+
 test('the app is told a write waits for a relay that is away, so leaving the page asks first', async (t) => {
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())

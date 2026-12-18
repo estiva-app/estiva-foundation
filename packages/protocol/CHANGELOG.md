@@ -11,9 +11,13 @@ nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — i
 and in a browser the proxy's `502` arrives as no answer at all ("Failed to fetch"): its error page carries no CORS
 headers. On 10 Dec a document made on Leaf's Home in that window failed at once. Now, in an app that
 asked to wait (`writeWaitMs`), a publish that gets no answer, or a busy one after the quiet retries, is sent again after
-2, 4, then 8 s, jittered, for up to `RELAY_AWAY_WRITE_WAIT_MS` (30 s) from when it was made, holding the write lane and telling
-`onWriteWaiting` as the rate-limit wait does. Still away at the end, the caller gets what it got before: the network's
-own error thrown, or the busy answer. Any other failure, and an app that did not ask to wait, is unchanged. New:
+2, 4, then 8 s, jittered, for up to `RELAY_AWAY_WRITE_WAIT_MS` (30 s) from when it was made, holding the write
+lane and telling `onWriteWaiting` as the rate-limit wait does. In such an app a team command (`kind:9000`–`9022`,
+`kind:1852`), which the relay applies as it arrives, holds the lane from its first send, so one sent again never lands
+after a later one. Still away at the end, the caller gets what it got
+before: the network's own error thrown, or the busy answer, so a person whose device is offline hears so after half a
+minute rather than at once. Only the publish waits: an action that reads first can still fail at its read. Any other
+failure, and an app that did not ask to wait, is unchanged. New:
 `gotNoAnswer(error)` (the browsers' "Failed to fetch" / "NetworkError …" / "Load failed", as platform's
 `failureReasonOf` reads `not-reached`).
 

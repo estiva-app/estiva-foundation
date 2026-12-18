@@ -597,15 +597,21 @@ export interface RelayOptions {
    * {@link RATE_LIMITED_WRITE_WAIT_MS}, and says something while it waits
    * ({@link RelayOptions.onWriteWaiting}).
    *
-   * A refusal for the rate limit is given before the relay takes the event, so
-   * sending the same signed event again is the same write, not a second one; a
-   * copy that did land comes back `duplicate:`, which is saved.
+   * The same app waits for a relay that is away, too: a publish that gets no
+   * answer, or a busy one after the quiet retries, is sent again for up to
+   * {@link RELAY_AWAY_WRITE_WAIT_MS} (LFB-17). A person whose device is offline
+   * hears so after that half minute, not at once. Only the publish waits: an
+   * action that reads first can still fail at its read.
+   *
+   * Sending the same signed event again is the same write, not a second one: a
+   * refusal for the rate limit is given before the relay takes the event, and a
+   * copy that did land, its answer lost, comes back `duplicate:`, which is saved.
    */
   writeWaitMs?: number
   /**
-   * Told when a publish starts waiting out the rate limit
-   * ({@link RelayOptions.writeWaitMs}), with the event and a promise that
-   * settles when the wait is over, sent or given up. An app uses it to keep a
+   * Told when a publish starts waiting out the rate limit, or for a relay that
+   * is away ({@link RelayOptions.writeWaitMs}), with the event and a promise
+   * that settles when the wait is over, sent or given up. An app uses it to keep a
    * person from leaving while their change is still on its way. A throw here
    * never reaches the publish.
    */
@@ -650,6 +656,14 @@ const RELAY_AWAY_STEP_MAX_MS = 8_000
  */
 export function gotNoAnswer(error: unknown): boolean {
   return error instanceof Error && error.name === 'TypeError' && /fetch|network|load failed/i.test(error.message)
+}
+
+/**
+ * A command the relay applies to a team as it arrives, whatever time it carries: members and the team itself (NIP-29's
+ * 9000–9022) and what the team lists (`kind:1852`). Two of them swapped leave the team in the wrong state.
+ */
+function isTeamCommand(kind: number): boolean {
+  return kind === 1852 || (kind >= 9000 && kind <= 9022)
 }
 
 /** A publish the relay, or its proxy, answered as busy through the quiet retries ({@link isRelayBusyResponse}). */
@@ -1116,9 +1130,11 @@ export class Relay {
 
   publish(event: SignedEvent): Promise<PublishResult> {
     const lane = this.lane
-    if (!lane) return this.publishNow(event)
+    // A team command holds the lane from its first ask, not from its first failure (LFB-17): one whose request hangs and
+    // is sent again later must not land after a command made meanwhile.
+    if (!lane && !(this.writeWaitMs > 0 && isTeamCommand(event.kind))) return this.publishNow(event)
     const madeAt = Date.now()
-    const run = lane.then(() => this.publishNow(event, madeAt))
+    const run = lane ? lane.then(() => this.publishNow(event, madeAt)) : this.publishNow(event, madeAt)
     this.holdLane(run)
     return run
   }
