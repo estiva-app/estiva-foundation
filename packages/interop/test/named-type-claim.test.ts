@@ -127,6 +127,27 @@ describe('an Artifact is read built in, and opens in the document app', () => {
     assert.equal(found[SIGNAL]?.noun, 'decision')
   })
 
+  it('reads many Artifacts in as many requests as two, each with its own title (PEE-109)', async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const d = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+        return event({ kind: 30852, tags: [['d', d], ['k', 'osnova.artifact'], ['h', TEAM], ['set', 'title', `Page ${i}`]] })
+      })
+    const resolve = async (n: number) => {
+      const files = many(n)
+      const base = relay([leafListing(), ...files])
+      let requests = 0
+      const counted = (async (filters: Record<string, unknown>[]) => {
+        requests += 1
+        return base(filters)
+      }) as typeof base
+      const found = await resolveForeignObjects(files.map((f) => `30852:${AGENT}:${f.tags[0]![1]}`), Object.assign(counted, base))
+      assert.deepEqual(Object.values(found).map((o) => [o?.slots.title?.value, o?.appName]), files.map((_, i) => [`Page ${i}`, 'Leaf']))
+      return requests
+    }
+    assert.equal(await resolve(20), await resolve(2))
+  })
+
   it('reads as an Artifact on a card too, opening in Leaf, beside a signal read in the same card read (CLAUD-7)', async () => {
     const found = await resolveForeignRoots([ARTIFACT, SIGNAL], relay([leafListing(), ...artifact(), signal()]))
     const card = found.find((o) => o.address === ARTIFACT)

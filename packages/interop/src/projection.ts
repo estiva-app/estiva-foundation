@@ -4692,6 +4692,8 @@ export async function resolveForeignObjects(
   /** See {@link ProjectionCache}. Omitting it still reads each app's manifest once per call. */
   cache?: ProjectionCache,
   options: ArchiveReadOptions = {},
+  /** By reference, a converted file's forms, current first, once a first read found them (§6.15); callers leave it out. */
+  formsOf?: ReadonlyMap<string, readonly string[]>,
 ): Promise<Record<string, ForeignObject | null>> {
   const results: Record<string, ForeignObject | null> = {}
   const asked: { reference: string; pointer: AddressPointer }[] = []
@@ -4710,14 +4712,14 @@ export async function resolveForeignObjects(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveManifest(pointer, query, cache, options.namedType)
       if (resolved) manifests.set(key, resolved)
     }),
   )
 
   const plans = asked.flatMap(({ reference, pointer }) => {
     const resolved = manifests.get(manifestKeyOf(pointer))
-    const plan = resolved && planObject(reference, pointer, resolved, 0)
+    const plan = resolved && planObject(reference, pointer, resolved, 0, formsOf?.get(reference))
     return plan ? [{ reference, plan }] : []
   })
   if (plans.length === 0) return results
@@ -4787,19 +4789,23 @@ export async function resolveForeignObjects(
       query,
     ),
   ])
-  // A named-type file that is not a signal is read again as its own type, by the app that claims it (SPEC §6.1).
-  const ownTypes = assembled.filter(({ built }) => built.otherType && built.namedType)
-  const asOwnType = new Map(
-    await Promise.all(
-      ownTypes.map(
-        async ({ reference, built }) =>
-          [reference, await resolveForeignObject(reference, query, lookupPeople, 0, cache, { ...options, namedType: built.namedType })] as const,
-      ),
-    ),
+  // A named-type file that is not a signal is read again as its own type, by the app that claims it (SPEC §6.1): the
+  // files of one type together, as one read per file was ~100 requests on a Desk naming 40 of them (PEE-109).
+  const ownTypes = new Map<string, string[]>()
+  for (const { reference, built } of assembled) {
+    // Already read as a type and not of it: no reading, as the single form answers.
+    if (!built.otherType || !built.namedType || options.namedType) continue
+    ownTypes.set(built.namedType, [...(ownTypes.get(built.namedType) ?? []), reference])
+  }
+  const asOwnType: Record<string, ForeignObject | null> = Object.assign(
+    {},
+    ...(await Promise.all(
+      [...ownTypes].map(([namedType, ofType]) => resolveForeignObjects(ofType, query, lookupPeople, cache, { ...options, namedType }, formsOf)),
+    )),
   )
   for (const { reference, plan, built } of assembled) {
     if (built.otherType) {
-      results[reference] = asOwnType.get(reference) ?? null
+      results[reference] = asOwnType[reference] ?? null
       continue
     }
     if (built.object.unreachable) {
@@ -4821,22 +4827,25 @@ export async function resolveForeignObjects(
     // Opened without its text: what it says was not read, as a list read's (APP-11).
     results[reference] = options.withoutText && plan.opened ? textUnread([object])[0]! : object
   }
-  // A file that changed type is what it is now, by the address of any form it had (§6.15): each one is read again
-  // as its current form, with every form's conversation, as resolveForeignObject reads it. Only a converted file pays.
+  // A file that changed type is what it is now, by the address of any form it had (§6.15): read again as its current
+  // form, with every form's conversation, as resolveForeignObject reads it — all of them in one more batch. One read
+  // per file was ~100 requests on a Desk naming 37 issues made from To-dos, and every other read waited (PEE-109).
   const formChanges = formChangesOf(opened)
   const converted = plans.flatMap(({ reference, plan }) => {
-    const forms = formsOfOpened(plan.address, opened, formChanges)
-    return forms ? [{ reference, forms, relays: plan.pointer.relays ?? [] }] : []
+    const forms = formsOf?.has(reference) ? undefined : formsOfOpened(plan.address, opened, formChanges)
+    if (!forms) return []
+    const [kind, pubkey, ...d] = forms[0].split(':')
+    const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays: plan.pointer.relays ?? [] })
+    return [{ reference, current, forms }]
   })
-  await Promise.all(
-    converted.map(async ({ reference, forms, relays }) => {
-      const [kind, pubkey, ...d] = forms[0].split(':')
-      const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays })
-      const object = await resolveForeignObject(current, query, lookupPeople, 0, cache, options, forms)
-      // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
-      results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
-    }),
-  )
+  if (converted.length === 0) return results
+  const formsOfCurrent = new Map(converted.map(({ current, forms }) => [current, forms]))
+  const objects = await resolveForeignObjects([...formsOfCurrent.keys()], query, lookupPeople, cache, options, formsOfCurrent)
+  for (const { reference, current } of converted) {
+    const object = objects[current] ?? null
+    // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
+    results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
+  }
   return results
 }
 

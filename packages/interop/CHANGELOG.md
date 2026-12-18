@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.146.2 — 2026-12-18
+
+**Converted files, and files of one named type, are read together** (PEE-109). `resolveForeignObjects` read every file
+that changed type (an issue made from a To-do, §6.15), and every `30852` that is not a signal, again on its own, two to
+three requests each: a Desk naming 37 such issues sent about 100 requests, against a relay allowance of 40 per window,
+and every other read waited behind them. Each now costs one more batch for the whole set. What each file resolves to is
+the same.
+
+**Manifest:** nothing a manifest declares changes, nor how a declaration is read.
+
 ## 0.146.1 — 2026-12-18
 
 **Reading many files costs files plus events, not files times events** (EVE-10). The reads that build many files from
