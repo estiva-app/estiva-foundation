@@ -180,6 +180,8 @@ interface Pending {
   id: string
   /** Whether it has met its first deadline without any answer. */
   silent: boolean
+  /** Whether it has been sent to a page loaded after it was asked. */
+  moved: boolean
   /** Whether the network or the tab coming back has already given it a fresh deadline: once, so its wait ends. */
   woken: boolean
 }
@@ -204,6 +206,9 @@ export function deviceSigner({
   let heard = false
   /** Whether a request failed for want of an answer, with nothing heard since: the page is likely dead. */
   let gaveUp = false
+
+  /** Counts the requests that have met silence, so the key check below knows whether one has since it began. */
+  let silences = 0
 
   let saidSilent = false
   /** Tells the app when the first request meets silence, and when none waits in it any more. */
@@ -310,12 +315,18 @@ export function deviceSigner({
         waiting.timer = undefined
         again.push(waiting)
       }
+      waiting.moved = true
       send(waiting)
     }
     void loading.then(() => {
       again.forEach(armIfWaiting)
       setTimeout(() => {
-        if (settling === mine) settling = undefined
+        if (settling !== mine) return
+        settling = undefined
+        // Asked of this page after it loaded, and silent: loaded again for it now, within the deadline it has. A
+        // "Try again" pressed while an older request waited on a dead page would fail with the signer back.
+        const next = canReload()
+        if (next && [...pending.values()].some((entry) => entry.silent && !entry.moved)) reloadPage(next, () => false)
       }, retryMs)
     })
   }
@@ -340,6 +351,7 @@ export function deviceSigner({
       return
     }
     entry.silent = true
+    silences += 1
     tellSilent()
     const reload = settling ? undefined : canReload()
     if (reload) reloadPage(reload, () => true)
@@ -360,7 +372,7 @@ export function deviceSigner({
       // "Try again" after a failure: the page that did not answer then is not asked again.
       const reload = gaveUp && !settling ? canReload() : undefined
       if (reload) reloadPage(reload, () => true)
-      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, woken: false }
+      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, moved: false, woken: false }
       send(entry)
       if (ready) void ready.then(() => armIfWaiting(entry))
       else arm(entry)
@@ -386,14 +398,23 @@ export function deviceSigner({
     },
     asSigner(pubkey) {
       let checked: Promise<void> | undefined
+      let answered = false
+      /** {@link silences} as the check began. */
+      let begun = 0
       const check = () => {
-        checked ??= self.getPublicKey().then((theirs) => {
+        // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
+        if (checked && (answered || begun === silences)) return checked
+        begun = silences
+        const mine = self.getPublicKey().then((theirs) => {
           if (theirs !== pubkey) throw new DeviceSignerSignedOut()
+          answered = true
+          checked = mine
         })
-        checked.catch(() => {
-          checked = undefined
+        checked = mine
+        mine.catch(() => {
+          if (checked === mine) checked = undefined
         })
-        return checked
+        return mine
       }
       return {
         pubkey,

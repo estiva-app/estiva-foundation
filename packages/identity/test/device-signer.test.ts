@@ -268,7 +268,7 @@ describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
           },
         }
         windows.push(contentWindow)
-        page.answer = (r) => say(contentWindow, signedBy(MINE, r))
+        page.answer = (r) => say(contentWindow, r.method === 'get_public_key' ? { id: r.id, result: MINE } : signedBy(MINE, r))
         pages.push(page)
         return {
           src: '',
@@ -494,6 +494,58 @@ describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
     await flush()
     assert.equal(again.is, MINE)
     assert.equal(b.pages[2]?.sent.length, 1)
+  })
+
+  /** Estiva ID down: the first page and the one after it are silent, and a request already waits on the second. */
+  async function waitingOnADeadPage() {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const signer = b.signer.asSigner(MINE)
+    const before = outcome(signer.sign(unsigned as never))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    return { b, signer, before }
+  }
+  /** Estiva ID is back: every page loaded from now on answers. */
+  async function runAnswering(b: ReturnType<typeof browser>, seconds: number) {
+    const dead = b.pages.length
+    const loaded = new Set<unknown>()
+    for (let second = 0; second < seconds; second++) {
+      for (const page of b.pages.slice(dead))
+        if (!loaded.has(page)) {
+          loaded.add(page)
+          page.answers = true
+          page.load()
+          await flush()
+        }
+      await pass(1_000)
+    }
+  }
+
+  for (const asked of [0, 4, 10, 14]) {
+    it(`“Try again” pressed ${asked} s into another request's wait on a dead page is signed within its own 20 s`, async () => {
+      const { b, signer, before } = await waitingOnADeadPage()
+      for (let second = 0; second < asked; second++) await pass(1_000)
+      const pressed = outcome(signer.sign(unsigned as never))
+      await runAnswering(b, 21)
+      assert.equal(pressed.is, MINE)
+      // The older one may fail on its own deadline; what it must never do is take the new one with it.
+      assert.ok(before.is === MINE || before.is === 'DeviceSignerNoAnswer')
+    })
+  }
+
+  it('a request pressed into a wait that stays silent still fails within its own 20 s', async () => {
+    const { b, signer } = await waitingOnADeadPage()
+    await pass(4_000)
+    const pressed = outcome(signer.sign(unsigned as never))
+    for (let second = 0; second < 21; second++) {
+      b.pages.at(-1)?.load()
+      await pass(1_000)
+    }
+    assert.equal(pressed.is, 'DeviceSignerNoAnswer')
   })
 
   it('never loads again a page holding a request that waits on the passkey tap', async () => {
