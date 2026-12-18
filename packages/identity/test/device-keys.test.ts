@@ -34,6 +34,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
   const frames: { src: string; hidden: boolean; removed: boolean }[] = []
   const storage = opts.storage ?? store()
   let signedOut = 0
+  let reportsAtSignOut: string[] = []
   const keys = deviceKeys({
     base: 'https://id.estiva.app/',
     app: 'ship',
@@ -82,6 +83,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
     },
     onSignedOut: () => {
       signedOut += 1
+      reportsAtSignOut = [...reports]
     },
     now: () => 1_000_000,
   })
@@ -95,7 +97,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
     }
     throw new Error(`no ${method} reached the signer`)
   }
-  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, reports, reportNames, viaId, frames, storage, held, tick, signedOut: () => signedOut }
+  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, reports, reportNames, viaId, frames, storage, held, tick, signedOut: () => signedOut, reportsAtSignOut: () => reportsAtSignOut }
 }
 
 /** Runs `work` in a browser that says it is, or is not, online. */
@@ -177,6 +179,33 @@ describe('deviceKeys tells the app why a page could not sign on the device (PEEK
     await whileOnline(false, () => silentSign(s))
     assert.deepEqual(s.reports, [])
     await whileOnline(true, () => answeredSign(s))
+    assert.deepEqual(s.reports, ['device signer did not answer'])
+  })
+
+  it('tells a silence met with no network when the signer answers that you are signed out, before the sign-in goes', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await whileOnline(false, () => silentSign(s))
+    const before = s.sent.length
+    const signing = assert.rejects(s.keys.sign(NOTE, 'tok', ME))
+    await s.tick()
+    const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+    s.deliver({ id: request?.id, error: 'not_signed_in' })
+    await signing
+    assert.equal(s.signedOut(), 1)
+    assert.deepEqual(s.reportsAtSignOut(), ['device signer did not answer'])
+  })
+
+  it('tells a silence again when the signer answers with a refusal', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    await whileOnline(false, () => silentSign(s))
+    const before = s.sent.length
+    const signing = assert.rejects(s.keys.sign(NOTE, 'tok', ME))
+    await s.tick()
+    const request = s.sent.slice(before).reverse().find((r) => r.method === 'sign_event')
+    s.deliver({ id: request?.id, error: 'policy_violation' })
+    await signing
     assert.deepEqual(s.reports, ['device signer did not answer'])
   })
 

@@ -211,7 +211,11 @@ export function deviceSigner({
     const silent = [...pending.values()].some((entry) => entry.silent)
     if (silent === saidSilent) return
     saidSilent = silent
-    onSilent?.(silent)
+    try {
+      onSilent?.(silent)
+    } catch {
+      // What the app draws never stands between a request and its answer.
+    }
   }
 
   /** Settles with `loading`, or after loadMs whatever happens. */

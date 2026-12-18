@@ -28,6 +28,7 @@ import {
 } from './device-signer.js'
 import { deviceFirst, type DeviceFirst, type Nip44Fetch } from './device-first.js'
 import { online } from './page-wake.js'
+import { SignerNoAnswer } from './signer.js'
 import type { KeyValueStore } from './shell.js'
 
 declare const URL: {
@@ -66,7 +67,7 @@ export interface DeviceKeysOptions {
    * a request failed (`DeviceSignerSilent`), or the key does not open on devices and the page signs through Estiva
    * ID (`SigningThroughEstivaId`). Each has its own name, so a reporter that drops repeats keeps both. The error says
    * the reason only, never the key, the content or who. Once per page per reason, but a silence is told again, as the
-   * same error, when the signer next answers: told while the network was away, the first report was lost.
+   * same error, when the signer next answers, a refusal included: told while the network was away, the first was lost.
    */
   onSignerReport?: (report: Error) => void
   /**
@@ -149,7 +150,16 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     if (locked === url) return
     if (url !== null && !isOurs(url)) return
     locked = url
-    for (const listener of listeners) listener()
+    tellListeners()
+  }
+  function tellListeners(): void {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch {
+        // One screen's failure never stands between the others, or a request, and the key.
+      }
+    }
   }
 
   const keyOpensInFrame = () => opensInFrame(options.userAgent())
@@ -184,6 +194,14 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     setLocked(url)
   }
 
+  // Told before the sign-in goes: after it the app has nothing to send a report with.
+  const onSignedOut =
+    options.onSignedOut &&
+    (() => {
+      tellSilenceAgain()
+      options.onSignedOut?.()
+    })
+
   let silent = false
   let made: DeviceSigner | undefined
   function signerHere(): DeviceSigner | undefined {
@@ -195,10 +213,10 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       // Only once every request that met the lock has its answer: another request finishing says nothing about the key.
       onUnlocked: unlockedHere,
       // The signer's own check found the sign-in gone: the app hears it now, not at its next read (8f51dd07).
-      ...(options.onSignedOut ? { onSignedOut: options.onSignedOut } : {}),
+      ...(onSignedOut ? { onSignedOut } : {}),
       onSilent: (now) => {
         silent = now
-        for (const listener of listeners) listener()
+        tellListeners()
       },
     })
     return made
@@ -214,7 +232,7 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       signViaEstivaId: options.signViaEstivaId,
       ...(options.waiting ? { waiting: options.waiting } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
-      ...(options.onSignedOut ? { onSignedOut: options.onSignedOut } : {}),
+      ...(onSignedOut ? { onSignedOut } : {}),
       onNoAnswer: () => {
         if (unanswered) return
         unanswered = named('DeviceSignerSilent', 'device signer did not answer')
@@ -249,18 +267,25 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     }
   }
 
-  const answered = <T>(answer: Promise<T>): Promise<T> =>
-    answer.then((result) => {
+  /** The signer answered, if only to refuse: a silence before it is told again, now that the report can go out. */
+  function tellSilenceAgain(): void {
+    if (!unanswered || toldAgain) return
+    toldAgain = true
+    report(unanswered)
+  }
+
+  const answered = <T>(answer: Promise<T>): Promise<T> => {
+    answer.then(tellSilenceAgain, (error: unknown) => {
+      if (!(error instanceof SignerNoAnswer)) tellSilenceAgain()
+    })
+    return answer.then((result) => {
       noteAnswered()
-      if (unanswered && !toldAgain && !keys().viaEstivaId) {
-        toldAgain = true
-        report(unanswered)
-      }
       // An answer the key gave proves it open, even if the signer has not yet retried a held request (a frame
       // that missed the tap's word does so at its next check): the card goes now. A refusal proves nothing.
       if (!keys().viaEstivaId) unlockedHere()
       return result
     })
+  }
 
   return {
     sign: (unsigned, token, expectedPubkey) => answered(keys().sign(unsigned, token, expectedPubkey)),

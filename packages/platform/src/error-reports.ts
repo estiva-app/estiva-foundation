@@ -402,6 +402,8 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
     options.fetch ?? ((url, init) => (globalThis as unknown as { fetch: FetchLike }).fetch(url, init))
   const maxHandledPerTab = options.maxHandledPerTab ?? 10
   const seen = new Set<string>()
+  /** Crashes whose report did not go out, once each: told again they are sent, but a crash loop offline is not. */
+  const unsent = new Set<string>()
   const handled = new Set<string>()
   const trail: Array<ReportStep & { at: number }> = []
   const sent: ErrorReportBody[] = []
@@ -497,7 +499,11 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
         trail: [...trail],
       }
       deliver(body, kind, seen).catch(() => {
-        // A report that cannot be sent is dropped: reporting must never break the page.
+        // A report that cannot be sent is dropped: reporting must never break the page. Nobody has read it, so the
+        // same error told again later is sent.
+        if (unsent.has(kind)) return
+        unsent.add(kind)
+        seen.delete(kind)
       })
     } catch {
       // Same: never break the page while reporting it broke.
