@@ -784,3 +784,144 @@ test('an app that keeps no tally sends none of it, whatever requests it makes', 
   const body = h.bodies()[0] as Record<string, unknown>
   for (const k of [...SPENT, 'idAsks', 'relayAsks', 'kept']) assert.equal(k in body, false, k)
 })
+
+// The page's freezes (record a-page-open-timing-also-carries-its-longest-freeze).
+
+/** What a body says of freezes. */
+const freezesIn = (body: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(body ?? {}).filter(([key]) => /freeze|frozen/i.test(key)))
+
+/** The harness's page, reporting `told` as its freezes; a test adds to the list as the browser would. */
+function freezing(told: { start: number; ms: number }[], start: Parameters<typeof harness>[1] = {}) {
+  const h = harness({}, start)
+  ;(h.options.page as { freezes?: () => unknown }).freezes = () => told
+  return h
+}
+
+test('an open sends its longest freeze, when that began from the open’s start, and all of them together, each clipped to the open', async () => {
+  const told = [
+    { start: 900, ms: 300.4 }, // 200 ms of it before the click at 1100
+    { start: 1500, ms: 2200.7 },
+    { start: 4900, ms: 500 }, // 400 ms of it after ready at 5000
+    { start: 6000, ms: 9000 }, // after the open
+  ]
+  const h = freezing(told, { now: 1100 })
+  h.timer.opened()
+  h.placeholders(2)
+  h.advance(3900)
+  h.placeholders(0) // at 5000
+  h.advance(1000)
+  await flush()
+  assert.equal(h.bodies()[0]?.waitMs, 3900)
+  assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 2200, longestFreezeAtMs: 400, frozenMs: 2401 })
+})
+
+test('an open with no freeze says so with zeros, and a browser that does not report them sends none of the three', async () => {
+  for (const [h, said] of [
+    [freezing([]), { longestFreezeMs: 0, frozenMs: 0 }],
+    [harness(), {}],
+  ] as const) {
+    h.timer.loaded()
+    h.placeholders(1)
+    h.advance(500)
+    h.placeholders(0)
+    h.advance(1000)
+    await flush()
+    assert.deepEqual(freezesIn(h.bodies()[0]), said)
+  }
+})
+
+test('an open the person leaves by clicking during a freeze carries it, though the browser tells it only as the click ends', async () => {
+  const told: { start: number; ms: number }[] = []
+  const h = freezing(told)
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(4000)
+  h.timer.opened()
+  told.push({ start: 500, ms: 4300 }) // the click was handled at 4000, inside it
+  h.advance(0)
+  await flush()
+  assert.equal(h.bodies()[0]?.ready, 'left')
+  assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 3500, longestFreezeAtMs: 500, frozenMs: 3500 })
+})
+
+test('an open left by a click still goes, once, when the page then is hidden or leaves for sign-in before the click is over, and one leaving says nothing of freezes it cannot know yet', async () => {
+  for (const [away, said] of [
+    ['hide', { longestFreezeMs: 700, longestFreezeAtMs: 500, frozenMs: 700 }],
+    ['leaving', {}],
+  ] as const) {
+    const h = freezing([{ start: 500, ms: 700 }])
+    h.timer.loaded()
+    h.placeholders(1)
+    h.advance(2000)
+    h.timer.opened()
+    if (away === 'leaving') h.timer.leaving()
+    else h.hide()
+    await flush()
+    h.advance(5000)
+    await flush()
+    const loads = h.bodies().filter((body) => body.how === 'new-tab')
+    assert.deepEqual(loads.map((body) => body.ready), ['left'], away)
+    assert.deepEqual(freezesIn(loads[0]), said, away)
+  }
+})
+
+test('a second move in the same click does not send the first open before its freeze is told', async () => {
+  const told: { start: number; ms: number }[] = []
+  const h = freezing(told)
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(4000)
+  h.timer.opened()
+  h.timer.opened()
+  told.push({ start: 500, ms: 4300 })
+  h.advance(0)
+  await flush()
+  assert.equal(h.bodies().find((body) => body.how === 'new-tab')?.longestFreezeMs, 3500)
+})
+
+test('an open carried across the sign-in pass says nothing of freezes: those of the page it began on are not known', async () => {
+  const h = freezing([{ start: 100, ms: 300 }], { carried: { how: 'new-tab', start: -3000 } })
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(500)
+  h.placeholders(0)
+  h.advance(1000)
+  await flush()
+  assert.equal(h.bodies()[0]?.waitMs, 3500)
+  assert.deepEqual(freezesIn(h.bodies()[0]), {})
+})
+
+test('a tab hidden while loading sends its open at once, with the freezes reported so far', async () => {
+  const h = freezing([{ start: 200, ms: 700 }])
+  h.timer.loaded()
+  h.placeholders(1)
+  h.advance(1000)
+  h.hide()
+  await flush()
+  assert.deepEqual(freezesIn(h.bodies()[0]), { longestFreezeMs: 700, longestFreezeAtMs: 200, frozenMs: 700 })
+})
+
+test('a real tab knows its freezes from before the timer started and one that ended just now, and has none to tell in a browser that does not report them', () => {
+  const windowWith = (supported: string[]) => {
+    let waiting: { startTime: number; duration: number }[] = []
+    class Observer {
+      static supportedEntryTypes = supported
+      observe({ type, buffered }: { type: string; buffered: boolean }) {
+        if (type === 'longtask' && buffered) waiting = [{ startTime: 400, duration: 2000 }]
+      }
+      takeRecords() {
+        return waiting.splice(0)
+      }
+    }
+    const win = { performance: { now: () => 5000 }, PerformanceObserver: Observer } as unknown as TimedWindow
+    const page = browserPage(win) as { freezes?: () => unknown }
+    return { page, end: (startTime: number, duration: number) => waiting.push({ startTime, duration }) }
+  }
+  const chromium = windowWith(['navigation', 'longtask'])
+  chromium.end(3000, 1500)
+  const both = [{ start: 400, ms: 2000 }, { start: 3000, ms: 1500 }]
+  assert.deepEqual(chromium.page.freezes?.(), both)
+  assert.deepEqual(chromium.page.freezes?.(), both, 'still there for the next open')
+  assert.equal(windowWith(['navigation']).page.freezes, undefined)
+})

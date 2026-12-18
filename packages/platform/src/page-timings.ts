@@ -85,6 +85,21 @@ export interface PageTimingBody {
   slowestRelayLane?: RelayLane
   slowestRelayBeforeLive?: boolean
   slowestRelayKinds?: number[]
+  /**
+   * How long the page could not respond inside the open: the longest stretch, when it began (from the open's start,
+   * left out when there was none), and all of them together. All three are left out where the browser does not report
+   * them or the page could not know (an open carried across sign-in), so a missing number never reads as no freeze.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-open-timing-also-carries-its-longest-freeze.md
+   */
+  longestFreezeMs?: number
+  longestFreezeAtMs?: number
+  frozenMs?: number
+}
+
+/** A stretch in which the page could not respond, on the page's own clock. */
+export interface Freeze {
+  start: number
+  ms: number
 }
 
 /** The steps of a page load, each on the page's own clock (`now()`); a step not reached is left out. */
@@ -125,6 +140,8 @@ export interface TimedPage {
   watch(onChange: () => void): () => void
   /** How this page load started. */
   loadHow(): 'new-tab' | 'reload'
+  /** The stretches this page could not respond in lately, an open's length back at least; nothing where the browser does not report them. */
+  freezes?(): readonly Freeze[] | undefined
   /** Keeps an open for the tab's next page, which comes back from Estiva ID's sign-in. */
   carry?(open: CarriedOpen): void
   /** The open the tab's previous page carried here, once: nothing if none, or if it is too old to be the same wait. */
@@ -252,6 +269,11 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
   const tally = options.tally ? installOpenTally(() => page.now()) : undefined
   /** When this page's code called `loaded()`: the end of the code step. */
   let codeAt: number | undefined
+  /** The timings waiting for the task they ended in to be over (see `finish`). */
+  const held = new Set<(told: boolean) => void>()
+  const sendHeld = (told: boolean) => {
+    for (const go of [...held]) go(told)
+  }
 
   function end(): void {
     tally?.drop()
@@ -328,11 +350,44 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         }
       }
       if (kept !== undefined) body.kept = kept
-      deliver(body).catch(() => {
-        // A timing that cannot be sent is dropped.
-      })
+      const go = (told: boolean) => {
+        if (!held.delete(go)) return
+        // Freezes the page cannot know yet, or of a page before this one (sign-in), are left out: never "none".
+        if (told && done.start >= 0) addFreezes(body, done.start, at)
+        deliver(body).catch(() => {
+          // A timing that cannot be sent is dropped.
+        })
+      }
+      held.add(go)
+      // The browser tells a freeze as its task ends, and a click can be handled inside the freeze (laying the page out
+      // to find what was clicked), so the timing goes in the next task. A hidden tab may be closing: its goes now.
+      if (page.freezes && !page.hidden()) timers.set(() => go(true), 0)
+      else go(true)
     } catch {
       // Never break the page while timing it.
+    }
+  }
+
+  /** The open's freezes, each clipped to it. */
+  function addFreezes(body: PageTimingBody, start: number, at: number): void {
+    try {
+      const freezes = page.freezes?.()
+      if (!freezes) return
+      let longest = { start: 0, ms: 0 }
+      let all = 0
+      for (const freeze of freezes) {
+        const from = Math.max(freeze.start, start)
+        const ms = Math.min(freeze.start + freeze.ms, at) - from
+        if (!(ms > 0)) continue
+        all += ms
+        if (ms > longest.ms) longest = { start: from, ms }
+      }
+      // Rounded down, so no part is ever longer than the whole.
+      body.longestFreezeMs = Math.floor(longest.ms)
+      if (body.longestFreezeMs > 0) body.longestFreezeAtMs = Math.floor(longest.start - start)
+      body.frozenMs = Math.min(Math.floor(all), body.waitMs)
+    } catch {
+      // Freezes the page could not read are left out; the wait still goes.
     }
   }
 
@@ -358,7 +413,10 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     const current = open
     if (!current) return
     try {
-      if (page.hidden()) return leave(current)
+      if (page.hidden()) {
+        sendHeld(true)
+        return leave(current)
+      }
       const now = page.now()
       current.screen = listed(options.screen())
       if (!current.settled) {
@@ -466,6 +524,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     },
     leaving() {
       try {
+        sendHeld(false)
         const current = open
         if (!current) return
         end()
@@ -505,11 +564,61 @@ export interface TimedWindow {
     ): void
     disconnect(): void
   }
+  /** Chromium reports long tasks with it; a browser that does not leaves the freezes out. */
+  PerformanceObserver?: {
+    new (callback: (list: { getEntries(): ArrayLike<LongTask> }) => void): {
+      observe(options: { type: string; buffered: boolean }): void
+      takeRecords(): ArrayLike<LongTask>
+    }
+    readonly supportedEntryTypes?: readonly string[]
+  }
+}
+
+interface LongTask {
+  startTime: number
+  duration: number
+}
+
+/**
+ * Not long animation frames: those are told only once drawn, which a person leaving a frozen page can keep from happening
+ * for as long as the next page takes. A long task is told as it ends.
+ */
+const LONG_TASK = 'longtask'
+/** Longer than any open runs (a minute, then it gives up): an older freeze belongs to no open still to be sent. */
+const FREEZE_KEPT_MS = 2 * 60_000
+
+/** Keeps the page's freezes, those before this call included; nothing where the browser does not report them. */
+function watchFreezes(win: TimedWindow): TimedPage['freezes'] {
+  try {
+    const Observer = win.PerformanceObserver
+    if (!Observer?.supportedEntryTypes?.includes(LONG_TASK)) return undefined
+    let kept: Freeze[] = []
+    const add = (entries: ArrayLike<LongTask>) => {
+      const since = win.performance.now() - FREEZE_KEPT_MS
+      kept = kept.filter((freeze) => freeze.start + freeze.ms > since)
+      for (let i = 0; i < entries.length; i++) {
+        const { startTime: start, duration: ms } = entries[i] as LongTask
+        kept.push({ start, ms })
+      }
+    }
+    const observer = new Observer((list) => add(list.getEntries()))
+    observer.observe({ type: LONG_TASK, buffered: true })
+    return () => {
+      // Reported, but not handed over yet.
+      add(observer.takeRecords())
+      return kept
+    }
+  } catch {
+    // Never break the page while timing it.
+    return undefined
+  }
 }
 
 /** A real tab: placeholders outside `aside` and `nav`, every change to the document, and whether it is seen. */
 export function browserPage(win: TimedWindow): TimedPage {
+  const freezes = watchFreezes(win)
   return {
+    ...(freezes ? { freezes } : {}),
     now: () => win.performance.now(),
     hidden: () => win.document.hidden,
     placeholders() {
