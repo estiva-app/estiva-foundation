@@ -31,7 +31,7 @@
  * out, not returned as an unreachable entry: the count is the disclosure
  * (§6.14, §3.2).
  */
-import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, referenceToPointer, type LiveRelay, type SignedEvent } from '@estiva-app/protocol'
+import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, fileIdOf, referenceToPointer, type LiveRelay, type SignedEvent } from '@estiva-app/protocol'
 import {
   editTargetOf,
   groupThreads,
@@ -143,8 +143,10 @@ export async function listedConversationsOf(
     const byParent = carrying(comments, 'a', conversation.address)
     const byOlder = byParent.filter((e) => conversation.olderKinds.includes(e.kind))
     conversation.commentsCut = [byA, byO, byOlder].some((answer) => answer.length >= RELAY_PAGE_CEILING)
-    // A comment's thread is about the file its `A`, its `a` or its `O` names (`isAbout`), so no other can belong.
-    conversation.events = eachOnce([...byA, ...byO, ...byParent])
+    // A comment's thread is about the file its `A`, its `a` or its `O` names (`isAbout`), so no other can belong. The
+    // `O` by the address's own id, as `isAbout` reads it: an entry's `file` is what its list says, and may differ.
+    const ownId = fileIdOf(conversation.address)
+    conversation.events = eachOnce([...byA, ...(ownId === undefined ? [] : carrying(comments, 'O', ownId)), ...byParent])
       .filter((e) => belongsAsComment(e, conversation))
       .sort((x, y) => place.get(x)! - place.get(y)!)
   }
