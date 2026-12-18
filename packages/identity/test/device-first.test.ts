@@ -140,12 +140,13 @@ describe('signing and decrypting on the device first', () => {
     assert.equal(m.id(), 0)
   })
 
-  it('signs through Estiva ID, as the token’s person, when the app names no sign-in to compare with', async () => {
+  it('signs nowhere a request whose app has signed out meanwhile: not on the device, not through Estiva ID (PEEKS-26)', async () => {
     const f = fake(signedBy(OTHER))
     const m = make(f)
-    await m.first.sign({ ...unsigned, pubkey: '' }, 'tok')
-    assert.equal(m.id(), 1)
+    const signing = await m.first.sign({ ...unsigned, pubkey: '' }, 'tok').catch((e: unknown) => e)
+    assert.equal(m.id(), 0)
     assert.equal(f.sent.length, 0)
+    assert.ok(signedOutOfEstivaId(signing))
   })
 
   it('does not decrypt for another person’s key when the account was switched in another tab', async () => {
@@ -171,6 +172,39 @@ describe('signing and decrypting on the device first', () => {
     mock.timers.tick(30_000)
     await refused
     assert.deepEqual(m.h.asked, [])
+    mock.timers.reset()
+  })
+
+  it('never signs or decrypts through Estiva ID when the signer on this address is silent from the first request (PEEKS-26), and says so', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    // A laptop waking: the signer's page loaded before the network was back and answers nothing.
+    let silent = true
+    const f = fake((r) => (silent ? undefined : { id: r.id, result: r.method === 'get_public_key' ? MINE : 'plain' }))
+    let reports = 0
+    const h = http()
+    let signedViaId = 0
+    const first = deviceFirst({
+      base: 'https://id.example',
+      pubkey: () => MINE,
+      signer: f.signer,
+      signViaEstivaId: async (u: typeof unsigned) => {
+        signedViaId++
+        return { ...u, id: 'x'.repeat(64), sig: 'y'.repeat(128) } as never
+      },
+      fetch: h.fetch as never,
+      onNoAnswer: () => reports++,
+    } as never)
+    const signing = assert.rejects(first.sign(unsigned, 'tok', MINE), { name: 'SignerNoAnswer' })
+    await new Promise((resolve) => setImmediate(resolve))
+    mock.timers.tick(5_000)
+    await signing
+    // The page did not move to Estiva ID: the next request goes to the device, which now answers.
+    silent = false
+    assert.equal(await first.decrypt('ct', 'tok'), 'plain')
+    assert.equal(signedViaId, 0)
+    assert.deepEqual(h.asked, [])
+    assert.equal(first.viaEstivaId, false)
+    assert.equal(reports, 1)
     mock.timers.reset()
   })
 

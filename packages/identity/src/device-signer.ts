@@ -21,16 +21,17 @@
  * - **`not_signed_in`**, or a pubkey other than the app's own sign-in: the
  *   person signed out of Estiva ID. {@link DeviceSignerSignedOut}.
  *
- * No answer at all within {@link DEVICE_ANSWER_MS} means the signer is not
- * there for this app (a preview or local address is no registered app, or
- * Estiva ID could not be reached at the frame's first load):
- * {@link DeviceSignerNoAnswer}, on which the app keeps asking Estiva ID.
+ * No answer at all means the signer cannot be reached for now, never that it
+ * is not there (SPEC §4.3): its page is loaded again and the request sent
+ * again, and then it fails as {@link DeviceSignerNoAnswer}. An app asks only on
+ * an address it knows the signer answers on (a preview or local address is not).
  *
  * Like the rest of this package it names no ambient global: the frame and its
  * messages come in through a {@link DeviceSignerTransport}, and
  * {@link frameTransport} is the browser's.
  */
 import type { Signer, SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
+import { pageWake } from './page-wake.js'
 
 declare const setTimeout: (run: () => void, ms: number) => unknown
 declare const clearTimeout: (handle: unknown) => void
@@ -44,6 +45,11 @@ export const DEVICE_ANSWER_MS = 5_000
 export const DEVICE_STALL_MS = 30_000
 /** How long the signer's page may take to load before requests start their deadline anyway. */
 export const DEVICE_LOAD_MS = 20_000
+/**
+ * How long a request may take once the signer's page was loaded again, before it fails (PEEKS-26): long enough for
+ * the page's own sign-in check on a slow connection.
+ */
+export const DEVICE_RETRY_MS = 15_000
 
 export interface DeviceSignerRequest {
   id: string
@@ -69,6 +75,12 @@ export interface DeviceSignerTransport {
   ready?: Promise<void>
   /** Every reply the signer sends; returns a function that stops listening. */
   listen(onReply: (reply: DeviceSignerReply) => void): () => void
+  /**
+   * Loads the signer's page again, for a page that went silent (it loaded while the network was down, or froze).
+   * Requests sent after this wait for the new page; one not yet delivered is dropped, as the caller sends it again.
+   * Settles once the new page has loaded. Absent: the signer cannot be reloaded, and silence is final.
+   */
+  reload?(): Promise<void>
   close(): void
 }
 
@@ -99,10 +111,13 @@ export class DeviceSignerNotOnDevice extends Error {
   }
 }
 
-/** The signer did not answer at all: keep asking Estiva ID. */
+/**
+ * The signer did not answer, even after its page was loaded again: it is unreachable for now (PEEKS-26). On an
+ * address the signer answers for, this is never a reason to ask Estiva ID instead (SPEC §4.3).
+ */
 export class DeviceSignerNoAnswer extends Error {
   constructor() {
-    super(`The signer on this device did not answer within ${DEVICE_ANSWER_MS / 1000} s`)
+    super('The signer on this device did not answer')
     this.name = 'DeviceSignerNoAnswer'
   }
 }
@@ -130,6 +145,9 @@ export interface DeviceSignerOptions {
   answerMs?: number
   stallMs?: number
   loadMs?: number
+  retryMs?: number
+  /** Calls back when the tab is shown again or the network is back; returns how to stop. The page's own by default. */
+  onWake?: (wake: () => void) => () => void
 }
 
 export interface DeviceSigner {
@@ -151,6 +169,14 @@ interface Pending {
   resolve: (result: string) => void
   reject: (error: Error) => void
   timer: unknown
+  method: string
+  params: string[]
+  /** The id it was last sent under. */
+  id: string
+  /** Whether it has met its first deadline without any answer. */
+  silent: boolean
+  /** Whether the network or the tab coming back has already given it a fresh deadline: once, so its wait ends. */
+  woken: boolean
 }
 
 export function deviceSigner({
@@ -161,6 +187,8 @@ export function deviceSigner({
   answerMs = DEVICE_ANSWER_MS,
   stallMs = DEVICE_STALL_MS,
   loadMs = DEVICE_LOAD_MS,
+  retryMs = DEVICE_RETRY_MS,
+  onWake = pageWake,
 }: DeviceSignerOptions): DeviceSigner {
   const pending = new Map<string, Pending>()
   /** Requests answered "locked" and not yet answered for good. */
@@ -168,20 +196,24 @@ export function deviceSigner({
   let next = 0
   /** Whether the signer has answered anything on this page. */
   let heard = false
+  /** Whether a request failed for want of an answer, with nothing heard since: the page is likely dead. */
+  let gaveUp = false
 
-  // The deadline starts once the page can be asked, or after loadMs whatever happens.
-  const ready = transport.ready
-    ? new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, loadMs)
-        transport.ready?.then(
-          () => {
-            clearTimeout(timer)
-            resolve()
-          },
-          () => {},
-        )
-      })
-    : undefined
+  /** Settles with `loading`, or after loadMs whatever happens. */
+  const loadedOrLate = (loading: Promise<void>): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, loadMs)
+      loading.then(
+        () => {
+          clearTimeout(timer)
+          resolve()
+        },
+        () => {},
+      )
+    })
+
+  // The deadline starts once the page can be asked.
+  const ready = transport.ready ? loadedOrLate(transport.ready) : undefined
 
   const settled = (id: string) => {
     if (locked.delete(id) && locked.size === 0) onUnlocked?.()
@@ -193,9 +225,11 @@ export function deviceSigner({
       if (reply.error === 'not_signed_in') onSignedOut?.()
       return
     }
+    // A late answer, to a request that already failed, still says the page is alive.
+    heard = true
+    gaveUp = false
     const waiting = pending.get(reply.id)
     if (!waiting) return
-    heard = true
     clearTimeout(waiting.timer)
     if (reply.result === 'auth_url' && typeof reply.error === 'string') {
       // NIP-46: the same id is answered again once the key opens; no deadline meanwhile.
@@ -216,27 +250,96 @@ export function deviceSigner({
     else waiting.reject(new DeviceSignerRefused('bad_reply', 'The signer answered without a result'))
   })
 
-  function ask(method: string, params: string[] = []): Promise<string> {
+  const arm = (entry: Pending) => {
+    entry.timer = setTimeout(() => wentSilent(entry), entry.silent ? retryMs : heard ? stallMs : answerMs)
+  }
+
+  /** Starts the deadline of a request that still waits without one. */
+  const armIfWaiting = (entry: Pending) => {
+    if (pending.get(entry.id) === entry && !locked.has(entry.id) && entry.timer === undefined) arm(entry)
+  }
+
+  const send = (entry: Pending) => {
     next += 1
-    const id = `${method}-${next}`
-    return new Promise<string>((resolve, reject) => {
-      const entry: Pending = { resolve, reject, timer: undefined }
-      const start = () => {
-        if (pending.get(id) !== entry || locked.has(id) || entry.timer !== undefined) return
-        entry.timer = setTimeout(
-          () => {
-            pending.delete(id)
-            // A signer that went quiet (its page froze or reloaded): the next request waits 5 s again, not 30.
-            heard = false
-            reject(new DeviceSignerNoAnswer())
-          },
-          heard ? stallMs : answerMs,
-        )
+    entry.id = `${entry.method}-${next}`
+    pending.set(entry.id, entry)
+    transport.send({ id: entry.id, method: entry.method, params: entry.params })
+  }
+
+  /** The latest reload that has not had its time yet: a page just loaded is not loaded again under its own check. */
+  let settling: object | undefined
+
+  /**
+   * Loads the signer's page again and sends every waiting request to it. Each goes under a new id, so a late answer
+   * to the old one finds nothing waiting. Those `fresh` names get a new deadline, from the page's load; the others keep
+   * theirs, so requests that keep coming cannot put off the failure of the ones before them.
+   */
+  function reloadPage(reload: () => Promise<void>, fresh: (entry: Pending) => boolean): void {
+    const mine = {}
+    settling = mine
+    heard = false
+    gaveUp = false
+    const loading = loadedOrLate(reload())
+    const again: Pending[] = []
+    for (const [id, waiting] of [...pending]) {
+      pending.delete(id)
+      if (waiting.silent && (fresh(waiting) || waiting.timer === undefined)) {
+        clearTimeout(waiting.timer)
+        waiting.timer = undefined
+        again.push(waiting)
       }
-      pending.set(id, entry)
-      transport.send({ id, method, params })
-      if (ready) void ready.then(start)
-      else start()
+      send(waiting)
+    }
+    void loading.then(() => {
+      again.forEach(armIfWaiting)
+      setTimeout(() => {
+        if (settling === mine) settling = undefined
+      }, retryMs)
+    })
+  }
+
+  /** The reload to use now; none when the transport has none, or a request waits on the passkey tap (it would lose it). */
+  const canReload = (): (() => Promise<void>) | undefined =>
+    transport.reload && locked.size === 0 ? () => (transport.reload as () => Promise<void>)() : undefined
+
+  /**
+   * A request met its deadline with no answer at all (PEEKS-26). A laptop waking loads the signer's page before its
+   * network is back, and that page then never answers: it is loaded again, once, before the request fails.
+   */
+  function wentSilent(entry: Pending): void {
+    if (pending.get(entry.id) !== entry) return
+    if (entry.silent || !transport.reload) {
+      pending.delete(entry.id)
+      gaveUp = true
+      // The next new request waits 5 s again, not 30.
+      heard = false
+      entry.reject(new DeviceSignerNoAnswer())
+      return
+    }
+    entry.silent = true
+    const reload = settling ? undefined : canReload()
+    if (reload) reloadPage(reload, () => true)
+    else arm(entry)
+  }
+
+  // The network back, or the tab: a request that has met silence is asked afresh now, not at its next deadline. With
+  // none waiting the page stays: only a page that has answered this app tells it unasked that the sign-in ended.
+  const stopWaking = onWake(() => {
+    const reload = canReload()
+    if (!reload || ![...pending.values()].some((entry) => entry.silent)) return
+    reloadPage(reload, (entry) => !entry.woken)
+    for (const entry of pending.values()) if (entry.silent) entry.woken = true
+  })
+
+  function ask(method: string, params: string[] = []): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      // "Try again" after a failure: the page that did not answer then is not asked again.
+      const reload = gaveUp && !settling ? canReload() : undefined
+      if (reload) reloadPage(reload, () => true)
+      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, woken: false }
+      send(entry)
+      if (ready) void ready.then(() => armIfWaiting(entry))
+      else arm(entry)
     })
   }
 
@@ -282,6 +385,7 @@ export function deviceSigner({
     },
     close() {
       stop()
+      stopWaking()
       for (const [, waiting] of pending) {
         clearTimeout(waiting.timer)
         waiting.reject(new DeviceSignerNoAnswer())
@@ -328,21 +432,28 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
   let end = base.length
   while (end > 0 && base[end - 1] === '/') end--
   const origin = base.slice(0, end)
-  const frame = host.createFrame()
-  frame.hidden = true
-  frame.src = `${origin}/signer`
   const queue: DeviceSignerRequest[] = []
   let loaded = false
-  let markReady = () => {}
-  const ready = new Promise<void>((resolve) => {
-    markReady = resolve
-  })
-  frame.addEventListener('load', () => {
-    loaded = true
-    markReady()
-    for (const request of queue.splice(0)) frame.contentWindow?.postMessage(request, origin)
-  })
-  host.appendFrame(frame)
+  let frame: FrameLike
+
+  /** A new frame each time: pointing the old one at its address again would add a step to the app's Back button. */
+  function load(): Promise<void> {
+    loaded = false
+    const mine = host.createFrame()
+    frame = mine
+    mine.hidden = true
+    mine.src = `${origin}/signer`
+    return new Promise<void>((resolve) => {
+      mine.addEventListener('load', () => {
+        if (frame !== mine) return
+        loaded = true
+        resolve()
+        for (const request of queue.splice(0)) mine.contentWindow?.postMessage(request, origin)
+      })
+      host.appendFrame(mine)
+    })
+  }
+  const ready = load()
 
   const listeners = new Set<(reply: DeviceSignerReply) => void>()
   const stop = host.addMessageListener((event) => {
@@ -362,6 +473,11 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
     listen(onReply) {
       listeners.add(onReply)
       return () => listeners.delete(onReply)
+    },
+    reload() {
+      queue.length = 0
+      frame.remove()
+      return load()
     },
     close() {
       stop()

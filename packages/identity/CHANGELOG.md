@@ -1,5 +1,11 @@
 # @estiva-app/identity
 
+## 0.12.0 — 2026-12-18
+
+- `deviceFirst` and `deviceKeys`: a signer that stays silent on an address it answers for fails the request with `SignerNoAnswer`, which the app shows as a failed load, and the page keeps asking the device (PEEKS-26; SPEC §4.3: silence is unreachable, never absent). Estiva ID's `/sign` and `/nip44/*` are asked only on an address the app's own list says the signer does not answer (a preview, a local build) and on `not_on_device`. A request that names no person, on a page whose sign-in has ended meanwhile, is refused as signed out (`SignedOutOfEstivaId`) where the signer answers.
+- `deviceSigner` and `frameTransport`: a request with no answer after 5 s (30 s if the signer has answered on this page) loads the signer's page again, in a new frame, and is sent again under a new id; it fails if the new page is silent too, 15 s after it loaded (`DEVICE_RETRY_MS`). The network or the tab coming back while a request has met silence, and the first request after a failure, ask a new page at once. A page holding a request that waits on the passkey tap is never loaded again. `DeviceSignerTransport.reload` is optional; without it silence is final at the first deadline, as before.
+- `deviceKeys`: `onSignerReport(error)`, once per page per reason, for the app's error reports: `device signer did not answer`, or `signing through Estiva ID: key not on devices`. The reason only, never the key, the content or who. `deviceFirst` gains `onNoAnswer` for the same.
+
 ## 0.11.0 — 2026-12-17
 
 - `deviceSigner` and `deviceKeys`: `onSignedOut` is also called when the signer says **unasked** that the person is no longer signed in to Estiva ID on this browser — `{ error: "not_signed_in" }` with no id, sent when the signer's own check (the tab back in view, coming online, every few minutes) finds the sign-in gone (SPEC §4.3; 8f51dd07). An app with nothing to ask the signer, Leaf back in view, now shows its sign-in screen at once instead of at its next read. `frameTransport` passes a message without an id from the frame; any other such message is ignored. `onSignedOut` may be called more than once, and beside requests refused the same way: keep it idempotent.

@@ -61,6 +61,12 @@ export interface DeviceKeysOptions {
    */
   onLost?: (lost: Error) => void
   /**
+   * Why this page could not sign on the device, for the app's error reports (PEEKS-26): the signer stayed silent and
+   * a request failed, or the key does not open on devices and the page signs through Estiva ID. Once per page per
+   * reason; the error says the reason only, never the key, the content or who.
+   */
+  onSignerReport?: (report: Error) => void
+  /**
    * The signer says the person is not signed in to Estiva ID on this browser
    * (or holds another person's key): end the app's own sign-in now, without
    * renewing its token, and show its sign-in screen (SPEC §4.3, §4.4).
@@ -196,7 +202,23 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       ...(options.waiting ? { waiting: options.waiting } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.onSignedOut ? { onSignedOut: options.onSignedOut } : {}),
+      onNoAnswer: () => report('device signer did not answer'),
+      onFallback: (why) => {
+        // A page the signer does not answer on (a preview, a local build) is meant to: nothing to report.
+        if (why === 'not_on_device') report('signing through Estiva ID: key not on devices')
+      },
     }))
+
+  const reported = new Set<string>()
+  function report(reason: string): void {
+    if (reported.has(reason) || !options.onSignerReport) return
+    reported.add(reason)
+    try {
+      options.onSignerReport(new Error(reason))
+    } catch {
+      // Reporting never stands between the person and the page.
+    }
+  }
 
   /** A note in the app's own storage that the key answered here: a lock after it, with no sign-out since, means Safari lost it. */
   function noteAnswered(): void {
