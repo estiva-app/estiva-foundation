@@ -381,6 +381,40 @@ describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
     assert.equal(signing.is, MINE)
   })
 
+  it('still fails a request whose network keeps dropping and coming back', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const signing = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    for (let second = 0; second < 36; second += 4) {
+      b.pages.at(-1)?.load()
+      await flush()
+      await pass(4_000)
+      b.wake()
+    }
+    assert.equal(signing.is, 'DeviceSignerNoAnswer')
+  })
+
+  it('keeps the page that can say the sign-in ended when the tab comes back after a failure', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const failed = outcome(b.signer.signEvent(unsigned))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    await pass(15_000)
+    assert.equal(failed.is, 'DeviceSignerNoAnswer')
+    // It recovers and answers late; the person then signs out elsewhere, and only this page knows to say so.
+    b.pages[1]?.answer(b.pages[1]?.sent[0] as Req)
+    b.wake()
+    assert.equal(b.pages.length, 2)
+    assert.equal(b.pages[1]?.removed, false)
+  })
+
   it('leaves a working page alone when the tab comes back', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const b = browser()

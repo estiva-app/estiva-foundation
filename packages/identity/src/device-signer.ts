@@ -175,6 +175,8 @@ interface Pending {
   id: string
   /** Whether it has met its first deadline without any answer. */
   silent: boolean
+  /** Whether the network or the tab coming back has already given it a fresh deadline: once, so its wait ends. */
+  woken: boolean
 }
 
 export function deviceSigner({
@@ -223,10 +225,11 @@ export function deviceSigner({
       if (reply.error === 'not_signed_in') onSignedOut?.()
       return
     }
-    const waiting = pending.get(reply.id)
-    if (!waiting) return
+    // A late answer, to a request that already failed, still says the page is alive.
     heard = true
     gaveUp = false
+    const waiting = pending.get(reply.id)
+    if (!waiting) return
     clearTimeout(waiting.timer)
     if (reply.result === 'auth_url' && typeof reply.error === 'string') {
       // NIP-46: the same id is answered again once the key opens; no deadline meanwhile.
@@ -268,10 +271,10 @@ export function deviceSigner({
 
   /**
    * Loads the signer's page again and sends every waiting request to it. Each goes under a new id, so a late answer
-   * to the old one finds nothing waiting. Those that had gone silent get a fresh deadline, from the page's load; the
-   * others keep theirs, so requests that keep coming cannot put off the failure of the ones before them.
+   * to the old one finds nothing waiting. Those `fresh` names get a new deadline, from the page's load; the others keep
+   * theirs, so requests that keep coming cannot put off the failure of the ones before them.
    */
-  function reloadPage(reload: () => Promise<void>): void {
+  function reloadPage(reload: () => Promise<void>, fresh: (entry: Pending) => boolean): void {
     const mine = {}
     settling = mine
     heard = false
@@ -280,7 +283,7 @@ export function deviceSigner({
     const again: Pending[] = []
     for (const [id, waiting] of [...pending]) {
       pending.delete(id)
-      if (waiting.silent) {
+      if (waiting.silent && (fresh(waiting) || waiting.timer === undefined)) {
         clearTimeout(waiting.timer)
         waiting.timer = undefined
         again.push(waiting)
@@ -315,22 +318,25 @@ export function deviceSigner({
     }
     entry.silent = true
     const reload = settling ? undefined : canReload()
-    if (reload) reloadPage(reload)
+    if (reload) reloadPage(reload, () => true)
     else arm(entry)
   }
 
-  // The network back, or the tab: a page that has gone silent is asked afresh now, not at its next deadline.
+  // The network back, or the tab: a request that has met silence is asked afresh now, not at its next deadline. With
+  // none waiting the page stays: only a page that has answered this app tells it unasked that the sign-in ended.
   const stopWaking = onWake(() => {
     const reload = canReload()
-    if (reload && (gaveUp || [...pending.values()].some((entry) => entry.silent))) reloadPage(reload)
+    if (!reload || ![...pending.values()].some((entry) => entry.silent)) return
+    reloadPage(reload, (entry) => !entry.woken)
+    for (const entry of pending.values()) if (entry.silent) entry.woken = true
   })
 
   function ask(method: string, params: string[] = []): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       // "Try again" after a failure: the page that did not answer then is not asked again.
       const reload = gaveUp && !settling ? canReload() : undefined
-      if (reload) reloadPage(reload)
-      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false }
+      if (reload) reloadPage(reload, () => true)
+      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, woken: false }
       send(entry)
       if (ready) void ready.then(() => armIfWaiting(entry))
       else arm(entry)

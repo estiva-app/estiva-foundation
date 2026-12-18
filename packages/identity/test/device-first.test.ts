@@ -140,12 +140,13 @@ describe('signing and decrypting on the device first', () => {
     assert.equal(m.id(), 0)
   })
 
-  it('signs through Estiva ID, as the token’s person, when the app names no sign-in to compare with', async () => {
+  it('signs nowhere a request whose app has signed out meanwhile: not on the device, not through Estiva ID (PEEKS-26)', async () => {
     const f = fake(signedBy(OTHER))
     const m = make(f)
-    await m.first.sign({ ...unsigned, pubkey: '' }, 'tok')
-    assert.equal(m.id(), 1)
+    const signing = await m.first.sign({ ...unsigned, pubkey: '' }, 'tok').catch((e: unknown) => e)
+    assert.equal(m.id(), 0)
     assert.equal(f.sent.length, 0)
+    assert.ok(signedOutOfEstivaId(signing))
   })
 
   it('does not decrypt for another person’s key when the account was switched in another tab', async () => {

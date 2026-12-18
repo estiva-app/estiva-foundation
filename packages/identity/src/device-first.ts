@@ -244,8 +244,12 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     },
     async sign(unsigned, token, expectedPubkey) {
       const mine = signedInAs(expectedPubkey)
-      // No sign-in to compare with: Estiva ID signs as the token's person, which is what the app holds.
-      if (!mine) return options.signViaEstivaId(unsigned, token, expectedPubkey)
+      if (!mine) {
+        // No sign-in to compare with: the app has signed out while this was on its way. Where the signer answers,
+        // Estiva ID is not asked instead (PEEKS-26); where it does not, Estiva ID signs as the token's person.
+        if (device()) throw new SignedOutOfEstivaId()
+        return options.signViaEstivaId(unsigned, token, expectedPubkey)
+      }
       const signed = await onDevice(
         (signer) => signerFor(signer, mine).sign(unsigned),
         () => new SignedOutOfEstivaId(),
