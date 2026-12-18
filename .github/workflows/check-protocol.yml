@@ -3,16 +3,10 @@ name: check protocol
 # One workflow per package, filtered by path — ADR 0002 §2. A change to
 # `protocol` must not run `ui`'s jsdom tests, or a flaky UI test becomes a
 # blocked wire-format release.
-#
-# Known cost of `paths`: a PR touching no package never runs this job, so it
-# cannot be a *required* check that must report success.
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths: ['packages/protocol/**', '.github/workflows/check-protocol.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
-  pull_request:
-    paths: ['packages/protocol/**', '.github/workflows/check-protocol.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
+  workflow_call:
 
 concurrency:
   group: check-protocol-${{ github.ref }}

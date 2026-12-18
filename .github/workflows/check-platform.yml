@@ -4,9 +4,6 @@ name: check platform
 # `protocol` must not run this package's suite, or an unrelated failure becomes
 # a blocked wire-format release.
 #
-# Known cost of `paths`: a PR touching no package never runs this job, so it
-# cannot be a *required* check that must report success.
-#
 # This file arrives with the package's first commit, which is the whole lesson
 # of SHA-20: `interop` was published through 0.6.0 with no check workflow, its
 # suite ran on nobody's machine but the author's, and `release` publishes on a
@@ -14,14 +11,9 @@ name: check platform
 # it showed "no checks" — which reads like a repo that does not gate rather
 # than a gap.
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths:
-      ['packages/platform/**', '.github/workflows/check-platform.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
-  pull_request:
-    paths:
-      ['packages/platform/**', '.github/workflows/check-platform.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
+  workflow_call:
 
 concurrency:
   group: check-platform-${{ github.ref }}

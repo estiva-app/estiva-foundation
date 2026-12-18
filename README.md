@@ -55,8 +55,10 @@ build`, Ship is a 40-line esbuild script, the agent runs `tsx` directly:
   through untouched. CI checks the emitted output.
 - **Carry `publishConfig: { access: "public" }`.** Scoped packages default to
   restricted, and the first publish then fails looking like a permissions bug.
-- **One workflow per package**, path-filtered, so one package's CI cannot block
-  another's release.
+- **One workflow per package**, run only for its paths, so one package's CI
+  cannot block another's release. `gate.yml` calls the ones a pull request
+  needs, and its `gate` job is the check `main` requires; a new package's
+  workflow is added there.
 
 ## Releasing
 
