@@ -4,6 +4,22 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
+## 0.84.0 — 2026-12-18
+
+**A write made while the relay restarts waits for it and goes through** (LFB-17; record a-busy-relay-says-it-is-busy:
+"the same for a `502` from the proxy while the relay restarts"). A relay deploy takes 18–19 s from stopping to healthy,
+and in a browser the proxy's `502` arrives as no answer at all ("Failed to fetch"): its error page carries no CORS
+headers. On 10 Dec a document made on Leaf's Home in that window failed at once. Now, in an app that
+asked to wait (`writeWaitMs`), a publish that gets no answer, or a busy one after the quiet retries, is sent again after
+2, 4, then 8 s, jittered, for up to `RELAY_AWAY_WRITE_WAIT_MS` (30 s) from when it was made, holding the write lane and telling
+`onWriteWaiting` as the rate-limit wait does. Still away at the end, the caller gets what it got before: the network's
+own error thrown, or the busy answer. Any other failure, and an app that did not ask to wait, is unchanged. New:
+`gotNoAnswer(error)` (the browsers' "Failed to fetch" / "NetworkError …" / "Load failed", as platform's
+`failureReasonOf` reads `not-reached`).
+
+**Wire:** nothing changes. The same signed event is sent again; a copy that did land comes back `duplicate:`, which is
+saved.
+
 ## 0.83.0 — 2026-12-17
 
 **A read on the live connection tells the page's open tally what kind of request it is** (EVE-9; record
