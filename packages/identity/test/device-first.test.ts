@@ -174,6 +174,39 @@ describe('signing and decrypting on the device first', () => {
     mock.timers.reset()
   })
 
+  it('never signs or decrypts through Estiva ID when the signer on this address is silent from the first request (PEEKS-26), and says so', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    // A laptop waking: the signer's page loaded before the network was back and answers nothing.
+    let silent = true
+    const f = fake((r) => (silent ? undefined : { id: r.id, result: r.method === 'get_public_key' ? MINE : 'plain' }))
+    let reports = 0
+    const h = http()
+    let signedViaId = 0
+    const first = deviceFirst({
+      base: 'https://id.example',
+      pubkey: () => MINE,
+      signer: f.signer,
+      signViaEstivaId: async (u) => {
+        signedViaId++
+        return { ...u, id: 'x'.repeat(64), sig: 'y'.repeat(128) } as never
+      },
+      fetch: h.fetch as never,
+      onNoAnswer: () => reports++,
+    } as never)
+    const signing = assert.rejects(first.sign(unsigned, 'tok', MINE), { name: 'SignerNoAnswer' })
+    await new Promise((resolve) => setImmediate(resolve))
+    mock.timers.tick(5_000)
+    await signing
+    // The page did not move to Estiva ID: the next request goes to the device, which now answers.
+    silent = false
+    assert.equal(await first.decrypt('ct', 'tok'), 'plain')
+    assert.equal(signedViaId, 0)
+    assert.deepEqual(h.asked, [])
+    assert.equal(first.viaEstivaId, false)
+    assert.equal(reports, 1)
+    mock.timers.reset()
+  })
+
   it('refuses with the status the server gives for the reason, so the app does not retry', async () => {
     const m = make(
       fake((r) =>

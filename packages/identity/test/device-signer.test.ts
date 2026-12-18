@@ -90,7 +90,7 @@ describe('signing on the device', () => {
     await assert.rejects(signer.signEvent(unsigned), { name: 'DeviceSignerNotOnDevice' })
   })
 
-  it('says "no answer" when the signer stays silent, as it does for a page that is no registered app', async () => {
+  it('says "no answer" when a signer that cannot be loaded again stays silent', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const fake = fakeSigner(() => undefined)
     const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
@@ -196,6 +196,84 @@ describe('signing on the device', () => {
     fake.reply(signedBy(MINE, fake.sent[1] as Req))
     await slow
     assert.equal(failed, false)
+  })
+})
+
+describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
+  /** A signer page that answers nothing until the test brings it back with a reload. */
+  function reloadable() {
+    const sent: Req[] = []
+    let deliver: (reply: Rep) => void = () => {}
+    let page = 0
+    let answersFromPage = Infinity
+    return {
+      sent,
+      reloads: () => page,
+      answerFromPage: (n: number) => (answersFromPage = n),
+      reply: (r: Rep) => deliver(r),
+      transport: {
+        send(request: Req) {
+          sent.push(request)
+          if (page >= answersFromPage) queueMicrotask(() => deliver(signedBy(MINE, request)))
+        },
+        listen(onReply: (r: Rep) => void) {
+          deliver = onReply
+          return () => {}
+        },
+        reload() {
+          page += 1
+        },
+        close() {},
+      },
+    }
+  }
+
+  it('loads the page again and asks again when the first answer does not come, and signs the request once', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const fake = reloadable()
+    fake.answerFromPage(1)
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    const signing = signer.signEvent(unsigned)
+    mock.timers.tick(5_000)
+    const signed = await signing
+    assert.equal(signed.pubkey, MINE)
+    assert.equal(fake.reloads(), 1)
+    assert.equal(fake.sent.length, 2)
+    // Sent again under a new id, so a late answer from the old page meets nothing waiting.
+    assert.notEqual(fake.sent[0]?.id, fake.sent[1]?.id)
+  })
+
+  it('says "no answer" only after the page was loaded again twice and stayed silent', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const fake = reloadable()
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    let failed: unknown
+    const signing = signer.signEvent(unsigned).catch((e) => (failed = e))
+    mock.timers.tick(5_000)
+    mock.timers.tick(15_000)
+    await new Promise(setImmediate)
+    assert.equal(failed, undefined)
+    mock.timers.tick(30_000)
+    await signing
+    assert.equal((failed as Error)?.name, 'DeviceSignerNoAnswer')
+    assert.equal(fake.reloads(), 2)
+  })
+
+  it('never loads again a page holding a request that waits on the passkey tap', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const fake = reloadable()
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    const waitingOnTap = signer.signEvent(unsigned)
+    waitingOnTap.catch(() => {})
+    fake.reply({ id: (fake.sent[0] as Req).id, result: 'auth_url', error: 'https://id.estiva.app/unlock?app=Peek' })
+    const silent = signer.encryptToSelf('x').catch((e) => e)
+    mock.timers.tick(30_000)
+    mock.timers.tick(30_000)
+    mock.timers.tick(30_000)
+    assert.equal(((await silent) as Error).name, 'DeviceSignerNoAnswer')
+    assert.equal(fake.reloads(), 0)
+    fake.reply(signedBy(MINE, fake.sent[0] as Req))
+    assert.equal((await waitingOnTap).pubkey, MINE)
   })
 })
 

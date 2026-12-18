@@ -44,6 +44,12 @@ export const DEVICE_ANSWER_MS = 5_000
 export const DEVICE_STALL_MS = 30_000
 /** How long the signer's page may take to load before requests start their deadline anyway. */
 export const DEVICE_LOAD_MS = 20_000
+/**
+ * How long a request sent again to a reloaded signer page may take before the page is reloaded once more: long
+ * enough for the page's own sign-in check on a slow connection, short enough that a laptop waking with no network
+ * gets a working page soon after the network is back (PEEKS-26).
+ */
+export const DEVICE_RETRY_MS = 15_000
 
 export interface DeviceSignerRequest {
   id: string
@@ -69,6 +75,11 @@ export interface DeviceSignerTransport {
   ready?: Promise<void>
   /** Every reply the signer sends; returns a function that stops listening. */
   listen(onReply: (reply: DeviceSignerReply) => void): () => void
+  /**
+   * Loads the signer's page again, for a page that went silent (it loaded while the network was down, or froze).
+   * Requests sent meanwhile wait for the new page. Absent: the signer cannot be reloaded, and silence is final.
+   */
+  reload?(): void
   close(): void
 }
 
@@ -99,10 +110,13 @@ export class DeviceSignerNotOnDevice extends Error {
   }
 }
 
-/** The signer did not answer at all: keep asking Estiva ID. */
+/**
+ * The signer did not answer, even after its page was loaded again: it is unreachable for now (PEEKS-26). On an
+ * address the signer answers for, this is never a reason to ask Estiva ID instead (SPEC §4.3).
+ */
 export class DeviceSignerNoAnswer extends Error {
   constructor() {
-    super(`The signer on this device did not answer within ${DEVICE_ANSWER_MS / 1000} s`)
+    super('The signer on this device did not answer')
     this.name = 'DeviceSignerNoAnswer'
   }
 }
@@ -130,6 +144,7 @@ export interface DeviceSignerOptions {
   answerMs?: number
   stallMs?: number
   loadMs?: number
+  retryMs?: number
 }
 
 export interface DeviceSigner {
@@ -151,6 +166,10 @@ interface Pending {
   resolve: (result: string) => void
   reject: (error: Error) => void
   timer: unknown
+  method: string
+  params: string[]
+  /** How many deadlines this request has met without any answer. */
+  silences: number
 }
 
 export function deviceSigner({
@@ -161,6 +180,7 @@ export function deviceSigner({
   answerMs = DEVICE_ANSWER_MS,
   stallMs = DEVICE_STALL_MS,
   loadMs = DEVICE_LOAD_MS,
+  retryMs = DEVICE_RETRY_MS,
 }: DeviceSignerOptions): DeviceSigner {
   const pending = new Map<string, Pending>()
   /** Requests answered "locked" and not yet answered for good. */
@@ -216,25 +236,58 @@ export function deviceSigner({
     else waiting.reject(new DeviceSignerRefused('bad_reply', 'The signer answered without a result'))
   })
 
-  function ask(method: string, params: string[] = []): Promise<string> {
+  /** How long a request may stay silent, by how many deadlines it has met already. */
+  const deadline = (entry: Pending): number =>
+    entry.silences === 0 ? (heard ? stallMs : answerMs) : entry.silences === 1 ? retryMs : stallMs
+
+  const arm = (id: string, entry: Pending) => {
+    entry.timer = setTimeout(() => silent(id, entry), deadline(entry))
+  }
+
+  const send = (entry: Pending): string => {
     next += 1
-    const id = `${method}-${next}`
+    const id = `${entry.method}-${next}`
+    pending.set(id, entry)
+    transport.send({ id, method: entry.method, params: entry.params })
+    return id
+  }
+
+  /**
+   * A request met its deadline with no answer at all. The signer's page is reloaded and every request still waiting
+   * is sent again, twice; only then is the signer unreachable (PEEKS-26). A laptop waking loads the page before its
+   * network is back, and the page answers only after its own sign-in check with Estiva ID.
+   */
+  function silent(id: string, entry: Pending): void {
+    if (pending.get(id) !== entry) return
+    entry.silences += 1
+    // A signer that went quiet (its page froze or reloaded): the next new request waits 5 s again, not 30.
+    heard = false
+    if (entry.silences >= 3 || !transport.reload) {
+      pending.delete(id)
+      entry.reject(new DeviceSignerNoAnswer())
+      return
+    }
+    // A page holding a request that waits on the passkey tap is alive, and reloading it would lose the tap: wait on.
+    if (locked.size > 0) return arm(id, entry)
+    transport.reload()
+    // Each is sent under a new id: a late answer from the old page finds nothing waiting and is dropped, so one
+    // request is never signed twice.
+    for (const [oldId, waiting] of [...pending]) {
+      clearTimeout(waiting.timer)
+      pending.delete(oldId)
+      waiting.silences = Math.max(waiting.silences, 1)
+      arm(send(waiting), waiting)
+    }
+  }
+
+  function ask(method: string, params: string[] = []): Promise<string> {
     return new Promise<string>((resolve, reject) => {
-      const entry: Pending = { resolve, reject, timer: undefined }
+      const entry: Pending = { resolve, reject, timer: undefined, method, params, silences: 0 }
+      const id = send(entry)
       const start = () => {
         if (pending.get(id) !== entry || locked.has(id) || entry.timer !== undefined) return
-        entry.timer = setTimeout(
-          () => {
-            pending.delete(id)
-            // A signer that went quiet (its page froze or reloaded): the next request waits 5 s again, not 30.
-            heard = false
-            reject(new DeviceSignerNoAnswer())
-          },
-          heard ? stallMs : answerMs,
-        )
+        arm(id, entry)
       }
-      pending.set(id, entry)
-      transport.send({ id, method, params })
       if (ready) void ready.then(start)
       else start()
     })
@@ -362,6 +415,11 @@ export function frameTransport(base: string, host: FrameHost): DeviceSignerTrans
     listen(onReply) {
       listeners.add(onReply)
       return () => listeners.delete(onReply)
+    },
+    reload() {
+      // Requests wait for the new page's load; setting the address again loads it even when it is unchanged.
+      loaded = false
+      frame.src = `${origin}/signer`
     },
     close() {
       stop()

@@ -1,5 +1,11 @@
 # @estiva-app/identity
 
+## 0.12.0 — 2026-12-18
+
+- `deviceFirst` and `deviceKeys`: a signer that stays silent on an address it answers for no longer sends the page to Estiva ID's `/sign` and `/nip44/*`. The request fails with `SignerNoAnswer`, which the app shows as a failed load, and the page keeps asking the device (PEEKS-26; SPEC §4.3: silence is unreachable, never absent). Only an address the app's own list says the signer does not answer (a preview, a local build) and `not_on_device` still sign through Estiva ID. On 15 and 17 Dec a laptop waking loaded the signer's page before the network was back, and three pages did all their signing and decrypting on the server, unseen.
+- `deviceSigner` and `frameTransport`: a request with no answer loads the signer's page again and is sent again under a new id, at 5 s (30 s if the signer has answered on this page) and again at 15 s (`DEVICE_RETRY_MS`); it fails only 30 s after the second reload. A page holding a request that waits on the passkey tap is never reloaded. `DeviceSignerTransport.reload` is optional; without it silence is final at the first deadline, as before.
+- `deviceKeys`: `onSignerReport(error)`, once per page per reason, for the app's error reports: `device signer did not answer`, or `signing through Estiva ID: key not on devices`. The reason only, never the key, the content or who. `deviceFirst` gains `onNoAnswer` for the same.
+
 ## 0.11.0 — 2026-12-17
 
 - `deviceSigner` and `deviceKeys`: `onSignedOut` is also called when the signer says **unasked** that the person is no longer signed in to Estiva ID on this browser — `{ error: "not_signed_in" }` with no id, sent when the signer's own check (the tab back in view, coming online, every few minutes) finds the sign-in gone (SPEC §4.3; 8f51dd07). An app with nothing to ask the signer, Leaf back in view, now shows its sign-in screen at once instead of at its next read. `frameTransport` passes a message without an id from the frame; any other such message is ignored. `onSignedOut` may be called more than once, and beside requests refused the same way: keep it idempotent.

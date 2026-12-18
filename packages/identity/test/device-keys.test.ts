@@ -3,7 +3,7 @@
  * is locked, the card gone once the key answers, a lost key reported once, and
  * Estiva ID asked where the signer does not answer this page.
  */
-import { describe, it } from 'node:test'
+import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { deviceKeys } from '../dist/index.js'
 
@@ -28,6 +28,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
   const sent: Req[] = []
   let deliver: (r: Rep) => void = () => {}
   const lost: string[] = []
+  const reports: string[] = []
   const viaId: unknown[] = []
   const frames: { src: string; hidden: boolean; removed: boolean }[] = []
   const storage = opts.storage ?? store()
@@ -73,6 +74,7 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
       return { ...unsigned, pubkey: ME, id: 'e'.repeat(64), sig: 'f'.repeat(128) }
     },
     onLost: (error) => lost.push(error.message),
+    onSignerReport: (error) => reports.push(error.message),
     onSignedOut: () => {
       signedOut += 1
     },
@@ -88,8 +90,45 @@ function setup(opts: { agent?: string; here?: boolean; storage?: ReturnType<type
     }
     throw new Error(`no ${method} reached the signer`)
   }
-  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, viaId, frames, storage, held, tick, signedOut: () => signedOut }
+  return { keys, sent, deliver: (r: Rep) => deliver(r), lost, reports, viaId, frames, storage, held, tick, signedOut: () => signedOut }
 }
+
+describe('deviceKeys tells the app why a page could not sign on the device (PEEKS-26)', () => {
+  afterEach(() => mock.timers.reset())
+
+  it('reports a silent signer once, and signs nothing through Estiva ID', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup()
+    const unsigned = { kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }
+    for (let i = 0; i < 2; i++) {
+      const signing = assert.rejects(s.keys.sign(unsigned, 'tok', ME), { name: 'SignerNoAnswer' })
+      await s.held('sign_event')
+      // The signer answered who is signed in, so it has 30 s, not 5: past both.
+      mock.timers.tick(30_000)
+      await signing
+    }
+    assert.deepEqual(s.viaId, [])
+    assert.deepEqual(s.reports, ['device signer did not answer'])
+  })
+
+  it('reports once that the page signs through Estiva ID when the key is not on devices', async () => {
+    const s = setup()
+    const unsigned = { kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }
+    const signing = s.keys.sign(unsigned, 'tok', ME)
+    s.deliver({ id: (await s.held('sign_event')).id, error: 'not_on_device' })
+    await signing
+    await s.keys.sign(unsigned, 'tok', ME)
+    assert.equal(s.viaId.length, 2)
+    assert.deepEqual(s.reports, ['signing through Estiva ID: key not on devices'])
+  })
+
+  it('reports nothing on a page the signer does not answer on (a preview)', async () => {
+    const s = setup({ here: false })
+    await s.keys.sign({ kind: 1, pubkey: ME, created_at: 1765400000, tags: [], content: 'hi' }, 'tok', ME)
+    assert.equal(s.viaId.length, 1)
+    assert.deepEqual(s.reports, [])
+  })
+})
 
 describe('deviceKeys when the signer says unasked that the sign-in ended (8f51dd07)', () => {
   it('ends the app’s sign-in at once, though the app has asked nothing since', async () => {
