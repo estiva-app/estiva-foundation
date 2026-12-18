@@ -536,6 +536,7 @@ function waitingRelay(answers, options = {}) {
     fetch: async (_url, init) => {
       const answer = answers[Math.min(sent.length, answers.length - 1)]
       sent.push({ at: Date.now(), body: init.body, auth: init.headers.authorization })
+      if (answer.throws) throw answer.throws()
       return { status: answer.status, text: async () => answer.body, headers: { get: () => null } }
     },
   })
@@ -645,5 +646,129 @@ test('an app that has not asked to wait hears the limit at once, as before', asy
   const result = await relay.publish(EVENT)
   assert.equal(result.ok, false)
   assert.match(result.reason, /^rate-limited: quota exceeded/)
+  assert.equal(sent.length, 1)
+})
+
+// ── a write while the relay is away (LFB-17) ──────────────────────────────
+// 10 Dec 2026, 08:17:01: a document made on Leaf's Home seven seconds into a relay restart got no answer (the proxy's
+// 502 has no CORS headers, so the page sees "Failed to fetch"), and Leaf said it could not reach the workspace. The
+// relay was back at 08:17:13. A write that gets no answer, or a busy one, waits for the relay and is sent again.
+
+const AWAY = { throws: () => new TypeError('Failed to fetch') }
+const RESTARTING = { status: 502, body: '<html>Bad gateway</html>' }
+
+test('a write that gets no answer while the relay restarts is sent again, the same signed event, and saved when it is back', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  // Away for the first three asks (about 0, 2 and 6 s in), back by the fourth (about 14 s in).
+  const { relay, sent, codes } = waitingRelay([AWAY, AWAY, AWAY, TAKEN])
+  const result = await settleBySecond(relay.publish(EVENT))
+  assert.equal(result.ok, true)
+  assert.equal(sent.length, 4)
+  assert.ok(sent.every((s) => s.body === sent[0].body), 'the same signed event each time, not a new one')
+  assert.ok(sent[3].at - sent[0].at <= 20_000, `saved ${sent[3].at - sent[0].at} ms in, inside a restart's span`)
+  assert.deepEqual(codes, [])
+})
+
+test('a write whose first copy landed though its answer was lost is saved when the relay says duplicate', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { relay } = waitingRelay([AWAY, { status: 200, body: JSON.stringify({ accepted: true, message: 'duplicate: already processed' }) }])
+  const result = await settleBySecond(relay.publish(EVENT))
+  assert.equal(result.ok, true)
+})
+
+test('a relay still unreachable after half a minute is given up on, and the caller hears the network’s own error', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  const { relay, sent } = waitingRelay([AWAY])
+  await assert.rejects(settleBySecond(relay.publish(EVENT)), (error) => error instanceof TypeError && error.message === 'Failed to fetch')
+  const span = sent.at(-1).at - sent[0].at
+  assert.ok(span >= 20_000 && span <= protocol.RELAY_AWAY_WRITE_WAIT_MS + 1_000 * sent.length, `asked for ${span} ms`)
+  assert.ok(sent.length >= 4 && sent.length <= 7, `asked ${sent.length} times, not hammered`)
+})
+
+test('a relay still busy after the quiet retries is waited for too, and the write saved when it answers', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { relay, sent } = waitingRelay([RESTARTING, RESTARTING, TAKEN])
+  assert.equal((await settleBySecond(relay.publish(EVENT))).ok, true)
+  assert.equal(sent.length, 3)
+})
+
+test('a relay that stays busy is given up on about half a minute after the write was made, quiet retries included', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  // The quiet retries as an app runs them: about seven seconds in each ask.
+  const { relay, sent, codes } = waitingRelay([RESTARTING], { busyRetryDelaysMs: undefined })
+  const result = await settleBySecond(relay.publish(EVENT))
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, protocol.RELAY_BUSY_MESSAGE)
+  const span = sent.at(-1).at - sent[0].at
+  // One last ask may start at the limit and run its own quiet retries; each ask is read up to a second late.
+  assert.ok(span >= 25_000 && span <= 45_000, `asked for ${span} ms`)
+  assert.equal(codes.length, 1, 'reported once, not once per ask')
+})
+
+test('a write made while an earlier one waits on an offline device is given up on with it, not half a minute later', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => mock.timers.reset())
+  const { relay, waits } = waitingRelay([AWAY])
+  const started = Date.now()
+  const failedAt = () => Date.now() - started
+  const first = relay.publish(EVENT).catch(failedAt)
+  for (let i = 0; i < 5 && waits.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(waits.length, 1, 'the first write is waiting')
+  const later = ['e2', 'e3'].map((id) => relay.publish({ ...EVENT, id }).catch(failedAt))
+  const spans = await settleBySecond(Promise.all([first, ...later]))
+  for (const span of spans) assert.ok(span >= 25_000 && span <= 45_000, `given up on after ${spans.join(', ')} ms`)
+})
+
+test('a member added and then removed while the first request hangs is not left added once the relay is back', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const landed = []
+  let asks = 0
+  const relay = new Relay('https://r', secretKeySigner(SECRET), {
+    busyRetryDelaysMs: [],
+    writeWaitMs: protocol.RATE_LIMITED_WRITE_WAIT_MS,
+    fetch: async (_url, init) => {
+      if (++asks === 1) {
+        // The connection hangs for three seconds, then drops: the add never landed.
+        await new Promise((resolve) => setTimeout(resolve, 3_000))
+        throw new TypeError('Failed to fetch')
+      }
+      const { id } = JSON.parse(init.body)
+      landed.push(id)
+      return { status: 200, text: async () => JSON.stringify({ accepted: true, event_id: id }), headers: { get: () => null } }
+    },
+  })
+  const add = relay.publish({ ...EVENT, id: 'add', kind: 9000 })
+  // Removed a second later, while the first request still hangs.
+  const remove = new Promise((resolve) => setTimeout(resolve, 1_000)).then(() => relay.publish({ ...EVENT, id: 'remove', kind: 9001 }))
+  await settleBySecond(Promise.all([add, remove]))
+  assert.deepEqual(landed, ['add', 'remove'])
+})
+
+test('the app is told a write waits for a relay that is away, so leaving the page asks first', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => mock.timers.reset())
+  const { relay, waits } = waitingRelay([AWAY, TAKEN])
+  const publish = relay.publish(EVENT)
+  for (let i = 0; i < 5 && waits.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(waits.length, 1)
+  await settleBySecond(publish)
+  assert.equal((await waits[0].done).ok, true)
+})
+
+test('a write that fails for a reason other than no answer is not sent again', async () => {
+  const { relay, sent } = waitingRelay([{ throws: () => new Error('the signer refused') }, TAKEN])
+  await assert.rejects(relay.publish(EVENT), /the signer refused/)
+  assert.equal(sent.length, 1)
+})
+
+test('an app that has not asked to wait hears an unreachable relay at once, as before', async () => {
+  const { relay, sent } = waitingRelay([AWAY, TAKEN], { writeWaitMs: undefined })
+  await assert.rejects(relay.publish(EVENT), /Failed to fetch/)
   assert.equal(sent.length, 1)
 })
