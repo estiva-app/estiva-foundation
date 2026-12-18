@@ -159,9 +159,12 @@ export interface DeviceSigner {
   /** The signed-in person's pubkey, as the signer knows it. */
   getPublicKey(): Promise<string>
   signEvent(unsigned: Omit<UnsignedEvent, 'pubkey'> & { pubkey?: string }): Promise<SignedEvent>
-  /** NIP-44, the person to themselves (read state, mutes, follows). */
-  encryptToSelf(plaintext: string): Promise<string>
-  decryptFromSelf(ciphertext: string): Promise<string>
+  /**
+   * NIP-44, the person to themselves (read state, mutes, follows). `as` is the pubkey this app's own sign-in holds:
+   * when the signer's person is someone else, nothing is encrypted or decrypted, and it is {@link DeviceSignerSignedOut}.
+   */
+  encryptToSelf(plaintext: string, as?: string): Promise<string>
+  decryptFromSelf(ciphertext: string, as?: string): Promise<string>
   /**
    * A {@link Signer} for the person this app signed in. The signer's own
    * pubkey is compared with it once; a difference is {@link DeviceSignerSignedOut}.
@@ -180,6 +183,8 @@ interface Pending {
   id: string
   /** Whether it has met its first deadline without any answer. */
   silent: boolean
+  /** Whether it has been sent to a page loaded after it was asked. */
+  moved: boolean
   /** Whether the network or the tab coming back has already given it a fresh deadline: once, so its wait ends. */
   woken: boolean
 }
@@ -204,6 +209,9 @@ export function deviceSigner({
   let heard = false
   /** Whether a request failed for want of an answer, with nothing heard since: the page is likely dead. */
   let gaveUp = false
+
+  /** Counts the requests that have met silence, so the key check below knows whether one has since it began. */
+  let silences = 0
 
   let saidSilent = false
   /** Tells the app when the first request meets silence, and when none waits in it any more. */
@@ -310,12 +318,18 @@ export function deviceSigner({
         waiting.timer = undefined
         again.push(waiting)
       }
+      waiting.moved = true
       send(waiting)
     }
     void loading.then(() => {
       again.forEach(armIfWaiting)
       setTimeout(() => {
-        if (settling === mine) settling = undefined
+        if (settling !== mine) return
+        settling = undefined
+        // Asked of this page after it loaded, and silent: loaded again for it now, within the deadline it has. A
+        // "Try again" pressed while an older request waited on a dead page would fail with the signer back.
+        const next = canReload()
+        if (next && [...pending.values()].some((entry) => entry.silent && !entry.moved)) reloadPage(next, () => false)
       }, retryMs)
     })
   }
@@ -340,6 +354,7 @@ export function deviceSigner({
       return
     }
     entry.silent = true
+    silences += 1
     tellSilent()
     const reload = settling ? undefined : canReload()
     if (reload) reloadPage(reload, () => true)
@@ -360,7 +375,7 @@ export function deviceSigner({
       // "Try again" after a failure: the page that did not answer then is not asked again.
       const reload = gaveUp && !settling ? canReload() : undefined
       if (reload) reloadPage(reload, () => true)
-      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, woken: false }
+      const entry: Pending = { resolve, reject, timer: undefined, method, params, id: '', silent: false, moved: false, woken: false }
       send(entry)
       if (ready) void ready.then(() => armIfWaiting(entry))
       else arm(entry)
@@ -375,25 +390,37 @@ export function deviceSigner({
     return JSON.parse(raw) as SignedEvent
   }
 
+  /** The signer's person now, who must be `as` when the app names one. */
+  const person = async (as: string | undefined): Promise<string> => {
+    const theirs = await ask('get_public_key')
+    if (as && theirs !== as) throw new DeviceSignerSignedOut()
+    return theirs
+  }
+
   const self: DeviceSigner = {
     getPublicKey: () => ask('get_public_key'),
     signEvent,
-    async encryptToSelf(plaintext) {
-      return ask('nip44_encrypt', [await self.getPublicKey(), plaintext])
+    async encryptToSelf(plaintext, as) {
+      return ask('nip44_encrypt', [await person(as), plaintext])
     },
-    async decryptFromSelf(ciphertext) {
-      return ask('nip44_decrypt', [await self.getPublicKey(), ciphertext])
+    async decryptFromSelf(ciphertext, as) {
+      return ask('nip44_decrypt', [await person(as), ciphertext])
     },
     asSigner(pubkey) {
-      let checked: Promise<void> | undefined
-      const check = () => {
-        checked ??= self.getPublicKey().then((theirs) => {
-          if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-        })
-        checked.catch(() => {
-          checked = undefined
-        })
-        return checked
+      /** Asked once; `begun` is {@link silences} as the check began. */
+      let last: { asked: Promise<unknown>; begun: number; passed: boolean } | undefined
+      const check = (): Promise<unknown> => {
+        // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
+        if (last && (last.passed || last.begun === silences)) return last.asked
+        const mine = { asked: person(pubkey), begun: silences, passed: false }
+        last = mine
+        mine.asked.then(
+          () => (mine.passed = true),
+          () => {
+            if (last === mine) last = undefined
+          },
+        )
+        return mine.asked
       }
       return {
         pubkey,

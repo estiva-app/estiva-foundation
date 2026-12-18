@@ -1,5 +1,10 @@
 # @estiva-app/identity
 
+## 0.13.1 — 2026-12-18
+
+- `deviceSigner`: "Try again" pressed while an older request still waits on a signer page that does not answer is signed once Estiva ID is back (PEEKS-26). It failed with the older request: requests shared the older one's check of who is signed in, and the new request was never given a page loaded after it was asked. Now a request made after a silence makes its own check, and one still silent when the loaded page has had its 15 s is sent to a new page. Each request still fails in its own time when nothing answers.
+- `deviceFirst`: each encrypt and decrypt compares the signer's person with the app's sign-in, from the answer it already asks for; the separate check before the first one is gone. `encryptToSelf` and `decryptFromSelf` take the pubkey to compare with as an optional second argument.
+
 ## 0.13.0 — 2026-12-18
 
 - `deviceKeys`: `signerSilent()`, true while a request has met silence and is being asked again; `subscribe` hears each change. An app still loading says "Wait a moment…" on it (PEEKS-26). `deviceSigner` gains `onSilent` for the same.

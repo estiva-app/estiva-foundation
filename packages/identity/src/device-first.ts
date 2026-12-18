@@ -146,21 +146,6 @@ export interface DeviceFirst {
 export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
   let fallen = false
 
-  // Whose key the signer holds is compared with the app's own sign-in once, before anything is encrypted or
-  // decrypted (SPEC §4.3): a person who switched accounts in another tab is signed out here, not read as someone else.
-  const checked = new Map<string, Promise<void>>()
-  const sameAsSignIn = (signer: DeviceSigner, pubkey: string): Promise<void> => {
-    let found = checked.get(pubkey)
-    if (!found) {
-      found = signer.getPublicKey().then((theirs) => {
-        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-      })
-      found.catch(() => checked.delete(pubkey))
-      checked.set(pubkey, found)
-    }
-    return found
-  }
-
   /** Whose sign-in this app holds: the caller's, else the event's, else the app's own. */
   const signedInAs = (given?: string): string | undefined => given || options.pubkey?.() || undefined
 
@@ -261,10 +246,8 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     async encrypt(plaintext, token) {
       const mine = signedInAs()
       const ciphertext = await onDevice(
-        async (signer) => {
-          if (mine) await sameAsSignIn(signer, mine)
-          return signer.encryptToSelf(plaintext)
-        },
+        // Compared with the app's own sign-in (SPEC §4.3): a person who switched accounts in another tab is signed out.
+        (signer) => signer.encryptToSelf(plaintext, mine),
         () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
@@ -274,10 +257,7 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     async decrypt(ciphertext, token) {
       const mine = signedInAs()
       const plaintext = await onDevice(
-        async (signer) => {
-          if (mine) await sameAsSignIn(signer, mine)
-          return signer.decryptFromSelf(ciphertext)
-        },
+        (signer) => signer.decryptFromSelf(ciphertext, mine),
         () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )

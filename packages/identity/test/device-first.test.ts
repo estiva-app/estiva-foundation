@@ -158,6 +158,20 @@ describe('signing and decrypting on the device first', () => {
     assert.deepEqual(m.h.asked, [])
   })
 
+  it('decrypts and encrypts nothing with another person’s key when the account is switched in another tab after the app has worked', async () => {
+    let now = MINE
+    const f = fake((r) => (r.method === 'sign_event' ? signedBy(now)(r) : { id: r.id, result: r.method === 'get_public_key' ? now : 'secret' }))
+    const m = make(f, http(), MINE)
+    await m.first.sign(unsigned, 'tok', MINE)
+    assert.equal(await m.first.decrypt('ct', 'tok'), 'secret')
+    now = OTHER
+    const before = f.sent.length
+    await assert.rejects(m.first.decrypt('ct', 'tok'), { name: 'Nip44Refused', status: 401 })
+    await assert.rejects(m.first.encrypt('p', 'tok'), { name: 'Nip44Refused', status: 401 })
+    assert.deepEqual(f.sent.slice(before).map((r) => r.method), ['get_public_key', 'get_public_key'])
+    assert.deepEqual(m.h.asked, [])
+  })
+
   it('does not hand a slow signer’s work to Estiva ID once the signer has answered on this page', async () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     let silent = false

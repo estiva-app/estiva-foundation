@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { deviceSigner, frameTransport } from '../dist/index.js'
+import { deviceFirst, deviceSigner, frameTransport } from '../dist/index.js'
 
 const MINE = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
@@ -268,7 +268,7 @@ describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
           },
         }
         windows.push(contentWindow)
-        page.answer = (r) => say(contentWindow, signedBy(MINE, r))
+        page.answer = (r) => say(contentWindow, r.method === 'sign_event' ? signedBy(MINE, r) : { id: r.id, result: r.method === 'get_public_key' ? MINE : 'opened' })
         pages.push(page)
         return {
           src: '',
@@ -494,6 +494,63 @@ describe('a signer page that went silent is loaded again (PEEKS-26)', () => {
     await flush()
     assert.equal(again.is, MINE)
     assert.equal(b.pages[2]?.sent.length, 1)
+  })
+
+  /** Estiva ID down: the first page and the one after it are silent, and a request already waits on the second. */
+  async function waitingOnADeadPage() {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const b = browser()
+    const app = deviceFirst({ base: 'https://id.estiva.app', signer: () => b.signer, signViaEstivaId: async () => assert.fail('asked the server to sign'), pubkey: () => MINE })
+    const asks = {
+      sign: () => app.sign({ ...unsigned, pubkey: MINE }, 'token', MINE),
+      decrypt: () => app.decrypt('sealed', 'token').then((text) => ({ pubkey: text })),
+      encrypt: () => app.encrypt('plain', 'token').then((text) => ({ pubkey: text })),
+    }
+    const before = Object.values(asks).map((asked) => outcome(asked()))
+    b.pages[0]?.load()
+    await flush()
+    await pass(5_000)
+    b.pages[1]?.load()
+    await flush()
+    return { b, asks, before }
+  }
+  /** Estiva ID is back: every page loaded from now on answers. */
+  async function runAnswering(b: ReturnType<typeof browser>, seconds: number) {
+    const dead = b.pages.length
+    const loaded = new Set<unknown>()
+    for (let second = 0; second < seconds; second++) {
+      for (const page of b.pages.slice(dead))
+        if (!loaded.has(page)) {
+          loaded.add(page)
+          page.answers = true
+          page.load()
+          await flush()
+        }
+      await pass(1_000)
+    }
+  }
+
+  for (const op of ['sign', 'decrypt', 'encrypt'] as const) for (const asked of [0, 4, 10, 14]) {
+    it(`a ${op} pressed ${asked} s into another request's wait on a dead page is answered within its own 20 s`, async () => {
+      const { b, asks, before } = await waitingOnADeadPage()
+      for (let second = 0; second < asked; second++) await pass(1_000)
+      const pressed = outcome(asks[op]())
+      await runAnswering(b, 21)
+      assert.equal(pressed.is, op === 'sign' ? MINE : 'opened')
+      // The older ones may fail on their own deadline; what they must never do is take the new one with them.
+      for (const { is } of before) assert.ok(is === MINE || is === 'opened' || is === 'SignerNoAnswer', is)
+    })
+  }
+
+  it('a request pressed into a wait that stays silent still fails within its own 20 s', async () => {
+    const { b, asks } = await waitingOnADeadPage()
+    await pass(4_000)
+    const pressed = outcome(asks.decrypt())
+    for (let second = 0; second < 21; second++) {
+      b.pages.at(-1)?.load()
+      await pass(1_000)
+    }
+    assert.equal(pressed.is, 'SignerNoAnswer')
   })
 
   it('never loads again a page holding a request that waits on the passkey tap', async () => {
