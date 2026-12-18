@@ -1,0 +1,116 @@
+name: gate
+
+# The one check `main` requires. A check that runs only for some folders cannot
+# be required by itself: a pull request outside them would wait forever for it.
+# So this runs on every pull request, calls the checks the change needs, and
+# `gate` passes only when all of those passed.
+#
+# Still one workflow per package, run only for the paths in
+# .github/scripts/gate.mjs (ADR 0002 §2): a flaky test in one package must not
+# block another's release.
+#
+# Renaming the `gate` job leaves every pull request waiting for a check that
+# never reports.
+#
+# A new check-<name>.yml needs its paths in gate.mjs, an output on `changes`, a
+# job here and a place in gate's `needs`. `gate` fails until it has all four.
+
+on:
+  push:
+    branches: [main]
+  # Only into main: a run for another base would leave a green check on a commit
+  # that is then retargeted to main, and retargeting starts no new run.
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run. Runs on main are never
+# cancelled as a whole, or a docs merge would cancel the package checks of the
+# merge before it.
+concurrency:
+  group: gate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      conversation: ${{ steps.applies.outputs.conversation }}
+      hello: ${{ steps.applies.outputs.hello }}
+      identity: ${{ steps.applies.outputs.identity }}
+      install-action: ${{ steps.applies.outputs.install-action }}
+      interop: ${{ steps.applies.outputs.interop }}
+      launcher: ${{ steps.applies.outputs.launcher }}
+      platform: ${{ steps.applies.outputs.platform }}
+      protocol: ${{ steps.applies.outputs.protocol }}
+    steps:
+      # On a pull request this is GitHub's merge of it into main, whose first
+      # parent is main: the diff is what merging would change.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Fetch what main was before this push
+        if: github.event_name == 'push'
+        run: git fetch --depth=1 origin ${{ github.event.before }}
+      - id: applies
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          node .github/scripts/gate.mjs applies > "$RUNNER_TEMP/applies"
+          cat "$RUNNER_TEMP/applies"
+          cat "$RUNNER_TEMP/applies" >> "$GITHUB_OUTPUT"
+
+  conversation:
+    needs: changes
+    if: needs.changes.outputs.conversation == 'true'
+    uses: ./.github/workflows/check-conversation.yml
+
+  hello:
+    needs: changes
+    if: needs.changes.outputs.hello == 'true'
+    uses: ./.github/workflows/check-hello.yml
+
+  identity:
+    needs: changes
+    if: needs.changes.outputs.identity == 'true'
+    uses: ./.github/workflows/check-identity.yml
+
+  install-action:
+    needs: changes
+    if: needs.changes.outputs.install-action == 'true'
+    uses: ./.github/workflows/check-install-action.yml
+
+  interop:
+    needs: changes
+    if: needs.changes.outputs.interop == 'true'
+    uses: ./.github/workflows/check-interop.yml
+
+  launcher:
+    needs: changes
+    if: needs.changes.outputs.launcher == 'true'
+    uses: ./.github/workflows/check-launcher.yml
+
+  platform:
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
+    uses: ./.github/workflows/check-platform.yml
+
+  protocol:
+    needs: changes
+    if: needs.changes.outputs.protocol == 'true'
+    uses: ./.github/workflows/check-protocol.yml
+
+  gate:
+    needs: [changes, conversation, hello, identity, install-action, interop, launcher, platform, protocol]
+    # Always: a skipped job counts as passed, so without this a failed check
+    # would skip `gate` and let the merge through.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every check that applies passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/gate.mjs verdict

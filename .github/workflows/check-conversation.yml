@@ -4,21 +4,13 @@ name: check conversation
 # `protocol` must not run `ui`'s jsdom tests, or a flaky UI test becomes a
 # blocked wire-format release.
 #
-# Known cost of `paths`: a PR touching no package never runs this job, so it
-# cannot be a *required* check that must report success.
-#
 # Copied from check-interop.yml in the PR that created the package (CON-5), so
 # it never repeats interop's four releases with no check at all. The suite is
 # SPEC §9's C10–C16 as fixtures (test/conformance.test.ts).
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths:
-      ['packages/conversation/**', 'packages/protocol/**', '.github/workflows/check-conversation.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
-  pull_request:
-    paths:
-      ['packages/conversation/**', 'packages/protocol/**', '.github/workflows/check-conversation.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
+  workflow_call:
 
 concurrency:
   group: check-conversation-${{ github.ref }}
