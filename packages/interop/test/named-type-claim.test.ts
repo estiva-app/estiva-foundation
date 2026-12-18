@@ -148,6 +148,25 @@ describe('an Artifact is read built in, and opens in the document app', () => {
     assert.equal(await resolve(20), await resolve(2))
   })
 
+  it('opens each file of a claimed type in the app its own author recommends, read together or alone (PEE-109)', async () => {
+    const other = 'b'.repeat(64)
+    const theirs = { ...invoice('acme.invoice', SIGNAL_ID), pubkey: other }
+    const recommends = (pubkey: string, app: string, name: string) =>
+      event({ kind: 31989, pubkey, tags: [['d', 'acme.invoice'], ['a', `31990:${app}:${name}`]] })
+    const [acme, bill] = ['e'.repeat(64), '9'.repeat(64)]
+    const events = [
+      claim('acme.invoice', 'Acme', acme), claim('acme.invoice', 'Bill', bill, 'bill.example'),
+      recommends(AGENT, acme, 'acme'), recommends(other, bill, 'bill'),
+      invoice(), theirs,
+    ]
+    const links = [INVOICE, `30852:${other}:${SIGNAL_ID}`]
+    for (const asked of [links, [...links].reverse()]) {
+      const found = await resolveForeignObjects(asked, relay(events))
+      assert.deepEqual(links.map((link) => found[link]?.appName), ['Acme', 'Bill'])
+      for (const link of links) assert.equal(found[link]?.openUrl, (await resolveForeignObject(link, relay(events)))?.openUrl)
+    }
+  })
+
   it('reads as an Artifact on a card too, opening in Leaf, beside a signal read in the same card read (CLAUD-7)', async () => {
     const found = await resolveForeignRoots([ARTIFACT, SIGNAL], relay([leafListing(), ...artifact(), signal()]))
     const card = found.find((o) => o.address === ARTIFACT)

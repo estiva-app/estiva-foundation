@@ -4707,8 +4707,14 @@ export async function resolveForeignObjects(
   // One manifest per app, never per object — the reason `conversationsOf`
   // groups the same way. A cache would share these too, but a caller without
   // one should not pay per object for what every object of an app shares.
+  // A type an app claims by name is opened by the app its author recommends for it first (`resolveClaimedType`), so
+  // each author has an answer of their own; an Artifact's reading is built in, one for everyone.
+  const keyOf = (pointer: AddressPointer) =>
+    pointer.kind === KIND_NAMED_FILE && options.namedType && options.namedType !== ARTIFACT_TYPE
+      ? typeKey(options.namedType, pointer.pubkey)
+      : manifestKeyOf(pointer)
   const byApp = new Map<string, AddressPointer>()
-  for (const { pointer } of asked) byApp.set(manifestKeyOf(pointer), pointer)
+  for (const { pointer } of asked) byApp.set(keyOf(pointer), pointer)
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
@@ -4718,7 +4724,7 @@ export async function resolveForeignObjects(
   )
 
   const plans = asked.flatMap(({ reference, pointer }) => {
-    const resolved = manifests.get(manifestKeyOf(pointer))
+    const resolved = manifests.get(keyOf(pointer))
     const plan = resolved && planObject(reference, pointer, resolved, 0, formsOf?.get(reference))
     return plan ? [{ reference, plan }] : []
   })
