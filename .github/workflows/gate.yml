@@ -18,7 +18,10 @@ name: gate
 on:
   push:
     branches: [main]
+  # Only into main: a run for another base would leave a green check on a commit
+  # that is then retargeted to main, and retargeting starts no new run.
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read

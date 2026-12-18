@@ -8,20 +8,25 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 
 // A check runs when a changed file is one of these, or under one ending in `/`.
+// A package lists every package here that it builds on.
 const PATHS = {
   conversation: ['packages/conversation/', 'packages/protocol/', 'tsconfig.base.json', 'tsconfig.base.test.json'],
   hello: ['packages/hello/', 'tsconfig.base.json'],
-  identity: ['packages/identity/', 'tsconfig.base.json'],
+  identity: ['packages/identity/', 'packages/protocol/', 'tsconfig.base.json'],
   'install-action': ['.github/actions/install/'],
   interop: ['packages/interop/', 'packages/conversation/', 'packages/protocol/', 'tsconfig.base.json', 'tsconfig.base.test.json'],
-  // Builds on protocol, conversation and interop, so a change to any runs it.
   launcher: ['packages/launcher/', 'packages/interop/', 'packages/conversation/', 'packages/protocol/', 'tsconfig.base.json'],
-  platform: ['packages/platform/', 'tsconfig.base.json', 'tsconfig.base.test.json'],
+  platform: ['packages/platform/', 'packages/protocol/', 'tsconfig.base.json', 'tsconfig.base.test.json'],
   protocol: ['packages/protocol/', 'tsconfig.base.json', 'tsconfig.base.test.json'],
 }
 
 // A change to the gate itself runs everything.
 const GATE = ['.github/workflows/gate.yml', '.github/scripts/gate.mjs']
+
+// So does a change to what every check installs, when it comes without a package
+// change. With one it is that package's version or dependency, and running all
+// of them would let one package's flaky test block another's release.
+const INSTALL = ['package.json', 'package-lock.json']
 
 const matches = (file, paths) => paths.some((p) => (p.endsWith('/') ? file.startsWith(p) : file === p))
 
@@ -38,7 +43,9 @@ const mode = process.argv[2]
 
 if (mode === 'applies') {
   const files = changedFiles()
-  const all = files.some((f) => matches(f, GATE))
+  const all =
+    files.some((f) => matches(f, GATE)) ||
+    (files.some((f) => matches(f, INSTALL)) && !files.some((f) => f.startsWith('packages/')))
   for (const [check, paths] of Object.entries(PATHS)) {
     const own = [...paths, `.github/workflows/check-${check}.yml`]
     console.log(`${check}=${all || files.some((f) => matches(f, own))}`)
