@@ -31,7 +31,7 @@
  * out, not returned as an unreachable entry: the count is the disclosure
  * (§6.14, §3.2).
  */
-import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, referenceToPointer, type LiveRelay, type SignedEvent } from '@estiva-app/protocol'
+import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, fileIdOf, referenceToPointer, type LiveRelay, type SignedEvent } from '@estiva-app/protocol'
 import {
   editTargetOf,
   groupThreads,
@@ -48,6 +48,7 @@ import {
   reactionTargetOf,
   resolutionTargetOf,
 } from '@estiva-app/conversation'
+import { carrying, eachOnce } from './answerIndex.js'
 import { commentKindsOf, resolveManifest, type ProjectionCache, type QueryFn } from './projection.js'
 import { topicList, type ListedFile } from './topics.js'
 
@@ -134,12 +135,20 @@ export async function listedConversationsOf(
     editEventsCut: false,
     olderKinds: olderKinds.get(f.address) ?? [],
   }))
+  // Where each comment came in the answer, the order its conversation keeps.
+  const place = new Map(comments.map((e, i) => [e, i]))
   for (const conversation of out) {
-    const byA = comments.filter((e) => e.kind === KIND_COMMENT && e.tags.some((t) => t[0] === 'A' && t[1] === conversation.address))
-    const byO = comments.filter((e) => e.kind === KIND_COMMENT && e.tags.some((t) => t[0] === 'O' && t[1] === conversation.file))
-    const byOlder = comments.filter((e) => conversation.olderKinds.includes(e.kind) && e.tags.some((t) => t[0] === 'a' && t[1] === conversation.address))
+    const byA = carrying(comments, 'A', conversation.address).filter((e) => e.kind === KIND_COMMENT)
+    const byO = carrying(comments, 'O', conversation.file).filter((e) => e.kind === KIND_COMMENT)
+    const byParent = carrying(comments, 'a', conversation.address)
+    const byOlder = byParent.filter((e) => conversation.olderKinds.includes(e.kind))
     conversation.commentsCut = [byA, byO, byOlder].some((answer) => answer.length >= RELAY_PAGE_CEILING)
-    conversation.events = comments.filter((e) => belongsAsComment(e, conversation))
+    // A comment's thread is about the file its `A`, its `a` or its `O` names (`isAbout`), so no other can belong. The
+    // `O` by the address's own id, as `isAbout` reads it: an entry's `file` is what its list says, and may differ.
+    const ownId = fileIdOf(conversation.address)
+    conversation.events = eachOnce([...byA, ...(ownId === undefined ? [] : carrying(comments, 'O', ownId)), ...byParent])
+      .filter((e) => belongsAsComment(e, conversation))
+      .sort((x, y) => place.get(x)! - place.get(y)!)
   }
 
   // 2. What names them by `#e`, one request for every file.

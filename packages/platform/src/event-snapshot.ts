@@ -894,20 +894,28 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       }
       return out
     }
-    let smallest: Set<string> | undefined
-    const consider = (ids: Set<string>) => {
-      if (!smallest || ids.size < smallest.size) smallest = ids
-    }
+    // Sized by the indexes before anything is gathered: gathering every list to compare them walked all the changes
+    // held for a question about one file, a fifth of the second Peek's Desk held the page for on a reopen (EVE-10).
+    let smallest: Set<string>[] | undefined
+    let fewest = Infinity
     for (const [key, value] of Object.entries(filter)) {
       if (!Array.isArray(value)) continue
-      const ids = new Set<string>()
-      if (key === 'kinds') for (const kind of value as number[]) for (const id of byKind.get(kind) ?? []) ids.add(id)
-      else if (key.startsWith('#') && key.length === 2) for (const v of value) for (const id of byTag.get(`${key[1]}:${String(v)}`) ?? []) ids.add(id)
+      let indexed: (Set<string> | undefined)[]
+      if (key === 'kinds') indexed = (value as number[]).map((kind) => byKind.get(kind))
+      else if (key.startsWith('#') && key.length === 2) indexed = value.map((v) => byTag.get(`${key[1]}:${String(v)}`))
       else continue
-      consider(ids)
+      const held = indexed.filter((ids): ids is Set<string> => ids !== undefined)
+      const size = held.reduce((sum, ids) => sum + ids.size, 0)
+      if (size < fewest) {
+        smallest = held
+        fewest = size
+      }
     }
     if (!smallest) return [...events.values()].map((stored) => stored.event)
-    return [...smallest].map((id) => events.get(id)!.event)
+    // One event may sit under several of a list's values: once each.
+    const ids = new Set<string>()
+    for (const set of smallest) for (const id of set) ids.add(id)
+    return [...ids].map((id) => events.get(id)!.event)
   }
 
   /** Add one whole answer's list values to what is covered. */
