@@ -177,7 +177,7 @@ function relayOver(events) {
       for (const e of hit) out.set(e.id, e)
       if (f.fields === 'newest') {
         const ids = new Set(hit.map((e) => e.tags.find((t) => t[0] === 'd')?.[1]))
-        for (const h of heads(events.filter((e) => e.kind === 1851 && ids.has(e.tags.find((t) => t[0] === 'O')?.[1])))) out.set(h.id, h)
+        for (const id of ids) for (const h of heads(events.filter((e) => e.kind === 1851 && e.tags.find((t) => t[0] === 'O')?.[1] === id))) out.set(h.id, h)
       }
     }
     return [...out.values()]
@@ -346,6 +346,29 @@ describe('a link to a converted file opens what it is now, with every comment (A
     assert.deepEqual(cards[naddrOf(TODO)]?.forms, [ISSUE, TODO])
     assert.equal(cards[naddrOf(TODO)]?.slots.title?.value, 'Show the empty state on Issues')
     assert.equal(cards[naddrOf(`30851:${ME}:${P}`)]?.address, `30851:${ME}:${P}`)
+  })
+
+  test('many issues made from To-dos are read in as many requests as two, each as its own link reads it (PEE-109)', async () => {
+    const files = [...asIssue, comment]
+    /** The same converted To-do under another id, every event its own. */
+    const another = (i) => {
+      const n = String(i).padStart(4, '0')
+      const ids = files.reduce((json, e, k) => json.replaceAll(e.id, `${n}${k}`.padStart(64, 'e')), JSON.stringify(files))
+      return JSON.parse(ids.replaceAll(X, `0d92165a-0d5e-4b8c-9a51-3c2f6f0e${n}`).replaceAll('Do this before', `${n}: do this before`))
+    }
+    const read = async (count) => {
+      const copies = Array.from({ length: count }, (_, i) => another(i))
+      const links = copies.map(([root]) => naddrOf(`30852:${ME}:${root.tags[0][1]}`))
+      const { query } = relayOver([manifest, project, ...copies.flat()])
+      let requests = 0
+      const found = await interop.resolveForeignObjects(links, async (filters) => (requests++, query(filters)), async () => ({}))
+      for (const [i, link] of links.entries()) {
+        assert.deepEqual(found[link], await interop.resolveForeignObject(link, query, async () => ({})))
+        assert.deepEqual(found[link].comments.map((c) => c.body), [`${String(i).padStart(4, '0')}: do this before the release.`])
+      }
+      return requests
+    }
+    assert.equal(await read(12), await read(2))
   })
 
   test("a row for the To-do's old link, read without its text, asks no text for any form, so the copy on the device can answer it (SPD-15)", async () => {
