@@ -1992,35 +1992,54 @@ describe('counting a conversation without resolving each file', () => {
     assert.deepEqual(counts, {})
   })
 
-  it('asks for exactly what the panel will show', async () => {
-    // One constant, so a saturated badge and a saturated view saturate at the
-    // same number. Asserted on the filter the counter actually sends.
+  /**
+   * A relay as buzz answers: each filter's newest `limit` (equal seconds by
+   * the lower id), within its `since` and `until`, the answers merged.
+   */
+  const clampingRelay = (events: SignedEvent[]) => {
+    const all = relay(events)
     const sent: Record<string, unknown>[][] = []
-    const spy = async (filters: Record<string, unknown>[]) => {
+    const query = async (filters: Record<string, unknown>[]) => {
       sent.push(filters)
-      return relay([manifest(), comment(ADDR_A)])(filters)
+      const out = new Map<string, SignedEvent>()
+      for (const f of filters) {
+        const { since, until, limit } = f as { since?: number; until?: number; limit?: number }
+        const page = (await all([f]))
+          .filter((e) => (since === undefined || e.created_at >= since) && (until === undefined || e.created_at <= until))
+          .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
+          .slice(0, limit ?? Infinity)
+        for (const e of page) out.set(e.id, e)
+      }
+      return [...out.values()]
     }
-    await conversationCountsOf([file(ADDR_A)], spy)
+    return { query, sent }
+  }
 
-    const countFilter = sent.flat().find((f) => Array.isArray((f as { '#a'?: string[] })['#a']))
-    assert.equal((countFilter as { limit: number }).limit, CONVERSATION_LIMIT)
+  it('counts a busy file to the panel’s limit, from its newest message', async () => {
+    // One constant, so a saturated badge and a saturated view saturate at the same number.
+    const many = Array.from({ length: CONVERSATION_LIMIT + 50 }, () => comment(ADDR_A))
+    const { query } = clampingRelay([manifest(), ...many])
+    const conversations = await conversationsOf([file(ADDR_A)], query)
+
+    assert.equal(conversations[ADDR_A].length, CONVERSATION_LIMIT)
+    assert.deepEqual(
+      conversations[ADDR_A].map((m) => m.id),
+      many.slice(-CONVERSATION_LIMIT).map((e) => e.id),
+    )
   })
 
-  it('sends one filter per file, so a busy file cannot starve the others', async () => {
-    // The single-`#a`-for-everything shape shares one limit across every file;
-    // per file the relay clamps each independently.
-    const sent: Record<string, unknown>[][] = []
-    const spy = async (filters: Record<string, unknown>[]) => {
-      sent.push(filters)
-      return relay([manifest(), comment(ADDR_A), comment(ADDR_B)])(filters)
-    }
-    await conversationCountsOf([file(ADDR_A), file(ADDR_B)], spy)
+  it('asks every file in one filter, and a busy file still starves none of the others', async () => {
+    // B's one comment is older than every one of A's 1,500, past a page of the relay's.
+    const quiet = comment(ADDR_B)
+    const busy = Array.from({ length: 1_500 }, () => comment(ADDR_A))
+    const { query, sent } = clampingRelay([manifest(), quiet, ...busy])
+    const counts = await conversationCountsOf([file(ADDR_A), file(ADDR_B)], query)
 
-    const countFilters = sent.flat().filter((f) => Array.isArray((f as { '#a'?: string[] })['#a']))
-    assert.equal(countFilters.length, 2)
-    for (const f of countFilters) {
-      assert.equal(((f as { '#a': string[] })['#a']).length, 1)
-    }
+    assert.deepEqual(counts, { [ADDR_A]: CONVERSATION_LIMIT, [ADDR_B]: 1 })
+    const first = sent.find((filters) => filters.some((f) => '#a' in f && !('#d' in f)))!
+    const commentFilters = first.filter((f) => '#a' in f)
+    assert.equal(commentFilters.length, 1, 'one filter for both files')
+    assert.deepEqual([...(commentFilters[0]['#a'] as string[])].sort(), [ADDR_A, ADDR_B].sort())
   })
 
   /*
@@ -2073,6 +2092,35 @@ describe('counting a conversation without resolving each file', () => {
     the sidebar row of a file whose only new message was a thread reply stayed
     dark on production (2026-10-06).
   */
+  it('a thousand messages in one second across other files do not hide a file’s older ones', async () => {
+    // Spread so no flooded file reaches its own share: none of them leaves the shared filter on its own.
+    const flooded = Array.from({ length: 6 }, (_, i) => `${PROJECT_KIND}:${AUTHOR}:flooded-${i}`)
+    const quiet = comment(ADDR_B)
+    const flood = Array.from({ length: 1_000 }, (_, i) => ({ ...comment(flooded[i % 6]), created_at: 1_800_000_000 }))
+    const { query } = clampingRelay([manifest(), quiet, ...flood])
+    const counts = await conversationCountsOf([...flooded, ADDR_B].map(file), query)
+
+    assert.equal(counts[ADDR_B], 1)
+    assert.deepEqual(flooded.map((a) => counts[a]), [167, 167, 167, 167, 166, 166])
+  })
+
+  it('reads each file’s replies from its own second, though the files share one filter', async () => {
+    const rootA = event({ kind: 1111, created_at: 1_700_000_100, tags: [['A', ADDR_A], ['a', ADDR_A]] })
+    const rootB = event({ kind: 1111, created_at: 1_700_000_100, tags: [['A', ADDR_B], ['a', ADDR_B]] })
+    const replyTo = (root: SignedEvent, address: string, at: number) =>
+      event({ kind: 1111, created_at: at, tags: [['A', address], ['e', root.id], ['k', '1111']] })
+    const earlyA = replyTo(rootA, ADDR_A, 1_700_000_200)
+    const lateA = replyTo(rootA, ADDR_A, 1_700_000_400)
+    const earlyB = replyTo(rootB, ADDR_B, 1_700_000_200)
+    const { query } = clampingRelay([manifest(), rootA, rootB, earlyA, lateA, earlyB])
+    const since: Record<string, number> = { [ADDR_A]: 1_700_000_300, [ADDR_B]: 1_700_000_150 }
+
+    const found = await conversationsOf([file(ADDR_A), file(ADDR_B)], query, undefined, { replies: true, repliesSince: (a) => since[a] })
+
+    assert.deepEqual(found[ADDR_A].map((m) => m.id), [rootA.id, lateA.id], 'A’s reply before its own second is not read')
+    assert.deepEqual(found[ADDR_B].map((m) => m.id), [rootB.id, earlyB.id], 'B’s is, from its earlier second')
+  })
+
   it('with replies, brings each comment thread by #A — and keeps a reply only under a root it found', async () => {
     const root = event({ kind: 1111, created_at: 1_700_000_500, tags: [['A', ADDR_A], ['a', ADDR_A]] })
     // The shape Peek wrote on production: the scope in `A`, the parent comment in `e`, no `E` or `a`.

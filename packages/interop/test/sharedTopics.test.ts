@@ -300,13 +300,13 @@ describe('topicConversations — each topic’s conversations and Peek’s dot',
     asked.length = 0
     await topicConversations(read, query, { merged, muted: new Set(), nowSeconds: NOW })
     const replies = asked.filter((f) => '#A' in f && !('authors' in f))
-    assert.deepEqual(replies.map((f) => (f['#A'] as string[])[0]).sort(), [alpha.address, echo.address].sort())
+    assert.deepEqual(replies.flatMap((f) => f['#A'] as string[]).sort(), [alpha.address, echo.address].sort())
     assert.ok(replies.every((f) => f.since === NOW - 300))
     const noFloor = relay([...world, ...talk])
     const again = await readTopics(noFloor.query, ME, { nowSeconds: NOW })
     noFloor.asked.length = 0
     await topicConversations(again, noFloor.query, { merged: {}, muted: new Set(), nowSeconds: NOW })
-    const since = noFloor.asked.find((f) => '#A' in f && (f['#A'] as string[])[0] === alpha.address)?.since
+    const since = noFloor.asked.find((f) => '#A' in f && (f['#A'] as string[]).includes(alpha.address))?.since
     assert.equal(since, THREAD_RULE_FROM)
   })
 })
