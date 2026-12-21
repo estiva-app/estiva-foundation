@@ -6,6 +6,18 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.146.4 — 2026-12-21
+
+**A topic list's activity is asked in a few wide filters, not one per topic and two per listed file.**
+`readTopicActivity` asked each target's newest event with its own filter: 1,114 filters for the agent's 142 topics and
+96 listed files, one relay statement each, 7 s for the first request. A tick's one-value filters now go through
+`newestPerValue` (0.146.3), grouped by their limit: 19 filters, the slowest request 1.2 s, the whole read 8.6 s → 3.1 s,
+measured on production as the agent, with the same activity for every topic. Each target still gets its own newest
+page, so a busy topic hides no quiet one; a page further back and the files under a listed one are sent as before,
+beside them. A tick may now be two or three requests where it was one.
+
+Manifests: no change to what a manifest may declare or how a declaration is read.
+
 ## 0.146.3 — 2026-12-21
 
 **Many files' conversations are asked in a few wide filters, not one or two per file.** `conversationsOf` sent each file
