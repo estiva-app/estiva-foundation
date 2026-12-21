@@ -270,6 +270,39 @@ function manualTimers() {
 }
 
 describe("a topic's All, a full page of comments", () => {
+  it("keeps a quiet file's comments whole beside a busy file asked in the same filter", async () => {
+    const busyD = '00000000-0000-4000-8000-0000000000b1'
+    const quietD = '00000000-0000-4000-8000-0000000000b2'
+    const busy = `30840:${QA1}:${busyD}`
+    const quiet = `30840:${QA1}:${quietD}`
+    // The quiet file's two comments are older than every one of the busy file's.
+    const stored = [
+      comment(quiet, LEAF_TEAM, 'quiet 1'),
+      comment(quiet, LEAF_TEAM, 'quiet 2'),
+      ...Array.from({ length: RELAY_PAGE_CEILING + 200 }, (_, i) => comment(busy, LEAF_TEAM, `busy ${i}`)),
+    ]
+    // As the relay answers: each filter's newest `limit`, within its `until`.
+    const { query: all } = relayOver(stored)
+    const clamped = async (filters: Filter[]) => {
+      const out = new Map<string, SignedEvent>()
+      for (const f of filters) {
+        const page = (await all([f]))
+          .filter((e) => typeof f.until !== 'number' || e.created_at <= f.until)
+          .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
+          .slice(0, (f.limit as number | undefined) ?? Infinity)
+        for (const e of page) out.set(e.id, e)
+      }
+      return [...out.values()]
+    }
+    const read = await listedConversationsOf(clamped, [
+      { file: busyD, address: busy, folder: LEAF_TEAM, entry: undefined as never, prev: { order: "", look: "" }, prevAt: 0 },
+      { file: quietD, address: quiet, folder: LEAF_TEAM, entry: undefined as never, prev: { order: "", look: "" }, prevAt: 0 },
+    ])
+    assert.equal(fileOf(read, quietD)?.events.length, 2)
+    assert.equal(fileOf(read, quietD)?.commentsCut, false)
+    assert.equal(fileOf(read, busyD)?.commentsCut, true)
+  })
+
   it('says a file whose comments fill the relay\'s page may be missing its oldest, and a file one short is whole', async () => {
     const fullD = '00000000-0000-4000-8000-0000000000f1'
     const shortD = '00000000-0000-4000-8000-0000000000f2'

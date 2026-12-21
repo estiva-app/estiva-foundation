@@ -2092,6 +2092,18 @@ describe('counting a conversation without resolving each file', () => {
     the sidebar row of a file whose only new message was a thread reply stayed
     dark on production (2026-10-06).
   */
+  it('a thousand messages in one second across other files do not hide a file’s older ones', async () => {
+    // Spread so no flooded file reaches its own share: none of them leaves the shared filter on its own.
+    const flooded = Array.from({ length: 6 }, (_, i) => `${PROJECT_KIND}:${AUTHOR}:flooded-${i}`)
+    const quiet = comment(ADDR_B)
+    const flood = Array.from({ length: 1_000 }, (_, i) => ({ ...comment(flooded[i % 6]), created_at: 1_800_000_000 }))
+    const { query } = clampingRelay([manifest(), quiet, ...flood])
+    const counts = await conversationCountsOf([...flooded, ADDR_B].map(file), query)
+
+    assert.equal(counts[ADDR_B], 1)
+    assert.deepEqual(flooded.map((a) => counts[a]), [167, 167, 167, 167, 166, 166])
+  })
+
   it('reads each file’s replies from its own second, though the files share one filter', async () => {
     const rootA = event({ kind: 1111, created_at: 1_700_000_100, tags: [['A', ADDR_A], ['a', ADDR_A]] })
     const rootB = event({ kind: 1111, created_at: 1_700_000_100, tags: [['A', ADDR_B], ['a', ADDR_B]] })

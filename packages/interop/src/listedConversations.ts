@@ -49,6 +49,7 @@ import {
   resolutionTargetOf,
 } from '@estiva-app/conversation'
 import { carrying, eachOnce } from './answerIndex.js'
+import { newestPerValue, type ValueAsk } from './newestPerValue.js'
 import { commentKindsOf, resolveManifest, type ProjectionCache, type QueryFn } from './projection.js'
 import { topicList, type ListedFile } from './topics.js'
 
@@ -114,29 +115,22 @@ export async function listedConversationsOf(
   const olderKinds = await olderKindsOf(files.map((f) => f.address), query, options.cache)
 
   /*
-    1. Comments and replies, IDS_PER_FILTER files to a filter. `readAll` pages
-    each to the end, so every file's conversation is whole and no busy file
-    starves another. A filter per file made the relay run a statement per
-    file, four at a time (21 Dec: 64 files as 128 filters 1.1 s, as 2 filters
-    0.2 s).
+    1. Comments and replies: each file's own newest RELAY_PAGE_CEILING by `A`,
+    by `O`, and by `a` in its older kinds, as one filter per file returned
+    them, so no busy file starves another (and `commentsCut` below still says
+    when one filled its share). Asked as a few wide filters (`newestPerValue`):
+    a filter per file made the relay run a statement per file, four at a time
+    (21 Dec: 64 files as 128 filters 1.1 s, as 2 filters 0.2 s).
   */
-  const byOlder = new Map<string, { kinds: number[]; addresses: string[] }>()
-  for (const f of files) {
+  const asks: ValueAsk[] = files.flatMap((f) => {
     const older = olderKinds.get(f.address) ?? []
-    if (older.length === 0) continue
-    const key = [...older].sort((a, b) => a - b).join(',')
-    const group = byOlder.get(key) ?? { kinds: older, addresses: [] }
-    group.addresses.push(f.address)
-    byOlder.set(key, group)
-  }
-  const filters = [
-    ...chunked(files.map((f) => f.address)).map((addresses) => ({ kinds: [KIND_COMMENT], '#A': addresses, limit: RELAY_PAGE_CEILING })),
-    ...chunked([...new Set(files.map((f) => f.file))]).map((ids) => ({ kinds: [KIND_COMMENT], '#O': ids, limit: RELAY_PAGE_CEILING })),
-    ...[...byOlder.values()].flatMap(({ kinds, addresses }) =>
-      chunked(addresses).map((chunk) => ({ kinds, '#a': chunk, limit: RELAY_PAGE_CEILING })),
-    ),
-  ]
-  const comments = await readAll(query, filters)
+    return [
+      { tag: '#A', value: f.address, kinds: [KIND_COMMENT] },
+      { tag: '#O', value: f.file, kinds: [KIND_COMMENT] },
+      ...(older.length > 0 ? [{ tag: '#a', value: f.address, kinds: older } as ValueAsk] : []),
+    ]
+  })
+  const comments = await newestPerValue(query, asks, RELAY_PAGE_CEILING)
 
   const out: ListedConversation[] = files.map((f) => ({
     file: f.file,

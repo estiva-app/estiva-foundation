@@ -14,8 +14,10 @@ runs one database statement per filter, four at a time, so 64 files asked as 128
 same files as 2 filters 0.2 s, and six such reads at once 4.4–5.7 s (21 Dec). Each now asks up to 100 files in one
 filter per tag and kind set. What each file gets is unchanged: `conversationsOf` keeps every file's own newest
 `CONVERSATION_LIMIT`, paging a filled filter from its oldest second down and dropping a file from the next page once it
-has them, so a busy file starves none of the others; a file's `repliesSince` is applied to it alone, though the files
-share a filter; `listedConversationsOf` still reads every comment to the end.
+has them, so a busy file starves none of the others; a second holding a whole page is asked file by file, so a burst of
+messages in one second never ends the read for the other files; a file's `repliesSince` is applied to it alone, though
+the files share a filter. `listedConversationsOf` keeps each file's own newest 1,000 by `A`, `O` and its older kinds, as
+its filter per file did, and `commentsCut` still says when a file filled its share.
 Manifests: nothing changes in what a manifest may declare or how it is read.
 
 ## 0.146.2 — 2026-12-18

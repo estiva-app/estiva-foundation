@@ -13,8 +13,9 @@
  * dropped from the next page once it has them, so no file is read past its
  * share and none is cut short by a busier one. A page that comes back short
  * ends its filter; one that fills is asked again from its oldest second down
- * (`until`), as `readAll` does. A second holding a page's worth on its own ends
- * the walk there.
+ * (`until`), as `readAll` does. A second holding a page's worth on its own is
+ * asked again value by value, so a burst on one file, or a flood naming many,
+ * never ends the walk for the others.
  */
 import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, type SignedEvent } from '@estiva-app/protocol'
 import type { QueryFn } from './projection.js'
@@ -100,6 +101,16 @@ export async function newestPerValue(query: QueryFn, asks: readonly ValueAsk[], 
     }
 
     const next: Open[] = []
+    /** Values whose filter filled a whole page inside one second: that second is asked value by value. */
+    const stalled: { o: Open; second: number }[] = []
+    const keep = (o: Open, tag: string, events: readonly SignedEvent[]) => {
+      const mine = kept.get(keyOf(o.ask)) as Map<string, SignedEvent>
+      for (const e of events) {
+        if (o.ask.since !== undefined && e.created_at < o.ask.since) continue
+        if (!o.ask.kinds.includes(e.kind)) continue
+        if (e.tags.some((t) => t[0] === tag.slice(1) && t[1] === o.ask.value)) mine.set(e.id, e)
+      }
+    }
     for (const { filter, open: members } of sent) {
       const tag = Object.keys(filter).find((k) => k.startsWith('#')) as string
       const values = new Set(filter[tag] as string[])
@@ -114,20 +125,42 @@ export async function newestPerValue(query: QueryFn, asks: readonly ValueAsk[], 
         )
         .sort(newestFirst)
         .slice(0, filter.limit)
-      for (const o of members) {
-        const mine = kept.get(keyOf(o.ask)) as Map<string, SignedEvent>
-        for (const e of page) {
-          if (o.ask.since !== undefined && e.created_at < o.ask.since) continue
-          if (e.tags.some((t) => t[0] === tag.slice(1) && t[1] === o.ask.value)) mine.set(e.id, e)
-        }
-      }
+      for (const o of members) keep(o, tag, page)
       if (page.length < filter.limit) continue
       const until = page[page.length - 1].created_at
-      if (until === filter.until) continue
+      if (until === filter.until) {
+        /*
+          A whole page in one second: moving `until` cannot get past it. One
+          file's burst (or a flood naming many files) must not end the walk
+          for the others, so each value still short of its share asks that
+          second alone, and the walk goes on below it.
+        */
+        for (const o of members) if ((kept.get(keyOf(o.ask)) as Map<string, SignedEvent>).size < perValue) stalled.push({ o, second: until })
+        continue
+      }
       for (const o of members) {
         if ((kept.get(keyOf(o.ask)) as Map<string, SignedEvent>).size >= perValue) continue
         if (o.ask.since !== undefined && until < o.ask.since) continue
         next.push({ ask: o.ask, until })
+      }
+    }
+    if (stalled.length > 0) {
+      const alone = stalled.map(({ o, second }) => ({
+        kinds: [...o.ask.kinds],
+        [o.ask.tag]: [o.ask.value],
+        since: second,
+        until: second,
+        limit: RELAY_PAGE_CEILING,
+      }))
+      const answered: SignedEvent[] = []
+      for (let start = 0; start < alone.length; start += MAX_FILTERS_PER_QUERY) {
+        answered.push(...(await query(alone.slice(start, start + MAX_FILTERS_PER_QUERY))))
+      }
+      for (const { o, second } of stalled) {
+        keep(o, o.ask.tag, answered.filter((e) => e.created_at === second))
+        if ((kept.get(keyOf(o.ask)) as Map<string, SignedEvent>).size >= perValue) continue
+        if (o.ask.since !== undefined && second - 1 < o.ask.since) continue
+        next.push({ ask: o.ask, until: second - 1 })
       }
     }
     open = next
