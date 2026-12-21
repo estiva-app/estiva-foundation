@@ -185,6 +185,39 @@ signed. `keepPlaintext` keeps the plaintext of the person's own blob beside
 the event, so an unchanged blob needs no decrypt on the next load. Never
 publish over something drawn from the copy: it may be older than the relay.
 
+### The code around the copy, one version for every app
+
+`createDeviceCopy` is what an app writes around the snapshot, written once:
+whose copy the device holds (a different person signing in wipes the last
+one's first), the wipe at sign-out in this tab and the others, the copy read
+while the page boots, every answer kept when the tab is idle, a screen
+answered from the copy alone, and the texts held from the last open. The
+database, the owner key and what else goes with the copy are the app's.
+
+```ts
+import { createCaughtUpAt, createCopyRelay, createDeviceCopy, indexedDbSnapshotStorage, ListReadRelay } from '@estiva-app/platform'
+
+const copy = createDeviceCopy({
+  storage: () => indexedDbSnapshotStorage(indexedDB, 'my-app-device-copy'),
+  ownerStorage: () => localStorage,
+  ownerKey: 'my-app-device-copy-owner',
+  version: 1,
+  caughtUpAt: createCaughtUpAt({ storageKey: 'my-app.caughtUpAt', storage: () => localStorage }),
+  forget: () => clearWhatElseNamesThePerson(),
+})
+window.addEventListener('storage', copy.followWipeElsewhere)
+
+copy.open(relayUrl, pubkey) // once signed in
+const relay = new ListReadRelay(relayUrl, signer)
+relay.onAnswer = copy.keep
+relay.onWhole = copy.keepWholeList
+const fromCopy = createCopyRelay(copy.read) // a second store draws from it first
+await copy.clear() // at sign-out
+```
+
+`createCopyReads` brings a reopen's reads up to date from it (set as the
+relay's `catchUp`), and `copyFirst` asks one read of the copy once a page load.
+
 ### Loading what is opened next, without slowing a click
 
 `createPacer` holds a tab's socket reads to the relay's meter (buzz: 50 REQs

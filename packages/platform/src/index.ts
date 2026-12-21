@@ -168,6 +168,21 @@ export {
   type StoredSnapshotEvent,
 } from './event-snapshot.js'
 export {
+  createDeviceCopy,
+  DEVICE_COPY_CLEARING,
+  DEVICE_COPY_READY_WAIT_MS,
+  DEVICE_COPY_SIGNED_OUT,
+  type DeviceCopy,
+  type DeviceCopyOptions,
+  type DeviceCopyPageRead,
+  type DeviceCopyStep,
+  type DeviceCopyTimers,
+} from './device-copy.js'
+export { createCopyRelay, NotInCopy } from './copy-relay.js'
+export { isWholeListRead, ListReadRelay } from './list-read-relay.js'
+export { copyFirst, type CopyFirst } from './copy-first.js'
+export { COMPARE_AFTER_MS, createCopyReads, type CopyReads, type CopyReadsSetup, type PlainRead } from './copy-reads.js'
+export {
   createErrorReporter,
   createHeardFailures,
   FAILURE_REASONS,
