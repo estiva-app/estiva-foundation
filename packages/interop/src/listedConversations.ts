@@ -113,15 +113,29 @@ export async function listedConversationsOf(
 
   const olderKinds = await olderKindsOf(files.map((f) => f.address), query, options.cache)
 
-  // 1. Comments and replies, two filters per file (three with older kinds), so one busy file cannot starve another.
-  const filters = files.flatMap((f) => {
+  /*
+    1. Comments and replies, IDS_PER_FILTER files to a filter. `readAll` pages
+    each to the end, so every file's conversation is whole and no busy file
+    starves another. A filter per file made the relay run a statement per
+    file, four at a time (21 Dec: 64 files as 128 filters 1.1 s, as 2 filters
+    0.2 s).
+  */
+  const byOlder = new Map<string, { kinds: number[]; addresses: string[] }>()
+  for (const f of files) {
     const older = olderKinds.get(f.address) ?? []
-    return [
-      { kinds: [KIND_COMMENT], '#A': [f.address], limit: RELAY_PAGE_CEILING },
-      { kinds: [KIND_COMMENT], '#O': [f.file], limit: RELAY_PAGE_CEILING },
-      ...(older.length > 0 ? [{ kinds: older, '#a': [f.address], limit: RELAY_PAGE_CEILING }] : []),
-    ]
-  })
+    if (older.length === 0) continue
+    const key = [...older].sort((a, b) => a - b).join(',')
+    const group = byOlder.get(key) ?? { kinds: older, addresses: [] }
+    group.addresses.push(f.address)
+    byOlder.set(key, group)
+  }
+  const filters = [
+    ...chunked(files.map((f) => f.address)).map((addresses) => ({ kinds: [KIND_COMMENT], '#A': addresses, limit: RELAY_PAGE_CEILING })),
+    ...chunked([...new Set(files.map((f) => f.file))]).map((ids) => ({ kinds: [KIND_COMMENT], '#O': ids, limit: RELAY_PAGE_CEILING })),
+    ...[...byOlder.values()].flatMap(({ kinds, addresses }) =>
+      chunked(addresses).map((chunk) => ({ kinds, '#a': chunk, limit: RELAY_PAGE_CEILING })),
+    ),
+  ]
   const comments = await readAll(query, filters)
 
   const out: ListedConversation[] = files.map((f) => ({

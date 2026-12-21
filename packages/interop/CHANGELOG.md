@@ -6,6 +6,18 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.146.3 — 2026-12-21
+
+**Many files' conversations are asked in a few wide filters, not one or two per file.** `conversationsOf` sent each file
+its own `#a` filter and, with `replies`, its own `#A` filter; `listedConversationsOf` two or three per file. The relay
+runs one database statement per filter, four at a time, so 64 files asked as 128 filters took 1.1 s at Miky's size, the
+same files as 2 filters 0.2 s, and six such reads at once 4.4–5.7 s (21 Dec). Each now asks up to 100 files in one
+filter per tag and kind set. What each file gets is unchanged: `conversationsOf` keeps every file's own newest
+`CONVERSATION_LIMIT`, paging a filled filter from its oldest second down and dropping a file from the next page once it
+has them, so a busy file starves none of the others; a file's `repliesSince` is applied to it alone, though the files
+share a filter; `listedConversationsOf` still reads every comment to the end.
+Manifests: nothing changes in what a manifest may declare or how it is read.
+
 ## 0.146.2 — 2026-12-18
 
 **Converted files, and files of one named type, are read together** (PEE-109). `resolveForeignObjects` read every file

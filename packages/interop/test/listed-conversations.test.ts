@@ -198,6 +198,8 @@ describe("a topic's All, read cold", () => {
     const { query, calls } = relayOver(pages.flatMap((p) => p.events))
     const read = await listedConversationsOf(query, pages.map((p) => p.listed))
     assert.equal(calls.length, 2)
+    // One filter per tag for all eight, not one per file: the relay runs a statement per filter (21 Dec).
+    assert.deepEqual(calls[0].map((f) => Object.keys(f).find((k) => k.startsWith('#'))).sort(), ['#A', '#O'])
     assert.deepEqual(read.files.map((f) => f.events.length), new Array(8).fill(2))
   })
 

@@ -1,0 +1,141 @@
+/**
+ * The newest events about each of many files, asked in a few wide filters
+ * rather than one filter per file.
+ *
+ * The relay runs one database statement per filter, four at a time (buzz
+ * `FILTER_QUERY_CONCURRENCY`), so 64 files asked as 128 filters took 1.1 s,
+ * and the same files as 2 filters 0.2 s (21 Dec, at Miky's size). Six such
+ * reads at once queued for 4.4–5.7 s.
+ *
+ * A filter per file was there so one busy file could not starve another: each
+ * got its own `limit`. That stays, here on the device: every value keeps the
+ * newest `perValue` events its own filter would have returned, and a value is
+ * dropped from the next page once it has them, so no file is read past its
+ * share and none is cut short by a busier one. A page that comes back short
+ * ends its filter; one that fills is asked again from its oldest second down
+ * (`until`), as `readAll` does. A second holding a page's worth on its own ends
+ * the walk there.
+ */
+import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, type SignedEvent } from '@estiva-app/protocol'
+import type { QueryFn } from './projection.js'
+
+/** One value's own filter, as it would have been sent alone. */
+export interface ValueAsk {
+  /** The tag, `#a` or `#A`. */
+  tag: `#${string}`
+  /** The tag's value: the file's address. */
+  value: string
+  kinds: readonly number[]
+  /** The second its events are read from; undefined reads them all. */
+  since?: number
+}
+
+/** How many values one filter carries, as `listedConversationsOf` asks them. */
+export const VALUES_PER_FILTER = 100
+
+const keyOf = (ask: ValueAsk) => `${ask.tag}\u0000${[...ask.kinds].sort((a, b) => a - b).join(',')}\u0000${ask.value}`
+const groupOf = (ask: ValueAsk) => `${ask.tag}\u0000${[...ask.kinds].sort((a, b) => a - b).join(',')}`
+
+function newestFirst(a: SignedEvent, b: SignedEvent): number {
+  return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+const carries = (event: SignedEvent, tag: string, values: ReadonlySet<string>) =>
+  event.tags.some((t) => t[0] === tag && t[1] !== undefined && values.has(t[1]))
+
+interface Open {
+  ask: ValueAsk
+  until?: number
+}
+
+interface Sent {
+  filter: { kinds: number[]; limit: number; since?: number; until?: number } & Record<string, unknown>
+  open: Open[]
+}
+
+/**
+ * Every event each ask's own filter (`{kinds, [tag]: [value], limit: perValue, since}`)
+ * would have returned, in as few filters as {@link VALUES_PER_FILTER} allows.
+ * Each event once, in no particular order.
+ */
+export async function newestPerValue(query: QueryFn, asks: readonly ValueAsk[], perValue: number): Promise<SignedEvent[]> {
+  const kept = new Map<string, Map<string, SignedEvent>>()
+  const unique = new Map<string, ValueAsk>()
+  for (const ask of asks) if (!unique.has(keyOf(ask))) unique.set(keyOf(ask), ask)
+  for (const key of unique.keys()) kept.set(key, new Map())
+  let open: Open[] = [...unique.values()].map((ask) => ({ ask }))
+
+  while (open.length > 0) {
+    // Values that share a tag, kinds and page boundary share a filter.
+    const groups = new Map<string, Open[]>()
+    for (const o of open) {
+      const g = `${groupOf(o.ask)}\u0000${o.until ?? ''}`
+      groups.set(g, [...(groups.get(g) ?? []), o])
+    }
+    const sent: Sent[] = []
+    for (const members of groups.values()) {
+      for (let start = 0; start < members.length; start += VALUES_PER_FILTER) {
+        const chunk = members.slice(start, start + VALUES_PER_FILTER)
+        const { tag, kinds } = chunk[0].ask
+        const sinces = chunk.map((o) => o.ask.since)
+        // The oldest second any of them reads from; a value with none reads all.
+        const since = sinces.some((s) => s === undefined) ? undefined : Math.min(...(sinces as number[]))
+        const until = chunk[0].until
+        sent.push({
+          filter: {
+            kinds: [...kinds],
+            [tag]: chunk.map((o) => o.ask.value),
+            limit: RELAY_PAGE_CEILING,
+            ...(since === undefined ? {} : { since }),
+            ...(until === undefined ? {} : { until }),
+          },
+          open: chunk,
+        })
+      }
+    }
+
+    const events: SignedEvent[] = []
+    for (let start = 0; start < sent.length; start += MAX_FILTERS_PER_QUERY) {
+      events.push(...(await query(sent.slice(start, start + MAX_FILTERS_PER_QUERY).map((s) => s.filter))))
+    }
+
+    const next: Open[] = []
+    for (const { filter, open: members } of sent) {
+      const tag = Object.keys(filter).find((k) => k.startsWith('#')) as string
+      const values = new Set(filter[tag] as string[])
+      // What this filter alone was answered: another filter's events never land on its page.
+      const page = events
+        .filter(
+          (e) =>
+            filter.kinds.includes(e.kind) &&
+            carries(e, tag.slice(1), values) &&
+            (filter.since === undefined || e.created_at >= filter.since) &&
+            (filter.until === undefined || e.created_at <= filter.until),
+        )
+        .sort(newestFirst)
+        .slice(0, filter.limit)
+      for (const o of members) {
+        const mine = kept.get(keyOf(o.ask)) as Map<string, SignedEvent>
+        for (const e of page) {
+          if (o.ask.since !== undefined && e.created_at < o.ask.since) continue
+          if (e.tags.some((t) => t[0] === tag.slice(1) && t[1] === o.ask.value)) mine.set(e.id, e)
+        }
+      }
+      if (page.length < filter.limit) continue
+      const until = page[page.length - 1].created_at
+      if (until === filter.until) continue
+      for (const o of members) {
+        if ((kept.get(keyOf(o.ask)) as Map<string, SignedEvent>).size >= perValue) continue
+        if (o.ask.since !== undefined && until < o.ask.since) continue
+        next.push({ ask: o.ask, until })
+      }
+    }
+    open = next
+  }
+
+  const out = new Map<string, SignedEvent>()
+  for (const mine of kept.values()) {
+    for (const e of [...mine.values()].sort(newestFirst).slice(0, perValue)) out.set(e.id, e)
+  }
+  return [...out.values()]
+}

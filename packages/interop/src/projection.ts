@@ -32,6 +32,7 @@ import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile
   them), a reply is never a root, and `ts` is trusted only inside its own second.
 */
 import { carrying, eachOnce, newestOf, versionsOf } from './answerIndex.js'
+import { newestPerValue, type ValueAsk } from './newestPerValue.js'
 import { anchorsOf, byOrder, isCommentOn, isReply, MAX_MENTIONED_PEOPLE, mentionTagsFor, orderingMs } from '@estiva-app/conversation'
 
 /**
@@ -398,8 +399,8 @@ export function rootOf(event: SignedEvent): string {
  * state itself is not this package's business, so nothing here knows a marker;
  * the consumer brings its own rule.
  *
- * Everything the count's doc says holds here: one filter per file, chunked at
- * `MAX_FILTERS_PER_QUERY`, attributed by every `a` tag, deduplicated across
+ * Everything the count's doc says holds here: each file's own newest
+ * `CONVERSATION_LIMIT`, asked in a few wide filters (`newestPerValue`), attributed by every `a` tag, deduplicated across
  * filters, and a file with no address is absent rather than empty. Messages are
  * returned oldest first.
  *
@@ -484,11 +485,19 @@ export async function conversationsOf(
   const conversations: Record<string, ConversationMessage[]> = {}
   for (const a of asked) conversations[a.ref] = []
 
-  const filters: Record<string, unknown>[] = asked.flatMap((a) => {
-    if (!options.replies) return [a.filter]
+  /*
+    Each file's own filters, asked as a few wide ones (`newestPerValue`): one
+    filter per file made the relay run a statement per file, four at a time,
+    and six lists of 64 files took 4.4–5.7 s (21 Dec). Each file still gets
+    the newest CONVERSATION_LIMIT its own filter would have returned, so a
+    busy file starves none of the others.
+  */
+  const valueAsks: ValueAsk[] = asked.flatMap((a) => {
+    const own: ValueAsk = { tag: '#a', value: a.address, kinds: a.filter.kinds }
+    if (!options.replies) return [own]
     const since = options.repliesSince?.(a.address)
-    if (since === null) return [a.filter]
-    return [a.filter, { kinds: [KIND_COMMENT], '#A': [a.address], limit: CONVERSATION_LIMIT, ...(since === undefined ? {} : { since }) }]
+    if (since === null) return [own]
+    return [own, { tag: '#A', value: a.address, kinds: [KIND_COMMENT], ...(since === undefined ? {} : { since }) }]
   })
   /** The file in this list an event is a comment on (§6.4), by every `a` it carries. */
   const commentedFile = (event: SignedEvent): string | undefined =>
@@ -499,8 +508,8 @@ export async function conversationsOf(
   /** Replies, kept until every root is in: which file a reply is in is its root's. */
   const replies: SignedEvent[] = []
   const seen = new Set<string>()
-  for (let start = 0; start < filters.length; start += MAX_FILTERS_PER_QUERY) {
-    const events = await query(filters.slice(start, start + MAX_FILTERS_PER_QUERY))
+  {
+    const events = await newestPerValue(query, valueAsks, CONVERSATION_LIMIT)
     for (const event of events) {
       // A relay may answer one event under two filters; counting it twice would
       // inflate the badge above what the panel then shows.
