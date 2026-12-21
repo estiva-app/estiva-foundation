@@ -1,5 +1,24 @@
 # @estiva-app/platform
 
+## 0.30.0 — 2026-12-21
+
+The code each app wrote around its copy on the device is here, once, so Peek, Ship and Leaf use one version (Leaf opens
+instantly, e52a0229). Moved from Ship, whose reopen it has run since SPD-4–6:
+
+- `createDeviceCopy`: whose copy the device holds (a different person signing in wipes the last one's first, and a
+  wipe that fails is tried again by the next page), the wipe at sign-out in this tab and the others
+  (`followWipeElsewhere`), the copy read while the page boots (`readEarly`), every relay answer kept when the tab is
+  idle, a screen answered from the copy alone, and the texts held from the last open. The database, the owner key, the
+  version, what else goes with the copy (`forget`), whether a read of a file's text is answered from it
+  (`answersOpens`) and the speed kit's marks are each app's.
+- `createCopyRelay` and `NotInCopy`: the copy as a read-only `Relay`, refusing a pass it cannot answer whole.
+- `ListReadRelay` and `isWholeListRead`: a list read asked in one request, every answer heard (`onAnswer`, `onWhole`),
+  a reopen's reads caught up (`catchUp`).
+- `createCopyReads`: a reopen's reads caught up from the copy, quick first and compared in full `compareAfterMs` later.
+- `copyFirst`: one read asked of the copy once a page load.
+
+Additive; no caller changes.
+
 ## 0.29.0 — 2026-12-18
 
 A page-open timing also says how long the page **could not respond** (EVE-10; record
