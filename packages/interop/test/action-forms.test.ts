@@ -4,7 +4,8 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildActionEvents, resolveForeignObject, type ManifestAction, type SignedEvent } from '../dist/index.js'
+import type { SignedEvent } from '@estiva-app/protocol'
+import { buildActionEvents, resolveForeignObject, type ManifestAction } from '../dist/index.js'
 
 const OWNER = 'a'.repeat(64)
 const APP = 'b'.repeat(64)
