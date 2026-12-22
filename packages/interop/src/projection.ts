@@ -1139,7 +1139,7 @@ function resolveActions(
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
     if (!applies(action)) continue
-    // Offered only in a form SPEC §7.3 gives an action, which is what `buildActionEvent` builds.
+    // Offered only in a form this library reads, which is what `buildActionEvent` builds.
     if (!actionFormOf(action, kind, manifest)) continue
     // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
@@ -7935,8 +7935,9 @@ export interface ActionEventArgs {
  */
 export function buildActionEvent(args: ActionEventArgs): UnsignedActionEvent | string {
   const declared = args.manifest.actions?.find((a) => a.id === args.actionId)
-  if (declared && marksDeleted(declared, args)) return buildOneActionEvent(args)
-  if (declared?.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
+  // One that is no action is answered there, with a sentence, before anything reads what it emits.
+  if (!declared || !actionFormOf(declared, args.kind, args.manifest) || marksDeleted(declared, args)) return buildOneActionEvent(args)
+  if (declared.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
     return `"${declared.label}" is followed by a team command, so it is built with buildActionEvents.`
   }
   return buildOneActionEvent(args)

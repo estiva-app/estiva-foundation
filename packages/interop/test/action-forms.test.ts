@@ -1,11 +1,11 @@
 /**
- * What an action in a manifest may be — SPEC §7.3's forms, asked the way an app asks: which actions a file offers, and
+ * The forms of an action this library reads (SPEC §7.3), asked the way an app asks: which actions a file offers, and
  * what event pressing one writes. Every form a manifest declares today sits beside the ones that are none.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { buildActionEvents, resolveForeignObject, type ManifestAction } from '../dist/index.js'
+import { buildActionEvent, buildActionEvents, resolveForeignObject, type ManifestAction } from '../dist/index.js'
 
 const OWNER = 'a'.repeat(64)
 const APP = 'b'.repeat(64)
@@ -23,7 +23,7 @@ const VOCABULARIES = {
     { value: 'todo', label: 'To do', colour: 'neutral', stage: 'open' },
     { value: 'done', label: 'Done', colour: 'green', stage: 'done' },
   ],
-  people: [{ value: PERSON, label: 'Normal', colour: 'neutral' }],
+  people: [{ value: PERSON, label: 'Person', colour: 'neutral' }],
 }
 
 const TEXT = { type: 'string' }
@@ -55,12 +55,16 @@ const contentOf = (kind: number, actions: unknown[], over: Content = {}) => ({
   kindUnderTest: kind,
 })
 
+/** Kinds that are none of the table's, from each of the ranges NIP-01 gives kinds. */
+const TABLE = [5, 1111, 1851, 30840, 30842, 30850, 30851]
+const OTHER_KINDS = [...Array(10).keys(), ...Array.from({ length: 45 }, (_, i) => i * 1000 + 850), ...Array.from({ length: 30 }, (_, i) => 9000 + i), ...Array.from({ length: 12 }, (_, i) => 30842 + i)].filter((kind) => !TABLE.includes(kind))
+
 /** A normal action beside the one under test: a file that offers nothing at all would prove nothing. */
 const CONTROL = { id: 'control', label: 'Rename', emits: { kind: 1851, field: 'title' }, input: TEXT }
 const TEAM_CONTROL = { id: 'control', label: 'New issue', emits: { kind: ISSUE }, input: form({ title: TEXT }, ['title']) }
 
 const controlFor = (kind: number) => ({ ...(kind === 39000 ? TEAM_CONTROL : CONTROL), appliesTo: String(kind) })
-const underTest = (declared: Declared, kind: number) => ({ id: 'one', label: 'Next step', appliesTo: String(kind), ...declared })
+const underTest = (declared: Declared, kind: number) => ({ id: 'one', label: 'Test action', appliesTo: String(kind), ...declared })
 
 /** The ids a file of `kind` offers when its app declares the control and `declared`. */
 async function offered(declared: unknown, kind: number, over: Content = {}): Promise<string[]> {
@@ -98,7 +102,7 @@ async function isNoAction(declared: Declared, kind: number, value: string | Reco
   assert.equal(typeof built, 'string', `built ${JSON.stringify(built)}`)
 }
 
-describe('the forms an action takes (SPEC §7.3)', () => {
+describe('the forms an action takes', () => {
   it('a change to a file, a comment, and a new file are offered and written', async () => {
     const change = await isAnAction({ emits: { kind: 1851, field: 'status' }, input: { type: 'string', enum: 'statuses' } }, ISSUE, 'done', 1851)
     assert.deepEqual(change.tags.filter((t) => ['field', 'value', 'stage'].includes(t[0]!)), [['field', 'status'], ['value', 'done'], ['stage', 'status', 'done']])
@@ -118,7 +122,7 @@ describe('the forms an action takes (SPEC §7.3)', () => {
   })
 
   it('a kind that is not a change, a comment or a file is no action, as a button and as a form', async () => {
-    for (const kind of [0, 1, 7, 9, 1852, 9000, 9001, 9002, 9007, 9008, 9021, 9022, 9030, 30078, 31989, 31990, 39000, 41010]) {
+    for (const kind of OTHER_KINDS) {
       await isNoAction({ emits: { kind }, input: TEXT }, ISSUE, 'x')
       await isNoAction({ emits: { kind, field: 'status' }, input: TEXT }, ISSUE, 'x')
       await isNoAction({ emits: { kind, scope: 'address' }, input: TEXT }, ISSUE, 'x')
@@ -138,7 +142,7 @@ describe('the forms an action takes (SPEC §7.3)', () => {
 
   it('a change is written in the protocol’s own tags', async () => {
     const change = { emits: { kind: 1851, field: 'true' }, input: TEXT }
-    for (const over of [{ fieldTag: 'value', valueTag: 'field' }, { targetTag: 'p' }, { fieldTag: 'set' }, { valueTag: 'p' }, { changeKind: 9000 }]) {
+    for (const over of [{ fieldTag: 'value', valueTag: 'field' }, { targetTag: 'target' }, { fieldTag: 'f' }, { valueTag: 'v' }, { changeKind: 1234 }]) {
       // The control is a change too, so an app whose changes are written otherwise offers neither.
       await isNoAction(change, ISSUE, 'x', { records: { ...RECORDS, ...over } }, [])
     }
@@ -158,9 +162,12 @@ describe('the forms an action takes (SPEC §7.3)', () => {
   })
 
   it('a new file’s property is a name of its own, never a tag with a meaning', async () => {
-    for (const name of ['p', 'h', 'd', 'a', 'K', 'set', 'field', 'value', 'prev', 'stage', 'expiration', 'writers', 'private', 'buzz-channel', 'content-format', 'auth', `member:${PERSON}`, '-', ' title']) {
+    for (const name of ['p', 'h', 'd', 'a', 'K', 'set', 'field', 'value', 'prev', 'stage', 'expiration', 'writers', 'private', 'buzz-channel', 'content-format', 'auth', 'delegate', `member:${PERSON}`, '-', ' title']) {
       await isNoAction({ emits: { kind: ISSUE }, input: form({ title: TEXT, [name]: TEXT }) }, PROJECT, { title: 'x', [name]: 'y' })
     }
+    // One written as the file's text has a name of its own.
+    const written = await isAnAction({ emits: { kind: ISSUE }, input: form({ title: TEXT, message: { type: 'string', target: 'content' } }) }, PROJECT, { title: 'x', message: 'y' }, ISSUE)
+    assert.deepEqual([written.content, written.tags.map((t) => t[0])], ['y', ['d', 'title', 'h']])
     await isNoAction({ emits: { kind: ISSUE, setTag: 'p', toAddressOf: 'self' }, input: form({ title: TEXT }) }, PROJECT, { title: 'x' })
     // A named type's first record is written another way (§6.1), so no form makes one.
     await isNoAction({ emits: { kind: 30852 }, input: form({ title: TEXT }) }, PROJECT, { title: 'x' })
@@ -168,8 +175,8 @@ describe('the forms an action takes (SPEC §7.3)', () => {
 
   it('a person is picked from the people, not from options', async () => {
     const person = { type: 'pubkey', enum: 'people' }
-    await isNoAction({ emits: { kind: 1851, field: 'priority' }, input: person }, ISSUE, PERSON)
-    await isNoAction({ emits: { kind: ISSUE }, input: form({ title: TEXT, priority: person }) }, PROJECT, { title: 'x', priority: PERSON })
+    await isNoAction({ emits: { kind: 1851, field: 'assignee' }, input: person }, ISSUE, PERSON)
+    await isNoAction({ emits: { kind: ISSUE }, input: form({ title: TEXT, assignee: person }) }, PROJECT, { title: 'x', assignee: PERSON })
   })
 
   it('a comment is typed, not picked from options', async () => {
@@ -189,7 +196,7 @@ describe('the forms an action takes (SPEC §7.3)', () => {
   })
 
   it('an action that cannot be read is left out, and the ones beside it stay', async () => {
-    const at = { id: 'one', label: 'Next step', appliesTo: String(ISSUE) }
+    const at = { id: 'one', label: 'Test action', appliesTo: String(ISSUE) }
     const odd: unknown[] = [
       null, 'comment', [], at, { ...at, emits: null }, { ...at, emits: { kind: '1851', field: 'status' }, input: TEXT },
       { ...at, emits: { kind: 1851, field: ['status'] }, input: TEXT }, { ...at, emits: { kind: 1851, field: 'status' }, input: 'string' },
@@ -200,6 +207,12 @@ describe('the forms an action takes (SPEC §7.3)', () => {
       { ...at, label: { text: 'x' }, emits: { kind: 1851, field: 'status' }, input: TEXT },
     ]
     for (const one of odd) assert.deepEqual(await offered(one, ISSUE), ['control'], JSON.stringify(one))
+    // Built from a manifest its caller read itself, each is answered with a sentence.
+    for (const one of odd.slice(3)) {
+      const args = { manifest: contentOf(ISSUE, [one]) as unknown as { actions: ManifestAction[] }, kind: ISSUE, address: `${ISSUE}:${OWNER}:${D}`, objectAuthor: OWNER, folder: TEAM, actionId: 'one', value: 'x', pubkey: OWNER, createdAtMs: 1_760_000_000_000 }
+      assert.equal(typeof buildActionEvent(args), 'string', JSON.stringify(one))
+      assert.equal(typeof buildActionEvents(args), 'string', JSON.stringify(one))
+    }
     // On a team, where every app's creations are offered together.
     for (const one of odd) assert.deepEqual(await offered(one && typeof one === 'object' && !Array.isArray(one) ? { ...one, appliesTo: '39000' } : one, 39000), ['control'], JSON.stringify(one))
   })

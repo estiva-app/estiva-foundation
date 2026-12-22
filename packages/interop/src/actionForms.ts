@@ -1,8 +1,8 @@
 /**
- * The forms an action in a manifest takes — SPEC §7.3's table, checked in one place.
+ * The forms of an action this library reads (SPEC §7.3), checked in one place.
  *
- * A declaration is JSON another app wrote, so nothing here trusts a type: what is not one of these forms has no form,
- * and an action with no form is neither offered nor built. The check never throws, so one malformed action costs its
+ * A declaration is JSON, so each part's type is checked: what is not one of these forms has no form, and an action
+ * with no form is neither offered nor built. The check never throws, so one malformed action costs its
  * manifest nothing but itself.
  *
  * | form | what it writes |
@@ -38,12 +38,15 @@ export interface FormContext {
  */
 const CREATED_KINDS: readonly number[] = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE)
 
-/** A property's name is the tag it is written to (SPEC §7.3): two characters or more, so never a tag a relay indexes. */
+/**
+ * A property's name is the tag it is written to (SPEC §7.3): two characters or more, so never a tag a relay indexes.
+ * One whose `target` is `content` writes no tag, so its name is only its own.
+ */
 const PROPERTY_NAME = /^[A-Za-z][A-Za-z0-9._-]+$/
 
 /** Tags the protocol, or a relay, gives a meaning on an event: never a property's. */
 const PROTOCOL_TAGS: ReadonlySet<string> = new Set([
-  'actor', 'auth', 'based', 'block', 'broadcast', 'buzz-channel', 'company', 'content-format', 'delegation', 'embed',
+  'actor', 'auth', 'based', 'block', 'broadcast', 'buzz-channel', 'company', 'content-format', 'delegate', 'delegation', 'embed',
   'emoji', 'expiration', 'field', 'form', 'from', 'front', 'front-of', 'imeta', 'link-preview', 'member', 'message', 'of',
   'part', 'prev', 'private', 'proxy', 'quote', 'relay', 'role', 'service', 'set', 'stage', 'ts', 'ttl', 'urgent', 'value',
   'visibility', 'writers',
@@ -96,7 +99,7 @@ function propertyIsReadable(name: string, declared: unknown, vocabularies: unkno
   return (
     !!spec &&
     PROPERTY_NAME.test(name) &&
-    !PROTOCOL_TAGS.has(name.toLowerCase()) &&
+    (spec.target === 'content' || !PROTOCOL_TAGS.has(name.toLowerCase())) &&
     personHasNoOptions(spec) &&
     vocabularyIsReadable(spec.enum, vocabularies)
   )

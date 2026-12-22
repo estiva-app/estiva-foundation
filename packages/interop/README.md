@@ -287,15 +287,15 @@ That is the model being honest, not a gap.
 
 ### The forms an action takes (0.147.0)
 
-An action is one of these, on the kind it is offered on. Anything else in a
-manifest is not offered, `buildActionEvent` answers with a sentence instead of an
+These are the forms this library reads today, on the kind an action is offered on;
+more may be added. Anything else in a manifest is not offered, `buildActionEvent` answers with a sentence instead of an
 event, and the actions beside it are unaffected.
 
 | Form | Declares |
 | --- | --- |
 | a change to a file | `emits.kind` `1851` and a `field`, under `records` in the protocol's own tags (`a`, `field`, `value`). A field has no `:` and is not `form`: those are the protocol's own |
 | a comment | `emits.kind` `1111`, `scope: "address"`, a plain text input with no `enum` |
-| a new file | `emits.kind` `30840`, `30842`, `30850` or `30851`, `setTag` `a` or none. A property's name is two or more letters, digits, `.`, `-` or `_`, starts with a letter, and is not a tag the protocol gives a meaning |
+| a new file | `emits.kind` `30840`, `30842`, `30850` or `30851`, `setTag` `a` or none. A property's name is two or more letters, digits, `.`, `-` or `_`, starts with a letter, and is not a tag the protocol gives a meaning (one with `target: "content"` writes no tag, so it may be) |
 | a file's delete | the `deleted` field, or an older listing's `emits.kind` `5` |
 
 A `type: "pubkey"` input or property takes no `enum`: a person is picked from the
