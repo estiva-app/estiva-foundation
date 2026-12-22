@@ -13,10 +13,11 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-copy-on-the-device-catches-up-with-nip-77.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-reopen-asks-what-is-new-first-and-compares-in-full-after.md
  */
-import type { SignedEvent } from '@estiva-app/protocol'
+import type { ReconcileOutcome, SignedEvent } from '@estiva-app/protocol'
 import type { CaughtUpAt } from './caught-up-at.js'
-import { quickable, type CopyCatchUp } from './copy-catch-up.js'
+import { isList, quickable, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
 import type { EventSnapshot, SnapshotFilter } from './event-snapshot.js'
+import type { ReadLane } from './read-pacer.js'
 import type { LanedSocketReader } from './socket-reader.js'
 
 /** A question answered quickly on a reopen is compared in full this long after, in the background, by default. */
@@ -25,24 +26,49 @@ export const COMPARE_AFTER_MS = 20_000
 /** The read over HTTP, not kept in the copy: what a catch-up asks for what is new and fetches by id. */
 export type PlainRead = (filters: Record<string, unknown>[]) => Promise<SignedEvent[]>
 
+/**
+ * {@link PlainRead} for an app whose reads say a refusal instead of throwing it, and have a lane: `ahead` for the
+ * comparison in the background. What it throws (nobody to sign, the relay not reached) ends the catch-up as it is.
+ */
+export type CopyAsk = (filters: Record<string, unknown>[], lane: ReadLane) => Promise<CopyCatchUpAnswer>
+
+export interface CopyReadOptions {
+  /** Whose read this is: {@link CopyReadsSetup.me} by default. */
+  me?: string
+  /** The read's lane now, asked for each comparison: a read loaded ahead becomes a click once the person asks for it. */
+  lane?(): ReadLane
+  /** Catch up on the open that first fills the copy too (`DeviceCopy.toCatchUp`): a screen gone back to within a visit. */
+  firstOpen?: boolean
+}
+
 export interface CopyReadsSetup {
   /** The copy to catch up from, and where an answer asked plainly is kept: the app's {@link DeviceCopy}. */
   copy: {
-    toCatchUp(relayUrl: string, pubkey: string): Promise<EventSnapshot | null>
+    toCatchUp(relayUrl: string, pubkey: string, options?: { firstOpen?: boolean }): Promise<EventSnapshot | null>
     keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
   }
   catchUp: CopyCatchUp
   caughtUpAt: CaughtUpAt
-  /** The tab's socket reader, which compares (NIP-77) on the app's share of the person's allowance. */
-  reader(): LanedSocketReader
+  /** The tab's socket reader, which compares (NIP-77) on the app's share of the person's allowance. None, or one that cannot compare, and every read is asked as before. */
+  reader(): Pick<LanedSocketReader, 'reconcile' | 'canReconcile'> | null | undefined
   /** Who is signed in: nobody, and every read is asked as before. */
   me(): string | null | undefined
-  /** Whether this relay compares: one that cannot is asked as before, since asked only what is new nothing would ever find what went away. */
-  speaksNip77(relayUrl: string): boolean | Promise<boolean>
+  /**
+   * Whether this relay compares: one that cannot is asked as before, since asked only what is new nothing would ever
+   * find what went away. Left out, the catch-up itself asks before its first comparison ({@link CopyCatchUp}).
+   */
+  speaksNip77?(relayUrl: string): boolean | Promise<boolean>
   /** A full comparison after a quick answer changed what the screen drew: it reads again. */
-  changedLater(): void
+  changedLater?(): void
   /** {@link COMPARE_AFTER_MS} by default. */
   compareAfterMs?: number
+  /**
+   * How long one comparison of a file list stands for the same list, held at the same versions, asked again: two
+   * screens that each name a project's list among others caught it up twice, 4 s apart (THE-19). 0 by default: each asks.
+   */
+  listStandsMs?: number
+  /** Moves with every write from this tab: a comparison from before a write never stands for a read after it. */
+  writes?(): number
   timers?: { setTimeout(run: () => void, ms: number): unknown }
 }
 
@@ -52,6 +78,8 @@ export interface CopyReads {
    * empty, no sign-in, a socket that cannot compare now, or questions the copy holds too little of.
    */
   catchUpFromCopy(relayUrl: string, filters: Record<string, unknown>[], plain: PlainRead): Promise<SignedEvent[] | null>
+  /** {@link catchUpFromCopy} for an app whose reads have lanes and answer a refusal ({@link CopyAsk}): so does this. */
+  catchUp(relayUrl: string, filters: Record<string, unknown>[], ask: CopyAsk, options?: CopyReadOptions): Promise<CopyCatchUpAnswer | null>
   /** A whole answer, from the relay or a catch-up: the next reopen asks these questions only what is newer. */
   noteAnswered(relayUrl: string, pubkey: string, filters: Record<string, unknown>[], at?: number): void
 }
@@ -59,6 +87,7 @@ export interface CopyReads {
 export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   const { copy, catchUp, caughtUpAt } = setup
   const compareAfterMs = setup.compareAfterMs ?? COMPARE_AFTER_MS
+  const listStandsMs = setup.listStandsMs ?? 0
   const host = globalThis as unknown as { setTimeout(run: () => void, ms: number): unknown }
   const timers = setup.timers ?? { setTimeout: (run, ms) => host.setTimeout(run, ms) }
 
@@ -68,65 +97,123 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     if (quick.length) caughtUpAt.noteCaughtUp(relayUrl, pubkey, quick, at)
   }
 
+  /** List comparisons on the way or still standing, by the question and the versions the copy held for it. */
+  const lists = new Map<string, { outcome: Promise<ReconcileOutcome>; until: number }>()
+
+  function compare(relayUrl: string, me: string, lane: ReadLane, filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<ReconcileOutcome> {
+    const reader = setup.reader()
+    const once = (): Promise<ReconcileOutcome> =>
+      reader?.reconcile ? reader.reconcile(relayUrl, filter, held, me, { lane }) : Promise.resolve({ ok: false, reason: 'unsupported', message: 'no socket reader' })
+    if (!listStandsMs || !isList(filter)) return once()
+    const now = Date.now()
+    for (const [old, entry] of lists) if (entry.until <= now) lists.delete(old)
+    const key = JSON.stringify([setup.writes?.() ?? 0, relayUrl, me, lane, questionOf(filter), held.map((event) => `${event.id}@${event.created_at}`).sort()])
+    const joined = lists.get(key)
+    if (joined) return joined.outcome
+    const entry = { outcome: once(), until: Infinity }
+    lists.set(key, entry)
+    const forget = () => {
+      if (lists.get(key) === entry) lists.delete(key)
+    }
+    entry.outcome.then((outcome) => {
+      if (outcome.ok) entry.until = Date.now() + listStandsMs
+      else forget()
+    }, forget)
+    return entry.outcome
+  }
+
+  const canCompare = (relayUrl: string, me: string): boolean => {
+    const reader = setup.reader()
+    return !!reader?.reconcile && (reader.canReconcile?.(relayUrl, me) ?? true)
+  }
+
   /**
    * The full comparison after a quick answer, in the background: what it finds deleted, or no longer readable, leaves
    * the copy and the next read. One that cannot compare now asks the question whole, as before, and keeps that.
    */
-  async function compareAfter(relayUrl: string, held: EventSnapshot, filters: Record<string, unknown>[], plain: PlainRead, me: string): Promise<void> {
-    const before = new Set((held.answer(filters as SnapshotFilter[]) ?? []).map((event) => event.id))
-    let after = await caughtUp(relayUrl, held, filters, plain, me, 'ahead')
+  async function compareAfter(relayUrl: string, held: EventSnapshot, filters: Record<string, unknown>[], ask: CopyAsk, me: string): Promise<void> {
+    const drawn = () => new Set((held.answer(filters as SnapshotFilter[]) ?? []).map((event) => event.id))
+    const before = setup.changedLater ? drawn() : undefined
+    // A socket paused for longer than a catch-up waits would send its packs' whole unions over HTTP (THE-15).
+    let after = canCompare(relayUrl, me) ? await caughtUp(relayUrl, held, filters, ask, me, () => 'ahead', true) : null
     if (!after) {
-      after = await plain(filters)
-      copy.keep(filters, after)
-      noteAnswered(relayUrl, me, filters)
+      const at = Math.floor(Date.now() / 1000)
+      after = await ask(filters, 'ahead')
+      if (after.ok) {
+        copy.keep(filters, after.events)
+        noteAnswered(relayUrl, me, filters, at)
+      }
     }
     // The screen drew the quick answer: it reads again only when the comparison changed it.
-    if (after.length !== before.size || after.some((event) => !before.has(event.id))) setup.changedLater()
+    if (before && after.ok && (after.events.length !== before.size || after.events.some((event) => !before.has(event.id)))) setup.changedLater?.()
   }
 
   async function caughtUp(
     relayUrl: string,
     held: EventSnapshot,
     filters: Record<string, unknown>[],
-    plain: PlainRead,
+    ask: CopyAsk,
     me: string,
-    lane: 'click' | 'ahead',
-  ): Promise<SignedEvent[] | null> {
+    lane: () => ReadLane,
+    inFull = false,
+  ): Promise<CopyCatchUpAnswer | null> {
     const askedAt = Math.floor(Date.now() / 1000)
-    // What HTTP threw, so a read that fails fails as it did before: a busy relay or a spent minute keeps its own error.
-    let failure: unknown
     const answer = await catchUp.catchUpFromCopy(held, filters, {
       relayUrl,
-      reconcile: (filter, ids) => setup.reader().reconcile!(relayUrl, filter, ids, me, { lane }),
-      ask: async (asking) => {
+      reconcile: (filter, ids) => compare(relayUrl, me, lane(), filter, ids),
+      ask: (asking) => ask(asking, lane()),
+      keep: (asked, events) => copy.keep(asked, events),
+      member: me,
+      // The first time this page load asks a question the copy holds: only what is newer (`undefined` after).
+      quickSince: inFull ? undefined : (filter) => caughtUpAt.lastCaughtUp(relayUrl, me, filter),
+      later: (answered) =>
+        void timers.setTimeout(() => void compareAfter(relayUrl, held, answered, ask, me).catch(() => {}), compareAfterMs),
+    })
+    if (answer?.ok) noteAnswered(relayUrl, me, filters, askedAt)
+    return answer
+  }
+
+  async function catchUpAnswer(
+    relayUrl: string,
+    filters: Record<string, unknown>[],
+    ask: CopyAsk,
+    options: CopyReadOptions = {},
+  ): Promise<CopyCatchUpAnswer | null> {
+    const me = options.me ?? setup.me()
+    // With no reader at all, nothing waits for the copy to load.
+    if (!me || !setup.reader()?.reconcile) return null
+    const held = await copy.toCatchUp(relayUrl, me, { firstOpen: options.firstOpen })
+    if (!held || (setup.speaksNip77 && !(await setup.speaksNip77(relayUrl))) || !canCompare(relayUrl, me)) return null
+    return caughtUp(relayUrl, held, filters, ask, me, options.lane ?? (() => 'click'))
+  }
+
+  return {
+    async catchUpFromCopy(relayUrl, filters, plain) {
+      // What HTTP threw, so a read that fails fails as it did before: a busy relay or a spent minute keeps its own error.
+      let failure: unknown
+      const answer = await catchUpAnswer(relayUrl, filters, async (asking) => {
         try {
           return { ok: true, events: await plain(asking) }
         } catch (error) {
           failure = error
           return { ok: false, events: [], reason: error instanceof Error ? error.message : String(error) }
         }
-      },
-      keep: (asked, events) => copy.keep(asked, events),
-      member: me,
-      // The first time this page load asks a question the copy holds: only what is newer (`undefined` after).
-      quickSince: lane === 'click' ? (filter) => caughtUpAt.lastCaughtUp(relayUrl, me, filter) : undefined,
-      later: (answered) =>
-        void timers.setTimeout(() => void compareAfter(relayUrl, held, answered, plain, me).catch(() => {}), compareAfterMs),
-    })
-    if (!answer) return null
-    if (!answer.ok) throw failure ?? new Error(`query failed: ${answer.reason ?? 'refused'}`)
-    noteAnswered(relayUrl, me, filters, askedAt)
-    return answer.events
-  }
-
-  return {
-    async catchUpFromCopy(relayUrl, filters, plain) {
-      const me = setup.me()
-      if (!me) return null
-      const held = await copy.toCatchUp(relayUrl, me)
-      if (!held || !(await setup.speaksNip77(relayUrl)) || !(setup.reader().canReconcile?.(relayUrl, me) ?? true)) return null
-      return caughtUp(relayUrl, held, filters, plain, me, 'click')
+      })
+      if (!answer) return null
+      if (!answer.ok) throw failure ?? new Error(`query failed: ${answer.reason ?? 'refused'}`)
+      return answer.events
     },
+    catchUp: catchUpAnswer,
     noteAnswered,
   }
+}
+
+/** A filter as a question: its keys and its lists are sets on the relay, whatever order they are put in. */
+function questionOf(filter: Record<string, unknown>): unknown {
+  return Object.keys(filter)
+    .sort()
+    .map((name) => {
+      const value = filter[name]
+      return [name, Array.isArray(value) ? value.map((each) => JSON.stringify(each)).sort() : value]
+    })
 }

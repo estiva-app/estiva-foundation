@@ -115,9 +115,10 @@ export interface DeviceCopy {
   keptAtOpen(): boolean | undefined
   /**
    * The copy, once read, for a reopen's catch-up: `null` on an open that found it empty (a first open, or the first
-   * after a sign-out), for a copy not this person's, and for one not read within the wait.
+   * after a sign-out), for a copy not this person's, and for one not read within the wait. With `firstOpen`, the open
+   * that first fills the copy catches up from it too: a screen gone back to within one visit (Peek's teams, THE-19).
    */
-  toCatchUp(relayUrl: string, pubkey: string): Promise<EventSnapshot | null>
+  toCatchUp(relayUrl: string, pubkey: string, options?: { firstOpen?: boolean }): Promise<EventSnapshot | null>
   /** What the copy holds for these filters, or `null` when it has never seen the relay answer them, or nobody is signed in. */
   read(filters: Record<string, unknown>[]): Promise<SignedEvent[] | null>
   /** Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. */
@@ -338,11 +339,13 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     wasKept: () => keptBeforeOpen === true && !leaving,
     keptAtOpen: () => (leaving ? undefined : keptBeforeOpen),
 
-    async toCatchUp(relayUrl, pubkey) {
+    async toCatchUp(relayUrl, pubkey, { firstOpen = false } = {}) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving || current?.scope !== snapshotScope(relayUrl, pubkey)) return null
       await settled(snapshot.ready, readyWaitMs)
-      return current?.snapshot === snapshot && !leaving && keptBeforeOpen ? snapshot : null
+      // Not read yet (`undefined`) is no copy to catch up from, on any open.
+      const usable = firstOpen ? keptBeforeOpen !== undefined : keptBeforeOpen
+      return current?.snapshot === snapshot && !leaving && usable ? snapshot : null
     },
 
     async read(filters) {
