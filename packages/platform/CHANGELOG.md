@@ -18,6 +18,10 @@ Each is off unless asked for:
 For every app: when the socket is paused for longer than a catch-up waits, the comparison after a quick answer asks its
 questions as they were put, as the first pass already did (THE-15), not as the wider ones it packs them into.
 
+An answer that lands after a sign-out, or once another person's copy is open, is no longer kept or noted, and the later
+comparison is not made. `createCopyReads` asks the copy for it: an app that passes its own `copy` adds
+`DeviceCopy.isOpen` to it.
+
 ## 0.30.1 — 2026-12-22
 
 `ListReadRelay` knows a `queryAll`'s pages by their question, not by their limit alone. A screen's own read asked at the

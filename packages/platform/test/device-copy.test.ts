@@ -427,7 +427,7 @@ test('a reopen’s read is asked as before with nobody signed in, an empty copy,
   const held = { answer: () => [] } as never
   const setup = (me: string | null, copyHeld: unknown, speaks: boolean) =>
     createCopyReads({
-      copy: { toCatchUp: async () => copyHeld as never, keep: () => {} },
+      copy: { toCatchUp: async () => copyHeld as never, isOpen: () => true, keep: () => {} },
       catchUp,
       caughtUpAt,
       reader: () => reader,

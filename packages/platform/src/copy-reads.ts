@@ -45,6 +45,8 @@ export interface CopyReadsSetup {
   /** The copy to catch up from, and where an answer asked plainly is kept: the app's {@link DeviceCopy}. */
   copy: {
     toCatchUp(relayUrl: string, pubkey: string, options?: { firstOpen?: boolean }): Promise<EventSnapshot | null>
+    /** Asked before anything is kept or noted: an answer that lands after a change of person is never the next one's. */
+    isOpen(held: EventSnapshot): boolean
     keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
   }
   catchUp: CopyCatchUp
@@ -132,6 +134,8 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
    * the copy and the next read. One that cannot compare now asks the question whole, as before, and keeps that.
    */
   async function compareAfter(relayUrl: string, held: EventSnapshot, filters: Record<string, unknown>[], ask: CopyAsk, me: string): Promise<void> {
+    // Signed out since, or another person's copy open: nothing more is read for the one who left.
+    if (!copy.isOpen(held)) return
     const drawn = () => new Set((held.answer(filters as SnapshotFilter[]) ?? []).map((event) => event.id))
     const before = setup.changedLater ? drawn() : undefined
     // A socket paused for longer than a catch-up waits would send its packs' whole unions over HTTP (THE-15).
@@ -139,7 +143,7 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     if (!after) {
       const at = Math.floor(Date.now() / 1000)
       after = await ask(filters, 'ahead')
-      if (after.ok) {
+      if (after.ok && copy.isOpen(held)) {
         copy.keep(filters, after.events)
         noteAnswered(relayUrl, me, filters, at)
       }
@@ -162,14 +166,16 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
       relayUrl,
       reconcile: (filter, ids) => compare(relayUrl, me, lane(), filter, ids),
       ask: (asking) => ask(asking, lane()),
-      keep: (asked, events) => copy.keep(asked, events),
+      keep: (asked, events) => {
+        if (copy.isOpen(held)) copy.keep(asked, events)
+      },
       member: me,
       // The first time this page load asks a question the copy holds: only what is newer (`undefined` after).
       quickSince: inFull ? undefined : (filter) => caughtUpAt.lastCaughtUp(relayUrl, me, filter),
       later: (answered) =>
         void timers.setTimeout(() => void compareAfter(relayUrl, held, answered, ask, me).catch(() => {}), compareAfterMs),
     })
-    if (answer?.ok) noteAnswered(relayUrl, me, filters, askedAt)
+    if (answer?.ok && copy.isOpen(held)) noteAnswered(relayUrl, me, filters, askedAt)
     return answer
   }
 

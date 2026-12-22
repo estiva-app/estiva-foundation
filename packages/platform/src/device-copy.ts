@@ -119,6 +119,8 @@ export interface DeviceCopy {
    * that first fills the copy catches up from it too: a screen gone back to within one visit (Peek's teams, THE-19).
    */
   toCatchUp(relayUrl: string, pubkey: string, options?: { firstOpen?: boolean }): Promise<EventSnapshot | null>
+  /** Whether this is still the copy open: a sign-out or another person's copy since, and nothing read for it is kept. */
+  isOpen(snapshot: EventSnapshot): boolean
   /** What the copy holds for these filters, or `null` when it has never seen the relay answer them, or nobody is signed in. */
   read(filters: Record<string, unknown>[]): Promise<SignedEvent[] | null>
   /** Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. */
@@ -347,6 +349,8 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
       const usable = firstOpen ? keptBeforeOpen !== undefined : keptBeforeOpen
       return current?.snapshot === snapshot && !leaving && usable ? snapshot : null
     },
+
+    isOpen: (snapshot) => !leaving && current?.snapshot === snapshot,
 
     async read(filters) {
       const snapshot = current?.snapshot
