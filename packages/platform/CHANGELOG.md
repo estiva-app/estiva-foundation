@@ -1,5 +1,27 @@
 # @estiva-app/platform
 
+## 0.31.0 — 2026-12-22
+
+What Peek's code around its copy did that Ship's did not, so Peek uses this package's (Leaf opens instantly, 7b1eb4c8).
+Each is off unless asked for:
+
+- `createCopyReads().catchUp`: `catchUpFromCopy` for an app whose reads answer a refusal instead of throwing it, and
+  have a lane. A read loaded ahead compares in the background until the person asks for it; the full comparison after a
+  quick answer asks in the `ahead` lane.
+- `firstOpen` on it and on `DeviceCopy.toCatchUp`: the open that first fills the copy catches up from it too, for a
+  screen gone back to within one visit.
+- `listStandsMs` and `writes`: one comparison of a file list stands that long for the same list held at the same
+  versions, and never across a write from this tab (THE-19).
+- `allOrEach`: a set read from the copy whole or, when the copy lacks a part, each item on its own (peek#488).
+- `speaksNip77` and `changedLater` may be left out, and `reader` may have none to give.
+
+For every app: when the socket is paused for longer than a catch-up waits, the comparison after a quick answer asks its
+questions as they were put, as the first pass already did (THE-15), not as the wider ones it packs them into.
+
+An answer that lands after a sign-out, or once another person's copy is open, is no longer kept or noted, and the later
+comparison is not made. `createCopyReads` asks the copy for it: an app that passes its own `copy` adds
+`DeviceCopy.isOpen` to it.
+
 ## 0.30.1 — 2026-12-22
 
 `ListReadRelay` knows a `queryAll`'s pages by their question, not by their limit alone. A screen's own read asked at the

@@ -1,0 +1,299 @@
+/**
+ * What Peek's reopen needed of `createCopyReads` beyond Ship's (7b1eb4c8): reads that answer a refusal and have a
+ * lane, a catch-up on the open that first fills the copy, a list comparison that stands for a few seconds, and a set
+ * the copy holds only in part.
+ */
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import type { SignedEvent } from '@estiva-app/protocol'
+import {
+  allOrEach,
+  createCaughtUpAt,
+  createCopyReads,
+  createDeviceCopy,
+  memorySnapshotStorage,
+  type CopyCatchUp,
+  type LanedSocketReader,
+} from '../dist/index.js'
+
+const RELAY = 'https://relay.test'
+const ME = 'a'.repeat(64)
+const SOMEONE = 'b'.repeat(64)
+const issue: SignedEvent = {
+  id: '1'.repeat(64),
+  kind: 30851,
+  pubkey: ME,
+  created_at: 1_800_000_000,
+  tags: [['d', 'private-issue']],
+  content: '',
+  sig: '0'.repeat(128),
+}
+const filter = { kinds: [30851], authors: [ME] }
+const whole = { ok: true, events: [issue] }
+
+const page = new Map<string, string>()
+const pageStorage = {
+  getItem: (key: string) => page.get(key) ?? null,
+  setItem: (key: string, value: string) => void page.set(key, value),
+  removeItem: (key: string) => void page.delete(key),
+}
+const memory = () => createCaughtUpAt({ storageKey: 'app.caughtUpAt', storage: () => pageStorage })
+/** Lets every promise due by now settle. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+beforeEach(() => page.clear())
+
+type Compared = { ok: true; need: string[]; have: string[] } | { ok: false; reason: 'refused'; message: string }
+const same: Compared = { ok: true, need: [], have: [] }
+const readerThat = (compare: (lane: string) => Compared, can = () => true) =>
+  ({
+    canReconcile: can,
+    reconcile: async (_relay: string, _filter: object, _held: object, _me: string, options: { lane: string }) => compare(options.lane),
+  }) as unknown as LanedSocketReader
+
+/** Copy reads over an engine a test writes; the comparison after a quick answer waits in `later`, run by hand. */
+function reads(engine: CopyCatchUp['catchUpFromCopy'], setup: Partial<Parameters<typeof createCopyReads>[0]> = {}) {
+  const later: (() => void)[] = []
+  const kept: SignedEvent[][] = []
+  const held = { answer: () => [issue] } as never
+  const made = createCopyReads({
+    copy: { toCatchUp: async () => held, isOpen: () => true, keep: (_filters, events) => void kept.push(events) },
+    catchUp: { catchUpFromCopy: engine } as CopyCatchUp,
+    caughtUpAt: memory(),
+    reader: () => readerThat(() => same),
+    me: () => ME,
+    timers: { setTimeout: (run) => later.push(run) },
+    ...setup,
+  })
+  return { made, later, kept }
+}
+
+test('the open that first fills the copy catches up from it only for an app that asks', async () => {
+  const copy = createDeviceCopy({
+    storage: () => memorySnapshotStorage(),
+    ownerStorage: () => pageStorage,
+    ownerKey: 'app-device-copy-owner',
+    version: 1,
+    caughtUpAt: memory(),
+    timers: { setTimeout: () => 0 },
+  })
+  copy.open(RELAY, ME)
+  await settle()
+  assert.equal(await copy.toCatchUp(RELAY, ME), null)
+  assert.ok(await copy.toCatchUp(RELAY, ME, { firstOpen: true }))
+  assert.equal(await copy.toCatchUp(RELAY, SOMEONE, { firstOpen: true }), null)
+  void copy.clear()
+  assert.equal(await copy.toCatchUp(RELAY, ME, { firstOpen: true }), null)
+})
+
+test('a refusal is the catch-up’s answer, and what the read throws is thrown as it is', async () => {
+  const { made } = reads(async (_copy, filters, options) => options.ask(filters))
+  const refused = { ok: false, events: [], reason: 'rate-limited: quota exceeded' }
+  assert.deepEqual(await made.catchUp(RELAY, [filter], async () => refused), refused)
+  const gone = new Error('nobody to sign')
+  await assert.rejects(
+    made.catchUp(RELAY, [filter], async () => Promise.reject(gone)),
+    (error) => error === gone,
+  )
+})
+
+test('no socket reader, or one that cannot compare, and the read is asked as before', async () => {
+  const engine: CopyCatchUp['catchUpFromCopy'] = async () => whole
+  assert.equal(await reads(engine, { reader: () => null }).made.catchUp(RELAY, [filter], async () => whole), null)
+  const paused = { reader: () => readerThat(() => same, () => false) }
+  assert.equal(await reads(engine, paused).made.catchUp(RELAY, [filter], async () => whole), null)
+})
+
+test('the comparison after a quick answer runs in the ahead lane, once, whatever lane the read had', async () => {
+  const lanes: string[] = []
+  const { made, later } = reads(
+    async (_copy, filters, options) => {
+      await options.reconcile(filters[0], [])
+      const answer = await options.ask(filters)
+      if (options.quickSince) options.later?.(filters)
+      return answer
+    },
+    { reader: () => readerThat((lane) => (lanes.push(`compare ${lane}`), same)) },
+  )
+  await made.catchUp(RELAY, [filter], async (_filters, lane) => (lanes.push(`ask ${lane}`), whole))
+  assert.deepEqual(lanes, ['compare click', 'ask click'])
+  assert.equal(later.length, 1)
+  later[0]()
+  await settle()
+  assert.deepEqual(lanes.slice(2), ['compare ahead', 'ask ahead'])
+  assert.equal(later.length, 1)
+})
+
+test('a socket that cannot compare when the later comparison is due: the questions are asked as put, and the answer kept', async () => {
+  let can = true
+  let engine = 0
+  const { made, later, kept } = reads(
+    async (_copy, filters, options) => {
+      engine++
+      options.later?.(filters)
+      return whole
+    },
+    { reader: () => readerThat(() => same, () => can) },
+  )
+  const asked: unknown[] = []
+  await made.catchUp(RELAY, [filter], async (filters, lane) => (asked.push([filters, lane]), whole))
+  can = false
+  later[0]()
+  await settle()
+  assert.equal(engine, 1)
+  assert.deepEqual(asked, [[[filter], 'ahead']])
+  assert.deepEqual(kept, [[issue]])
+})
+
+/** A real copy, open for ME, and an engine that keeps what it asked plainly, as the package's does. */
+async function overCopy() {
+  const caughtUpAt = memory()
+  const copy = createDeviceCopy({
+    storage: () => memorySnapshotStorage(),
+    ownerStorage: () => pageStorage,
+    ownerKey: 'app-device-copy-owner',
+    version: 1,
+    caughtUpAt,
+    // Idle at once, so what is kept is in the copy by the time a test looks.
+    timers: { setTimeout: (run) => (run(), 0) },
+  })
+  copy.open(RELAY, ME)
+  await settle()
+  const made = reads(
+    async (_copy, filters, options) => {
+      const answer = await options.ask(filters)
+      options.keep(filters, answer.events)
+      if (options.quickSince) options.later?.(filters)
+      return answer
+    },
+    { copy, caughtUpAt },
+  )
+  return { copy, caughtUpAt, ...made }
+}
+
+test('another person’s copy opened while a catch-up is on the wire: the answer is not kept in it, nor noted', async () => {
+  const { copy, caughtUpAt, made } = await overCopy()
+  let answer = (_: typeof whole) => {}
+  const asked = made.catchUp(RELAY, [filter], () => new Promise((resolve) => (answer = resolve)), { firstOpen: true })
+  await settle()
+  copy.open(RELAY, SOMEONE)
+  await settle()
+  const noted = caughtUpAt.caughtUpNoted()
+  answer(whole)
+  await asked
+  await settle()
+  assert.equal(await copy.read([filter]), null)
+  assert.equal(caughtUpAt.caughtUpNoted(), noted)
+})
+
+test('the same answer with the same person’s copy still open is kept', async () => {
+  const { copy, made } = await overCopy()
+  await made.catchUp(RELAY, [filter], async () => whole, { firstOpen: true })
+  await settle()
+  assert.deepEqual(await copy.read([filter]), [issue])
+})
+
+test('another person’s copy opened, or a sign-out, before the later comparison is due: nothing more is asked', async () => {
+  for (const leave of ['switch', 'sign out']) {
+    page.clear()
+    const { copy, made, later } = await overCopy()
+    let asked = 0
+    await made.catchUp(RELAY, [filter], async () => (asked++, whole), { firstOpen: true })
+    if (leave === 'switch') copy.open(RELAY, SOMEONE)
+    else void copy.clear()
+    later[0]()
+    await settle()
+    assert.equal(asked, 1, leave)
+  }
+})
+
+test('another person’s copy opened while the later comparison asks: its answer is not kept there', async () => {
+  let can = true
+  let open = true
+  let answer = (_: typeof whole) => {}
+  const kept: SignedEvent[][] = []
+  const held = { answer: () => [issue] } as never
+  const { made, later } = reads(
+    async (_copy, filters, options) => (options.later?.(filters), whole),
+    {
+      copy: { toCatchUp: async () => held, isOpen: () => open, keep: (_filters, events) => void kept.push(events) },
+      reader: () => readerThat(() => same, () => can),
+    },
+  )
+  await made.catchUp(RELAY, [filter], () => new Promise((resolve) => (answer = resolve)))
+  can = false
+  later[0]()
+  await settle()
+  open = false
+  answer(whole)
+  await settle()
+  assert.deepEqual(kept, [])
+})
+
+test('one comparison of a file list stands for the same list at the same versions; not across a write, a lane or a refusal', async () => {
+  let compared = 0
+  let writes = 0
+  let outcome: Compared = same
+  let lane: 'click' | 'ahead' = 'click'
+  let question: Record<string, unknown> = { kinds: [30851], '#a': ['x', 'y'], fields: ['title'] }
+  let held = [{ id: issue.id, created_at: 1 }]
+  const { made } = reads(
+    async (_copy, _filters, options) => {
+      await options.reconcile(question, held)
+      return whole
+    },
+    { reader: () => readerThat(() => (compared++, outcome)), listStandsMs: 5_000, writes: () => writes },
+  )
+  const ask = () => made.catchUp(RELAY, [filter], async () => whole, { lane: () => lane })
+  await Promise.all([ask(), ask()])
+  question = { fields: ['title'], '#a': ['y', 'x'], kinds: [30851] }
+  await ask()
+  assert.equal(compared, 1)
+  held = [{ id: issue.id, created_at: 2 }]
+  await ask()
+  assert.equal(compared, 2, 'the copy moved on')
+  writes++
+  await ask()
+  assert.equal(compared, 3, 'a write from this tab')
+  lane = 'ahead'
+  await ask()
+  assert.equal(compared, 4, 'another lane')
+  outcome = { ok: false, reason: 'refused', message: '' }
+  writes++
+  await ask()
+  await ask()
+  assert.equal(compared, 6, 'a refusal is asked again')
+  outcome = same
+  question = { kinds: [30851] }
+  await ask()
+  await ask()
+  assert.equal(compared, 8, 'only a file list')
+})
+
+test('by default every comparison is asked', async () => {
+  let compared = 0
+  const { made } = reads(
+    async (_copy, _filters, options) => {
+      await options.reconcile({ kinds: [30851], fields: ['title'] }, [])
+      return whole
+    },
+    { reader: () => readerThat(() => (compared++, same)) },
+  )
+  await made.catchUp(RELAY, [filter], async () => whole)
+  await made.catchUp(RELAY, [filter], async () => whole)
+  assert.equal(compared, 2)
+})
+
+test('a set the copy holds in part answers each item it holds; a lone miss and any other error are thrown', async () => {
+  const miss = new Error('not in the copy')
+  const missed = (error: unknown) => error === miss
+  const read = async (items: readonly string[]): Promise<Record<string, string>> => {
+    if (items.includes('broken')) throw new Error('a bug')
+    if (items.includes('lacked')) throw miss
+    return Object.fromEntries(items.map((item) => [item, 'held']))
+  }
+  assert.deepEqual(await allOrEach(['a', 'b'], read, missed), { a: 'held', b: 'held' })
+  assert.deepEqual(await allOrEach(['a', 'lacked', 'b'], read, missed), { a: 'held', b: 'held' })
+  await assert.rejects(allOrEach(['lacked'], read, missed), missed)
+  await assert.rejects(allOrEach(['a', 'broken'], read, missed), /a bug/)
+})

@@ -181,7 +181,16 @@ export {
 export { createCopyRelay, NotInCopy } from './copy-relay.js'
 export { isWholeListRead, ListReadRelay } from './list-read-relay.js'
 export { copyFirst, type CopyFirst } from './copy-first.js'
-export { COMPARE_AFTER_MS, createCopyReads, type CopyReads, type CopyReadsSetup, type PlainRead } from './copy-reads.js'
+export {
+  COMPARE_AFTER_MS,
+  createCopyReads,
+  type CopyAsk,
+  type CopyReadOptions,
+  type CopyReads,
+  type CopyReadsSetup,
+  type PlainRead,
+} from './copy-reads.js'
+export { allOrEach } from './copy-set.js'
 export {
   createErrorReporter,
   createHeardFailures,

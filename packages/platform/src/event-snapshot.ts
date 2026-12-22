@@ -201,7 +201,10 @@ export const SNAPSHOT_SEEN_REFRESH_MS = 60 * 60 * 1000
 
 /** The scope of one person's copy on one relay. */
 export function snapshotScope(relayUrl: string, pubkey: string): string {
-  return `${relayUrl.replace(/\/+$/, '')}|${pubkey}`
+  // Counted from the end, not matched: `/\/+$/` is slow on a long run of slashes (CodeQL).
+  let end = relayUrl.length
+  while (relayUrl[end - 1] === '/') end--
+  return `${relayUrl.slice(0, end)}|${pubkey}`
 }
 
 function sortedValue(value: unknown): unknown {
