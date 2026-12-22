@@ -29,7 +29,7 @@ const archived = [{ value: 'true', label: 'Archived', colour: 'muted' }]
 
 const manifest = {
   vocabularies: { issueStatuses: statuses, archived },
-  records: { changeKind: 1851, order: ['a', 'field', 'value', 'h', 'ts'] },
+  records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value', order: ['a', 'field', 'value', 'h', 'ts'] },
   actions: [
     { id: 'set-issue-status', label: 'Change status', appliesTo: String(ISSUE), emits: { kind: 1851, field: 'status' }, input: { type: 'string', enum: 'issueStatuses' } },
     { id: 'archive-issue', label: 'Archive', appliesTo: String(ISSUE), emits: { kind: 1851, field: 'archived' }, input: { type: 'string', enum: 'archived' } },

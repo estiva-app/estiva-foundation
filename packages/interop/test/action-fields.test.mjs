@@ -51,7 +51,7 @@ const manifestWith = (actions) =>
     tags: [['d', 'some-app'], ['k', String(KIND)]],
     content: JSON.stringify({
       name: 'Some app',
-      records: { changeKind: 1851, targetTag: 'a', fieldTag: 'f', valueTag: 'v' },
+      records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value' },
       projections: { [KIND]: { widget: 'card', slots: { title: { tag: 'title' } } } },
       actions,
     }),

@@ -22,6 +22,7 @@ import {
   imetaTag,
   parseBlockDocument,
 } from '@estiva-app/protocol'
+import { actionFormOf, readableActions } from './actionForms.js'
 import { formsIn } from './forms.js'
 import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile, type FolderRef } from './folders.js'
 /*
@@ -1138,6 +1139,8 @@ function resolveActions(
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
     if (!applies(action)) continue
+    // Offered only in a form this library reads, which is what `buildActionEvent` builds.
+    if (!actionFormOf(action, kind, manifest)) continue
     // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
@@ -1349,7 +1352,7 @@ const hasTagValue = (e: SignedEvent, name: string, value: string) =>
 export function parseManifest(event: Pick<SignedEvent, 'content'>): Manifest | null {
   try {
     const manifest = JSON.parse(event.content) as Manifest
-    if (manifest?.actions) manifest.actions = manifest.actions.map(withKnownEffect)
+    if (manifest?.actions) manifest.actions = readableActions(manifest.actions).map(withKnownEffect)
     return manifest
   } catch {
     return null
@@ -2639,6 +2642,7 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
         (action) =>
           isCreationAction(action) &&
           asArray(action.appliesTo).includes(String(kind)) &&
+          actionFormOf(action, kind, manifest) === 'creation' &&
           !!manifest.projections?.[String(action.emits.kind)] &&
           !claimed.has(action.emits.kind),
       )
@@ -3568,6 +3572,13 @@ export function actionProblems(declared: unknown): string[] {
     problems.push(`${name} declares listed ${JSON.stringify(emits.listed)}; the only value is true.`)
   } else if (emits?.listed === true && !creates && emits.kind !== KIND_DELETION) {
     problems.push(`${name} declares listed on an action that neither creates nor deletes, so no team command follows it.`)
+  }
+  const kinds = [(action as { appliesTo?: unknown }).appliesTo ?? []].flat().map(String)
+  const formless = emits ? kinds.filter((kind) => !actionFormOf(declared, Number(kind), {})) : []
+  if (formless.length) {
+    problems.push(
+      `${name} is none of the forms an action takes on ${formless.join(', ')}: a change to a file's field, a comment, a new file, or a file's delete. No consumer offers it.`,
+    )
   }
   const formats: [string, unknown, boolean][] = [
     // A scalar format means something on a change only: a comment's body is
@@ -7924,8 +7935,9 @@ export interface ActionEventArgs {
  */
 export function buildActionEvent(args: ActionEventArgs): UnsignedActionEvent | string {
   const declared = args.manifest.actions?.find((a) => a.id === args.actionId)
-  if (declared && marksDeleted(declared, args)) return buildOneActionEvent(args)
-  if (declared?.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
+  // One that is no action is answered there, with a sentence, before anything reads what it emits.
+  if (!declared || !actionFormOf(declared, args.kind, args.manifest) || marksDeleted(declared, args)) return buildOneActionEvent(args)
+  if (declared.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
     return `"${declared.label}" is followed by a team command, so it is built with buildActionEvents.`
   }
   return buildOneActionEvent(args)
@@ -8019,14 +8031,13 @@ function buildOneActionEvent(args: ActionEventArgs): UnsignedActionEvent | strin
   if (!appliesTo.includes(String(kind))) {
     return `"${declared.label}" does not apply to a kind ${kind}.`
   }
+  if (!actionFormOf(declared, kind, manifest)) return `"${declared.label}" can’t be done from here.`
 
   // A `kind:5` Delete on a file kept in order: built as its `deleted` change, `true`, whatever the confirm passed (§7.3).
   if (marksDeleted(declared, args)) {
     if (replyTo) return `"${declared.label}" is not a comment, so it cannot reply to one.`
     if (args.prev === undefined) return `"${declared.label}" follows the file's last delete or restore, or its first record: pass its prev.`
     if (!records) return 'That app does not say how its records are written.'
-    // A file's change is a `kind:1851` (§6.2): never the kind a listing names, which could be a `kind:5` again or a profile.
-    if (records.changeKind !== KIND_FILE_CHANGE) return `"${declared.label}" is written as a kind ${KIND_FILE_CHANGE} change, which that app does not say it writes.`
     const asChange: ManifestAction = { ...declared, emits: { kind: KIND_FILE_CHANGE, field: DELETED_FIELD }, input: { type: 'string' } }
     return buildOneActionEvent({
       ...args,

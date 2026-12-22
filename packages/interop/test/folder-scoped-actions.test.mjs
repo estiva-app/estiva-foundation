@@ -41,7 +41,7 @@ import {
 
 const AUTHOR = 'a'.repeat(64)
 const COLONY = 39701
-const SIGHTING = 9
+const SIGHTING = 30842
 const FOLDER = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const ADDRESS = `${COLONY}:${AUTHOR}:weir`
 
@@ -110,6 +110,7 @@ const build = (values, over = {}) =>
     folder: FOLDER,
     actionId: 'log-sighting',
     value: values,
+    newId: 'a1b2c3d4-0000-4000-8000-000000000001',
     pubkey: AUTHOR,
     createdAtMs: 1_700_000_000_000,
     ...over,
@@ -281,7 +282,8 @@ describe('finding the Folder to write into', () => {
     test('a change still refuses, naming the rule it is missing', () => {
       const built = buildActionEvent({
         ...args,
-        manifest: { actions: [{ ...logSighting, id: 'set-stage', input: { type: 'string' }, emits: { kind: 30852, field: 'stage' } }] },
+        kind: 30850,
+        manifest: { actions: [{ ...logSighting, id: 'set-stage', appliesTo: '30850', input: { type: 'string' }, emits: { kind: 1851, field: 'stage' } }] },
         actionId: 'set-stage',
         value: 'fledged',
       })

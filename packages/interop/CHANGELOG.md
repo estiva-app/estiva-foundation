@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.147.0 — 2026-12-22
+
+**An action is offered and built only in one of the forms the README lists**: a change to a file's field, a comment, a
+new file, or a file's delete, beside a team's built-in ones. `resolveForeignObject` and its siblings leave out any other,
+`buildActionEvent(s)` answers it with a sentence, and `actionProblems` names it to whoever publishes the manifest. One
+action that cannot be read no longer costs its manifest the others.
+
+Manifests: a declaration is now read by the README's table, "The forms an action takes". Every action Ship and Leaf
+publish today, and every built-in, reads and writes as before; an action in no form of the table is left out.
+
 ## 0.146.4 — 2026-12-21
 
 **A topic list's activity is asked in a few wide filters, not one per topic and two per listed file.**
