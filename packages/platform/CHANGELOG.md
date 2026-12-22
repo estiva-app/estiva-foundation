@@ -1,5 +1,13 @@
 # @estiva-app/platform
 
+## 0.30.1 — 2026-12-22
+
+`ListReadRelay` knows a `queryAll`'s pages by their question, not by their limit alone. A screen's own read asked at the
+page size while anything paged was taken for one of those pages and downloaded whole instead of caught up from the copy:
+since interop 0.146.4 that was Ship's sidebar, 1 MB on every reopened project and 0.55 MB on every topic (e52a0229).
+
+No caller changes.
+
 ## 0.30.0 — 2026-12-21
 
 The code each app wrote around its copy on the device is here, once, so Peek, Ship and Leaf use one version (Leaf opens
