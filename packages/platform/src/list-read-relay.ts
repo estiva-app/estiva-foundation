@@ -87,6 +87,12 @@ function wholeable(filter: Record<string, unknown>): boolean {
   return filter.until === undefined && filter.since === undefined && !('search' in filter) && !filesByD(filter)
 }
 
+/** A question as `queryAll` pages it: each page asks the same filter at the page size, from a new `until` on. */
+function pageOf(filter: Record<string, unknown>, size: number): string {
+  const { limit: _limit, until: _until, ...question } = filter
+  return `${size} ${JSON.stringify(question)}`
+}
+
 export class ListReadRelay extends Relay {
   /**
    * Hears every answer to a `POST /query`, with the filters sent in it: the copy on the device keeps them (SPD-4).
@@ -133,27 +139,31 @@ export class ListReadRelay extends Relay {
   }
 
   /**
-   * The page sizes of the `queryAll`s paging now, each with how many. Their pages go through `query`, every filter
-   * at `limit: pageSize`, and their first pages are cut back by the relay's runs, so such a call is never caught up.
-   * Only those: a screen's own read in the same moments is (SPD-6: while anything paged, which on a reopen is nearly
-   * always, every read went plain, a team's 840 KB among them, 3 Dec).
+   * The questions the `queryAll`s are paging now ({@link pageOf}), each with how many. Their pages go through `query`,
+   * and their first pages are cut back by the relay's runs, so such a call is never caught up. Only those: a screen's
+   * own read in the same moments is (SPD-6: while anything paged, which on a reopen is nearly always, every read went
+   * plain, a team's 840 KB among them, 3 Dec). Known by their question, not by their limit alone: a screen may ask at
+   * the page size too, and the sidebar's topic activity then went plain, 1 MB on every reopened project (e52a0229).
    */
-  private readonly paging = new Map<number, number>()
+  private readonly paging = new Map<string, number>()
 
   private isPage(filters: Record<string, unknown>[]): boolean {
-    return filters.every((filter) => typeof filter.limit === 'number' && this.paging.has(filter.limit))
+    return this.paging.size > 0 && filters.every((filter) => typeof filter.limit === 'number' && this.paging.has(pageOf(filter, filter.limit)))
   }
 
   /** `super.queryAll`, its pages known as pages while it runs. */
   private async pagedAt(filters: Record<string, unknown>[], options?: QueryAllOptions): Promise<SignedEvent[]> {
     const size = options?.pageSize ?? RELAY_PAGE_CEILING
-    this.paging.set(size, (this.paging.get(size) ?? 0) + 1)
+    const questions = filters.map((filter) => pageOf(filter, size))
+    for (const question of questions) this.paging.set(question, (this.paging.get(question) ?? 0) + 1)
     try {
       return await super.queryAll(filters, options)
     } finally {
-      const left = (this.paging.get(size) ?? 1) - 1
-      if (left) this.paging.set(size, left)
-      else this.paging.delete(size)
+      for (const question of questions) {
+        const left = (this.paging.get(question) ?? 1) - 1
+        if (left) this.paging.set(question, left)
+        else this.paging.delete(question)
+      }
     }
   }
 

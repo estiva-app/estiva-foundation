@@ -368,6 +368,38 @@ test('an app’s relay keeps every answer it is given and every list it paged to
   assert.deepEqual(await copy.read([list]), [issue])
 })
 
+test('a screen’s read is caught up while another read pages at the same limit, and only that read’s own pages go plainly', async () => {
+  const windowed = { kinds: [1851], '#h': ['team'], since: 1 }
+  const change = (n: number): SignedEvent => ({ ...issue, id: n.toString(16).padStart(64, '0'), kind: 1851, created_at: 5_000 - n, tags: [['h', 'team']] })
+  // A first page as long as its limit, so the read asks for a second one, from its oldest event on.
+  const firstPage = Array.from({ length: 1_000 }, (_, n) => change(n))
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const posted: Record<string, unknown>[][] = []
+  const relay = new ListReadRelay(RELAY, secretKeySigner('11'.repeat(32), 'local'), {
+    fetch: async (_url, init) => {
+      const filters = JSON.parse(String(init?.body)) as Record<string, unknown>[]
+      posted.push(filters)
+      await held
+      return { status: 200, text: async () => JSON.stringify('until' in filters[0] ? [change(1_000)] : firstPage) }
+    },
+  })
+  const caughtUp: Record<string, unknown>[][] = []
+  relay.catchUp = async (filters) => (caughtUp.push(filters), [issue])
+
+  const paging = relay.queryAll([windowed])
+  await settle()
+  // Ship's sidebar asks its topics' latest activity at the relay's own page size (interop 0.146.4).
+  const activity = [{ kinds: [1111, 9], '#A': ['30840:a:b'], limit: 1_000 }]
+  const answer = await Promise.race([relay.query(activity), settle().then(() => 'asked the relay in full')])
+  release()
+
+  assert.deepEqual(answer, [issue])
+  assert.equal((await paging).length, 1_001)
+  assert.deepEqual(caughtUp, [activity])
+  assert.deepEqual(posted, [[{ ...windowed, limit: 1_000 }], [{ ...windowed, limit: 1_000, until: 4_001 }]])
+})
+
 test('a read is asked once from the copy, and never by an app that keeps no copy', async () => {
   let asked = 0
   const read = async () => ++asked
