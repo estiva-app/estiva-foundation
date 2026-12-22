@@ -59,6 +59,7 @@ const objectOf = (value: unknown): Record<string, unknown> | undefined =>
 function vocabularyIsReadable(name: unknown, vocabularies: unknown): boolean {
   if (name === undefined) return true
   if (typeof name !== 'string') return false
+  if (vocabularies !== undefined && !objectOf(vocabularies)) return false
   const all = objectOf(vocabularies)
   if (!all || !Object.hasOwn(all, name)) return !(name in {})
   const options = all[name]
@@ -105,6 +106,10 @@ function propertyIsReadable(name: string, declared: unknown, vocabularies: unkno
   )
 }
 
+/** The properties a form needs filled: names it declares, or none said. */
+const requiredIsReadable = (required: unknown, properties: Record<string, unknown>): boolean =>
+  required === undefined || (Array.isArray(required) && required.every((name) => typeof name === 'string' && Object.hasOwn(properties, name)))
+
 /** The protocol's own "Start a conversation" in a team (SPEC §3.2), whoever's manifest holds it: one text, as typed. */
 function startsAConversation(emits: Record<string, unknown>, properties: Record<string, unknown>, kind: number): boolean {
   const message = objectOf(properties.message)
@@ -126,6 +131,7 @@ export function actionFormOf(declared: unknown, kind: number, context: FormConte
   const action = objectOf(declared)
   const emits = objectOf(action?.emits)
   if (!action || !emits || typeof action.id !== 'string' || typeof action.label !== 'string') return undefined
+  if (action.description !== undefined && typeof action.description !== 'string') return undefined
   const input = action.input === undefined ? {} : objectOf(action.input)
   if (!input) return undefined
   const { records, vocabularies } = context
@@ -134,7 +140,7 @@ export function actionFormOf(declared: unknown, kind: number, context: FormConte
 
   if (input.type === 'object' && input.properties) {
     const properties = objectOf(input.properties)
-    if (!properties || (input.required !== undefined && !Array.isArray(input.required))) return undefined
+    if (!properties || !requiredIsReadable(input.required, properties)) return undefined
     if (startsAConversation(emits, properties, kind)) return 'creation'
     const made =
       CREATED_KINDS.includes(emits.kind as number) &&

@@ -145,6 +145,8 @@ describe('the forms an action takes', () => {
     for (const over of [{ fieldTag: 'value', valueTag: 'field' }, { targetTag: 'target' }, { fieldTag: 'f' }, { valueTag: 'v' }, { changeKind: 1234 }]) {
       // The control is a change too, so an app whose changes are written otherwise offers neither.
       await isNoAction(change, ISSUE, 'x', { records: { ...RECORDS, ...over } }, [])
+      // Nor a delete, which is kept as a change.
+      await isNoAction({ emits: { kind: 5 } }, ISSUE, '', { records: { ...RECORDS, ...over } }, [])
     }
   })
 
@@ -171,6 +173,20 @@ describe('the forms an action takes', () => {
     await isNoAction({ emits: { kind: ISSUE, setTag: 'p', toAddressOf: 'self' }, input: form({ title: TEXT }) }, PROJECT, { title: 'x' })
     // A named type's first record is written another way (§6.1), so no form makes one.
     await isNoAction({ emits: { kind: 30852 }, input: form({ title: TEXT }) }, PROJECT, { title: 'x' })
+  })
+
+  it('a newer app whose form is no action leaves the older app’s "New issue" on the team', async () => {
+    const app = (pubkey: string, name: string, properties: Record<string, unknown>) => event({
+      kind: 31990, pubkey, tags: [['d', name], ['k', String(ISSUE)]],
+      content: JSON.stringify({ ...contentOf(39000, [{ ...TEAM_CONTROL, appliesTo: '39000', input: form(properties, ['title']) }]), name }),
+    })
+    const team = event({ kind: 39000, pubkey: RELAY, tags: [['d', TEAM], ['name', 'Orchard']] })
+    const offeredBy = async (events: SignedEvent[]) =>
+      (await resolveForeignObject(`39000:${RELAY}:${TEAM}`, relay([...events, team])))!.actions.filter((a) => a.id === 'control').map((a) => a.declaredBy?.appName)
+    const older = app(APP, 'Older', { title: TEXT })
+    assert.deepEqual(await offeredBy([older, app(OWNER, 'Newer', { title: TEXT, expiration: TEXT })]), ['Older'])
+    // One whose form is an action does take its place.
+    assert.deepEqual(await offeredBy([older, app(OWNER, 'Newer', { title: TEXT })]), ['Newer'])
   })
 
   it('a person is picked from the people, not from options', async () => {
@@ -204,9 +220,17 @@ describe('the forms an action takes', () => {
       { ...at, emits: { kind: ISSUE }, input: { type: 'object', properties: { title: null } } },
       { ...at, emits: { kind: ISSUE }, input: { type: 'object', properties: ['title'] } },
       { ...at, emits: { kind: ISSUE }, input: { type: 'object', properties: { title: TEXT }, required: 'title' } },
+      { ...at, emits: { kind: ISSUE }, input: { type: 'object', properties: { title: TEXT }, required: ['toString'] } },
+      { ...at, description: { text: 'x' }, emits: { kind: 1851, field: 'status' }, input: TEXT },
       { ...at, label: { text: 'x' }, emits: { kind: 1851, field: 'status' }, input: TEXT },
     ]
     for (const one of odd) assert.deepEqual(await offered(one, ISSUE), ['control'], JSON.stringify(one))
+    // A list of options that is no list of names: the control names none, so it stays.
+    for (const [vocabularies, name] of [[[], 'map'], [[], 'length'], ['picks', 'at'], [[[{ value: 'x', label: {} }]], '0'], [null, 'statuses']]) {
+      const pick = { type: 'string', enum: name }
+      await isNoAction({ emits: { kind: 1851, field: 'status' }, input: pick }, ISSUE, 'x', { vocabularies })
+      await isNoAction({ emits: { kind: PROJECT }, input: form({ name: TEXT, look: pick }) }, 39000, { name: 'x', look: 'x' }, { vocabularies })
+    }
     // Built from a manifest its caller read itself, each is answered with a sentence.
     for (const one of odd.slice(3)) {
       const args = { manifest: contentOf(ISSUE, [one]) as unknown as { actions: ManifestAction[] }, kind: ISSUE, address: `${ISSUE}:${OWNER}:${D}`, objectAuthor: OWNER, folder: TEAM, actionId: 'one', value: 'x', pubkey: OWNER, createdAtMs: 1_760_000_000_000 }
