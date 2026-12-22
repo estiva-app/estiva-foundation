@@ -417,9 +417,10 @@ describe('a Folder is archived the way any file is', () => {
       archived: true,
       resolution: 'Season over.',
     })
+    const own = JSON.parse(hiveLog.content)
     const fileChange = buildActionEvent({
-      manifest: JSON.parse(hiveLog.content),
-      kind: HIVE,
+      manifest: { ...own, actions: own.actions.map((a) => ({ ...a, appliesTo: '30850' })) },
+      kind: 30850,
       address: addressOf(apiary),
       objectAuthor: RELAY,
       folder: APIARY,

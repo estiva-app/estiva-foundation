@@ -285,21 +285,37 @@ shared record. And **an object with no `naddr` offers no actions**: a change
 names its target with an `a` tag, and a regular event cannot be named that way.
 That is the model being honest, not a gap.
 
+### The forms an action takes (0.147.0)
+
+An action is one of these, on the kind it is offered on. Anything else in a
+manifest is not offered, `buildActionEvent` answers with a sentence instead of an
+event, and the actions beside it are unaffected.
+
+| Form | Declares |
+| --- | --- |
+| a change to a file | `emits.kind` `1851` and a `field`, under `records` in the protocol's own tags (`a`, `field`, `value`). A field has no `:` and is not `form`: those are the protocol's own |
+| a comment | `emits.kind` `1111`, `scope: "address"`, a plain text input with no `enum` |
+| a new file | `emits.kind` `30840`, `30842`, `30850` or `30851`, `setTag` `a` or none. A property's name is two or more letters, digits, `.`, `-` or `_`, starts with a letter, and is not a tag the protocol gives a meaning |
+| a file's delete | the `deleted` field, or an older listing's `emits.kind` `5` |
+
+A `type: "pubkey"` input or property takes no `enum`: a person is picked from the
+people. A team's built-in "Start a conversation" is the one action outside the
+table. `actionProblems` names an action that is none of these, so run it before
+you publish.
+
 ### Actions that delete
 
-An action whose `emits.kind` is `5` is a deletion, and it arrives as
-`control: 'confirm'` — one button, no value, ask first (its `effect` is
-`destructive`). `buildActionEvent` builds NIP-09's request naming the object's
-address, and the relay decides who may: the author, or the owner of an agent
-that wrote it. **Offer it to everyone and report the answer.** A consumer that
-hid the control behind an author check of its own would hide it from the one
-person the relay would have let through, and could never evaluate the second
-half anyway (SPEC §6.5).
+A file is deleted by a change to its `deleted` field. An older listing declares
+it as `emits.kind` `5`, which arrives as `control: 'confirm'` — one button, no
+value, ask first (its `effect` is `destructive`) — and `buildActionEvent` builds
+the same `deleted` change for it, so it needs the `prev` it follows. The relay
+decides who may. **Offer it to everyone and report the answer** (SPEC §6.5). On
+anything that is not a file, a `5` is not an action (0.147.0).
 
 ```ts
 const action = object.actions.find((a) => a.control === 'confirm')
 // after the person has confirmed:
-const built = buildActionEvent({ /* …as above… */ actionId: action.id, value: '' })
+const built = buildActionEvent({ /* …as above… */ actionId: action.id, value: '', prev })
 ```
 
 The bare file's built-in manifest declares one, beside `rename` (a `title`
