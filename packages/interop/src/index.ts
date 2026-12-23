@@ -27,6 +27,8 @@
 export {
   resolveManifest,
   readAllManifests,
+  fromAddedApps,
+  ADDED_APPS_FILTER,
   resolveActingManifest,
   resolveForeignObject,
   resolveForeignObjects,

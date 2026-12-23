@@ -49,6 +49,7 @@ import {
 } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const FOLDER = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const AUTHOR = 'a'.repeat(64)
@@ -182,7 +183,8 @@ interface Filter {
   [tag: string]: unknown
 }
 
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false
     if (filter.authors && !filter.authors.includes(e.pubkey)) return false

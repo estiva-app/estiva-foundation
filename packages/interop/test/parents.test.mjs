@@ -12,6 +12,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObjects, resolveParents } from '../dist/index.js'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -34,7 +35,8 @@ const event = (partial) => ({
 })
 
 /** Honours `limit` per filter and concatenates, as buzz does, and answers the list read (§6.13); counts every POST. */
-function countingRelay(events, { fail } = {}) {
+function countingRelay(given, { fail } = {}) {
+  const events = withAppList(given)
   const calls = []
   const matches = (f, e) => {
     if (f.kinds && !f.kinds.includes(e.kind)) return false

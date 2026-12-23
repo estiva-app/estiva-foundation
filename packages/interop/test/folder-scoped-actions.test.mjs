@@ -38,6 +38,7 @@ import {
   resolveForeignObject,
   KIND_CHANNEL_METADATA,
 } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const COLONY = 39701
@@ -56,7 +57,7 @@ const event = (partial) => ({
   ...partial,
 })
 
-const relay = (events) => async (filters) =>
+const relay = (given, events = withAppList(given)) => async (filters) =>
   events.filter((e) =>
     filters.some((f) => {
       if (f.kinds && !f.kinds.includes(e.kind)) return false

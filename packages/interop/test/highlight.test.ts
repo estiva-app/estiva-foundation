@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { buildActionEvent, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveManifest } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const TEAM = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const AGENT = 'a'.repeat(64)
@@ -75,7 +76,8 @@ function app(aspect: string, web: string, extra: Partial<SignedEvent> = {}): Sig
 }
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false

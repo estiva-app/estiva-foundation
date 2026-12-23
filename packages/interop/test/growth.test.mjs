@@ -50,6 +50,7 @@ function workspace(size) {
   })
   app('leaf', [PAGE], { [PAGE]: { widget: 'card', slots: { title, list: { children: { kind: PAGE, via: 'a', limit: 200, movedBy: 'parent' } } } } })
   add(39000, [['d', TEAM], ['name', 'Ringers']], { pubkey: RELAY })
+  add(13534, [['member', events[0].pubkey, 'app', 'service']], { pubkey: RELAY })
   add(39002, [['d', TEAM], ['p', ME]], { pubkey: RELAY })
 
   const files = []

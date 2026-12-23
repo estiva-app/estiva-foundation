@@ -447,6 +447,11 @@ about an app that is behaving correctly.
 Publish one `kind:31990`. Here is a hiring tool declaring a Candidate — an app
 this suite knows nothing about, which is the point.
 
+It counts once the workspace has added your app: the key that signs it is on
+the workspace's list (`kind:13534`) as `app` (SPEC §2.1). Remove the app and no
+card, link or action of its manifest is used, though the relay still stores it.
+Every reader here asks for the list in the same request as the manifests.
+
 ```jsonc
 {
   "name": "Hiring",
@@ -580,10 +585,14 @@ build links in render:
 ```ts
 import { fileLinkWordsOf, fileUrlOf } from '@estiva-app/interop'
 
-const words = fileLinkWordsOf(manifests)          // every kind:31990 you read
+const words = fileLinkWordsOf(manifests)          // what readAllManifests answered
 fileUrlOf(issue.address, words, 'https://ship.estiva.app', issue.title)
 // → https://ship.estiva.app/issue/copy-link-is-wrong-3f6d2a1e-…
 ```
+
+Reading manifests yourself? Send `ADDED_APPS_FILTER` beside your filter and keep
+what `fromAddedApps(events)` returns: `null` means the answer held no list, so
+none counts and the answer is not one to remember.
 
 The word is the kind's owner's (SPEC §7.7 rule 1). A kind with no word, or a
 named type (`30852`), gets `/o/<naddr>`; an id that is not a random lowercase

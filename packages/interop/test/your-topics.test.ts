@@ -26,6 +26,7 @@ import {
 import { buildLevelChange, buildMembershipChange, buildMutedEvent, memberField, serializeMutedBlob } from '@estiva-app/conversation'
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
 import { timesOver } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const ME = 'a'.repeat(64)
 const THEM = 'b'.repeat(64)
@@ -152,7 +153,8 @@ const matches = (e: SignedEvent, f: Filter) => {
  * first record and current fields, a deleted file left out. Every request is
  * kept, as it was asked.
  */
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const calls: Filter[][] = []
   const query = async (filters: Record<string, unknown>[]) => {
     calls.push(filters as Filter[])

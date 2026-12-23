@@ -29,6 +29,7 @@ import {
 } from '../dist/index.js'
 import { RELAY_PAGE_CEILING, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const QA1 = 'a'.repeat(64)
 const QA2 = 'b'.repeat(64)
@@ -128,7 +129,8 @@ const matches = (e: SignedEvent, f: Filter) => {
   }
   return true
 }
-function relayOver(events: SignedEvent[]) {
+function relayOver(given: SignedEvent[]) {
+  const events = withAppList(given)
   const calls: Filter[][] = []
   const plain = withListRead(async (filters: Filter[]) => events.filter((e) => filters.some((f) => matches(e, f))), events)
   const query = async (filters: Filter[]) => {

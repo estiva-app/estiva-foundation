@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { buildActionEvent, buildActionEvents, resolveForeignObject, type ManifestAction } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const OWNER = 'a'.repeat(64)
 const APP = 'b'.repeat(64)
@@ -36,7 +37,7 @@ let seq = 0
 const event = (partial: Partial<SignedEvent>): SignedEvent => ({
   id: String(++seq).padStart(64, '0'), sig: '', pubkey: OWNER, created_at: 1_760_000_000 + seq, kind: 1, tags: [], content: '', ...partial,
 })
-const relay = (events: SignedEvent[]) => async (filters: Record<string, unknown>[]) =>
+const relay = (given: SignedEvent[], events = withAppList(given)) => async (filters: Record<string, unknown>[]) =>
   events.filter((e) =>
     filters.some((f) => {
       if (Array.isArray(f.kinds) && !f.kinds.includes(e.kind)) return false

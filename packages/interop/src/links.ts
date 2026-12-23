@@ -26,7 +26,7 @@
 import { MAX_PARTS } from '@estiva-app/conversation'
 import { FILE_KINDS, fileIdFormOf, isFileId, naddrToAddr, partTag, valuesIn, type LinkResolver, type PartPointer, type RenderBlock } from '@estiva-app/protocol'
 import { matchObjectUrl, urlPatternsOf, type UrlPattern } from './objectUrl.js'
-import type { QueryFn } from './projection.js'
+import { askManifests, type QueryFn } from './projection.js'
 
 /** What one link names: an address or a message's event id, and the block when it links to one. */
 export interface LinkAnswer {
@@ -46,9 +46,11 @@ export interface LinkReaderOptions {
   /** A read as the viewer. Throws when the relay could not be asked. */
   query: QueryFn
   /**
-   * The published manifests, `kind:31990` (§7.2). Omitted: one read of every
-   * manifest through `query`, kept for the reader's life and forgotten when it
-   * fails. An app that already holds them passes its own.
+   * The manifests of the apps the workspace added, `kind:31990` (§7.2).
+   * Omitted: one read of every manifest and the workspace's list through
+   * `query`, kept for the reader's life and forgotten when it fails. An app
+   * that already holds them passes its own, only those that count
+   * (`fromAddedApps`, `readAllManifests`): a link is read as they say.
    */
   manifests?: () => Promise<readonly { tags: string[][] }[]>
   /** How many times a failed read is said as a change, after 5, 10, 20… seconds. Default 3; 0 says none. */
@@ -155,7 +157,7 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
   let shapes: Promise<UrlPattern[]> | null = null
   const shapesOf = (): Promise<UrlPattern[]> => {
     if (shapes) return shapes
-    const read = (options.manifests ?? (() => query([{ kinds: [KIND_APP_HANDLER], limit: 500 }])))().then((manifests) => {
+    const read = (options.manifests ?? (async () => (await askManifests([{ kinds: [KIND_APP_HANDLER], limit: 500 }], query)).manifests))().then((manifests) => {
       const found = manifests.flatMap((manifest) => urlPatternsOf(manifest))
       for (const shape of found) {
         try {

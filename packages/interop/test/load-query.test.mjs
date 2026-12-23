@@ -12,6 +12,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const { listFolders, resolveFolderContents, topLevelFolders, KIND_FOLDER_STATE } = interop
 // Before APP-2 there was no load query: a load used the plain one, and these fail on what it read.
@@ -49,7 +50,8 @@ const matches = (f, e) => {
  * A relay that keeps each filter's page to its `limit`, newest first, and records every event it sends.
  * Like production's (probed 26 Oct), it answers each filter in full: an event two filters match is sent twice.
  */
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const requests = []
   const sent = []
   const query = async (filters) => {
@@ -198,7 +200,8 @@ describe('a read of a whole kind answers later reads of that kind (APP-6)', () =
   const ALL = [{ kinds: [1851] }]
 
   /** Like `Relay.queryAll`: every filter answered to its end, whatever its `limit`. */
-  function pagingRelay(events) {
+  function pagingRelay(given) {
+    const events = withAppList(given)
     const base = countingRelay(events)
     const query = (filters) => base.query(filters.map(({ limit, ...rest }) => rest))
     return { ...base, query }
@@ -278,7 +281,8 @@ describe('a read of a whole kind answers later reads of that kind (APP-6)', () =
 
 describe('a read in flight is joined, not repeated', () => {
   /** A relay whose answers wait until released, so two asks overlap. */
-  function heldRelay(events) {
+  function heldRelay(given) {
+    const events = withAppList(given)
     const base = countingRelay(events)
     const waiting = []
     const query = (filters) =>
@@ -334,7 +338,8 @@ describe('a file several Folders list is list-read once per load (APP-11)', () =
   */
   const firstA = (e) => e.tags.find((t) => t[0] === 'a')?.[1]
   /** A relay answering `fields: "newest"` as ours does: each root named, and the current change of each of its fields. */
-  function listRelay(events) {
+  function listRelay(given) {
+    const events = withAppList(given)
     const requests = []
     const sent = []
     const query = async (filters) => {
@@ -445,7 +450,8 @@ describe('a file several Folders list is list-read once per load (APP-11)', () =
 
 describe('a refused read leaves no rejection unhandled (c8260d1f)', () => {
   /** A relay whose answers wait until released or refused, as `heldRelay` above. */
-  function heldRelay(events) {
+  function heldRelay(given) {
+    const events = withAppList(given)
     const base = countingRelay(events)
     const waiting = []
     const query = (filters) =>

@@ -23,6 +23,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObject, resolveForeignObjects, createProjectionCache } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const GARDENER = 'a'.repeat(64)
 const HELPER = 'c'.repeat(64)
@@ -42,7 +43,8 @@ const event = (partial) => ({
 })
 
 /** The fake relay, plus every set of filters it was asked. */
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const query = async (filters) => {
     calls.push(filters)

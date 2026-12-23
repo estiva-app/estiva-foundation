@@ -21,6 +21,7 @@ import {
   resolveForeignObjects,
 } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
+import { withAppList } from './appList.ts'
 
 // NIP-29's chat message: the number, not the runtime's constant, so this file
 // runs against a runtime from before it was built in.
@@ -47,7 +48,8 @@ function event(partial: Partial<SignedEvent> & { kind: number }): SignedEvent {
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
 
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const asked: Filter[] = []
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false

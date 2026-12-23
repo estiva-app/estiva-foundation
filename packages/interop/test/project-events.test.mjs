@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { projectEvents, resolveForeignObject, resolveManifest } from '../dist/index.js'
 import { encodeNaddr } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const APP = 'c'.repeat(64)
 const AUTHOR = 'a'.repeat(64)
@@ -65,7 +66,7 @@ const assigned = change('assignee', OTHER)
 const archived = change('archived', 'true')
 // The issue moved to another project: `movedBy` folds over the `a` it was filed with.
 const moved = change('project', TARGET)
-const events = [manifest, project, target, issue, renamed, done, assigned, archived, moved]
+const events = withAppList([manifest, project, target, issue, renamed, done, assigned, archived, moved])
 
 /** A relay over `events`, answering the filter shapes the resolver sends, the list and open reads (§6.13) among them. */
 const plainQuery = async (filters) => {

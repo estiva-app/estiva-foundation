@@ -26,6 +26,7 @@ import {
   KIND_BARE_FILE,
   KIND_CHANNEL_METADATA,
 } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const KIND_MESSAGE = 9
 
@@ -51,7 +52,8 @@ const event = (partial) => ({
   ...partial,
 })
 
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const query = async (filters) => {
     calls.push(filters)

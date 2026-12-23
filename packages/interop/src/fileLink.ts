@@ -60,8 +60,8 @@ const ADDRESS = /^(\d+):([0-9a-f]{64}):([^]*)$/
 const FILE_SHAPE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+\/([^/?#]+)\/(?:<slug>-)?<d>(?:#(?!\/)[^]*)?$/i
 
 /**
- * The word each file kind's link is written with, from every manifest the app
- * holds (the same `kind:31990` read the link reader takes its shapes from).
+ * The word each file kind's link is written with, from the manifests that count
+ * (`readAllManifests`, or `fromAddedApps` over an app's own read).
  * Pure and synchronous: read once when the manifests arrive, then build links
  * in render.
  */

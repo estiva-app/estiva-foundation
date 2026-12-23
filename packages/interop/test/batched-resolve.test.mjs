@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { resolveForeignObject, resolveForeignObjects, createProjectionCache } from '../dist/index.js'
 import { MAX_FILTERS_PER_QUERY } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -36,7 +37,8 @@ const event = (partial) => ({
 })
 
 /** The fake relay: honours `limit` per filter and concatenates, as buzz does, and answers the list and open reads (§6.13). */
-function countingRelay(events, { fail } = {}) {
+function countingRelay(given, { fail } = {}) {
+  const events = withAppList(given)
   const calls = []
   const matches = (f, e) => {
     if (f.ids && !f.ids.includes(e.id)) return false
@@ -223,7 +225,7 @@ test('what is not an addressed object is null, and costs nothing', async () => {
   const relay = countingRelay([manifest])
   const objects = await resolveForeignObjects(['not a reference', 'e'.repeat(64), address('z', AUTHOR, 12345)], relay.query)
   assert.deepEqual(objects, { 'not a reference': null, ['e'.repeat(64)]: null, [address('z', AUTHOR, 12345)]: null })
-  assert.ok(relay.calls.every((filters) => filters.every((f) => f.kinds?.includes(31990) || f.kinds?.includes(31989))), 'only discovery was asked')
+  assert.ok(relay.calls.every((filters) => filters.every((f) => [31990, 31989, 13534].some((kind) => f.kinds?.includes(kind)))), 'only discovery was asked')
 })
 
 test('a failed read rejects the whole set, as the single form throws', async () => {

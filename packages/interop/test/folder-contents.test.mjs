@@ -14,6 +14,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveFolderContents, listFolders, listFolderRecords, topLevelFolders, createLoadQuery, KIND_FOLDER_STATE } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const RINGER = 'a'.repeat(64)
 const TIDES = 'b'.repeat(64)
@@ -34,7 +35,7 @@ const event = (partial) => ({
   ...partial,
 })
 
-const relay = (events) => async (filters) =>
+const relay = (given, events = withAppList(given)) => async (filters) =>
   events.filter((e) =>
     filters.some((f) => {
       if (f.kinds && !f.kinds.includes(e.kind)) return false
