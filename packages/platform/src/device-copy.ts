@@ -36,6 +36,9 @@ export const DEVICE_COPY_SIGNED_OUT = 'signed-out'
 /** Kept as the owner while a different person's sign-in clears the last copy: other tabs ignore it, the next copy opened wipes. */
 export const DEVICE_COPY_CLEARING = 'clearing'
 
+/** A file's change (SPEC §6.2). */
+const KIND_CHANGE = 1851
+
 /** How long a read from the copy waits for it to load: the relay's read runs beside it and wins if it lands first. */
 export const DEVICE_COPY_READY_WAIT_MS = 3_000
 
@@ -233,8 +236,23 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
   caughtUpAt.copyIdleIs(() => toKeep.length === 0)
 
   /**
+   * Every change the copy holds of the files `opened` answers. One saved since comes back in another question's answer
+   * (its team's re-read, a live change), so the last answer alone is the file as it was before the save: Ship drew a
+   * description just written blank on a reopen, or its old words, until the relay answered (LFB-38). The reader takes
+   * each field's newest, so an older change adds nothing.
+   */
+  function changesHeld(snapshot: EventSnapshot, opened: readonly SignedEvent[]): SignedEvent[] {
+    const files = opened.flatMap((event) => {
+      const d = event.kind === KIND_CHANGE ? undefined : event.tags.find((tag) => tag[0] === 'd')?.[1]
+      return d ? [`${event.kind}:${event.pubkey}:${d}`] : []
+    })
+    return files.length ? (snapshot.held({ kinds: [KIND_CHANGE], '#a': files }) ?? []) : []
+  }
+
+  /**
    * `answerFromCopy`, and, when the app asks for it, a read of a file's text answered by its last answer as a list
-   * read is. The copy itself never answers one: an app may write on the text it opens.
+   * read is, with every change the copy has taken in since ({@link changesHeld}). The copy itself never answers one:
+   * an app may write on the text it opens.
    */
   function answerWithOpens(snapshot: EventSnapshot, filters: Record<string, unknown>[]): SignedEvent[] | null {
     const opens = answersOpens ? filters.filter((filter) => filter.fields !== undefined && filter.text === true) : []
@@ -246,7 +264,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     for (const open of opens) {
       const held = snapshot.held(open)
       if (!held) return null
-      for (const event of held) events.set(event.id, event)
+      for (const event of [...held, ...changesHeld(snapshot, held)]) events.set(event.id, event)
     }
     return [...events.values()].sort(byRelayOrder)
   }

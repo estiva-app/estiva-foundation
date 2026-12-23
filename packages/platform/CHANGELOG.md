@@ -1,5 +1,13 @@
 # @estiva-app/platform
 
+## 0.31.1 — 2026-12-23
+
+A file opened from the copy (`answersOpens`) comes with every change of it the copy holds, not only those in the last
+answer to that question. A save comes back in another question's answer, so a reopened Ship drew a description just
+written blank, or its old words, until the relay answered (LFB-38).
+
+No caller changes.
+
 ## 0.31.0 — 2026-12-22
 
 What Peek's code around its copy did that Ship's did not, so Peek uses this package's (Leaf opens instantly, 7b1eb4c8).

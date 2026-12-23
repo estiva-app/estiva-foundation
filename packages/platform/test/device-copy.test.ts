@@ -264,6 +264,30 @@ test('a read of a file’s text is answered by its last answer only for an app t
   }
 })
 
+test('a file saved since it was last opened is read from the copy with the change that saved it, not as it was then (LFB-38)', async () => {
+  const address = `30851:${ME}:private-issue`
+  const saved = (id: string, at: number, a = address) =>
+    ({ id: id.repeat(64), pubkey: ME, kind: 1851, created_at: at, tags: [['a', a], ['field', 'description'], ['value', '']], content: '', sig: '' }) as unknown as SignedEvent
+  const opened = { kinds: [30851], authors: [ME], '#d': ['private-issue'], fields: 'newest', text: true }
+  const copy = app({ answersOpens: true })
+  const storage = memorySnapshotStorage()
+  copy.resetForTest(storage)
+  copy.open(RELAY, ME)
+  await settle()
+  const before = saved('b', 100)
+  copy.keep([opened], [issue, before])
+  // The save comes back in the team's re-read, a question that is not the file's own; another file's comes with it.
+  const after = saved('c', 200)
+  copy.keep([{ kinds: [1851], '#h': ['team'], since: 150 }], [after, saved('d', 210, `30851:${ME}:another`)])
+  idle()
+  copy.resetForTest(storage)
+  await settle()
+
+  copy.open(RELAY, ME)
+  const ids = (await copy.read([opened]))?.map((event) => event.id).sort()
+  assert.deepEqual(ids, [issue.id, before.id, after.id].sort())
+})
+
 test('a list paged to its end answers the same list from the copy whole', async () => {
   const list = { kinds: [30851], authors: [ME], fields: 'newest' }
   const copy = app()
