@@ -93,14 +93,15 @@ function savedElementAt(root: Element, x: number, y: number): Element | undefine
 }
 
 /**
- * Where a click on an element goes: the link it opens — only when no control sits between it and the link — or the box
- * it puts the cursor in, by what the box reads. Nothing else is carried over to the live screen.
+ * Where a click on an element goes: the link it opens, or the thing a card that is no link says it opens
+ * (`data-opens="<id>"`) — only when no control or field sits between — or the box it puts the cursor in, by what the box reads.
+ * Nothing else is carried over to the live screen.
  */
 function destinationOf(el: Element | null | undefined): string {
   if (!el) return ''
-  const link = el.closest('a[href]')
-  const control = el.closest(CONTROL)
-  if (link && !(control && link.contains(control))) return `link|${link.getAttribute('href')}`
+  const link = el.closest('a[href],[data-opens]')
+  const between = el.closest(`${CONTROL},${BOX},label,[data-interactive]`)
+  if (link && !(between && link.contains(between))) return `link|${link.getAttribute('data-opens') ?? link.getAttribute('href')}`
   const box = el.closest(BOX)
   if (box) return `box|${box.tagName}|${box.getAttribute('placeholder') ?? box.getAttribute('aria-label') ?? ''}|${textOf(box)}`
   return ''

@@ -236,6 +236,10 @@ savedScreen.reveal() // before drawing a sign-in page
 savedScreen.drop() // the page at this address is deleted, or no longer theirs to see
 ```
 
+A click on the saved screen is carried to the live one when it leads to the same place: the same link, or the same box
+with the letters typed since. A card that opens something and is no link says what it opens, `data-opens="<its id>"`;
+only on something that opens and changes nothing, since no button is ever pressed for the person.
+
 The build writes `savedScreenScript('my-app')` into `index.html` right after `<div id="root">`. The app's keys must be
 `my-app-device-copy-owner`, `my-app.estiva-id.token` and `my-app.estiva-id.cleared-for`: the script reads them.
 
