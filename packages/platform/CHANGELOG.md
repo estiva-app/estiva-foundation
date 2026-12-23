@@ -1,5 +1,11 @@
 # @estiva-app/platform
 
+## 0.38.0 — 2026-12-23
+
+- `saved-screen` carries a click on a card that is no link too, when the card says what it opens: `data-opens="<id>"`,
+  the same on the live screen. For Peek's Screener messages, whose click Peek's own code carried over (LEAFO-5). A
+  button inside such a card is still never pressed. An app that marks no card is unchanged.
+
 ## 0.37.0 — 2026-12-23
 
 - `@estiva-app/platform/saved-screen` takes an app's own names, for Peek (LEAFO-5): `token` and `clearedFor`, where its
