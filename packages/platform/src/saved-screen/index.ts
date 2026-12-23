@@ -8,13 +8,12 @@
  * one it was kept with. It belongs to the person whose copy on the device it sits beside (`createDeviceCopy`): kept under
  * the copy's owner, shown only to them, and removed by the app whenever the copy is.
  */
-import { namesOf, savedScreenScript, type Shown } from './script.js'
+import { namesOf, savedScreenScript, type SavedScreenApp, type Shown } from './script.js'
 
-export { savedScreenScript }
+export { savedScreenScript, type SavedScreenApp }
 
-export interface SavedScreenOptions {
-  /** `leaf`, `ship`, `peek`: what the app's keys start with. */
-  app: string
+/** The app's names, the same ones its `savedScreenScript` is given, and what counts as a screen. */
+export interface SavedScreenOptions extends SavedScreenApp {
   /**
    * Whether what is on screen now is one of the app's screens as a person should find it again: loaded, and theirs to
    * see. Never a sign-in page, a page on its way elsewhere, or one that says it did not load: this cannot tell those
@@ -126,13 +125,14 @@ function typeInto(live: Element, typed: string): void {
 }
 
 /** Touches nothing until one of its parts is called, so an app can make it as a module constant. */
-export function createSavedScreen({ app, isScreen }: SavedScreenOptions): SavedScreen {
-  const names = namesOf(app)
+export function createSavedScreen({ isScreen, ...named }: SavedScreenOptions): SavedScreen {
+  const { app } = named
+  const names = namesOf(named)
   /** Sent when the saved screen goes, so a save it held back can run. */
   const gone = `${app}-screen-picture-gone`
 
   /** `/topic/launch-<uuid>` and `/topic/<uuid>` are one screen: an app rewrites the second to the first as it opens. */
-  const screenKey = () => location.pathname.replace(new RegExp(names.titled, 'g'), '/$1') + location.search
+  const screenKey = () => (names.same[location.pathname] ?? location.pathname.replace(new RegExp(names.titled, 'g'), '/$1')) + location.search
   const cover = () => (typeof document === 'undefined' ? null : document.getElementById(names.cover))
   const noted = () => (window as unknown as Record<string, Shown | undefined>)[names.noted]
 
