@@ -178,13 +178,15 @@ An action is **an event to publish**, never an endpoint to call. There is no
 server in the loop, and the owning app can be offline.
 
 ```ts
-import { buildActionEvent, resolveManifest } from '@estiva-app/interop'
+import { buildActionEvent, resolveActingManifest } from '@estiva-app/interop'
 
-const resolved = await resolveManifest(object.kind, query)
+// `pointer` is the object's own, from `object.address`: the file as it is now.
+const resolved = await resolveActingManifest(pointer, action.declaredBy?.address, query, cache, object.namedType)
 
 const built = buildActionEvent({
   manifest: resolved.manifest,
   kind: object.kind,
+  type: object.namedType,       // which of the app's types it is, when it has a name
   address: object.ref,
   objectAuthor: pointer.pubkey,
   folder,                       // the object's channel — see below
@@ -201,10 +203,21 @@ await relay.publish(await signer.sign(built))
 ```
 
 **Some actions are another app's.** An object also offers the creations other
-apps declare on its kind — Ship's *New project* on a Folder, which is Peek's —
-and such an action carries `declaredBy`. Build it with
-`resolveActingManifest(pointer, action.declaredBy?.address, query)` in place of
-`resolveManifest`: the owner's manifest does not declare it and refuses to.
+apps declare on its kind or type — Ship's *New project* on a Folder, which is
+Peek's — and such an action carries `declaredBy`. That is why the manifest comes
+from `resolveActingManifest` and not `resolveManifest`: the owner's does not
+declare it and refuses to build it.
+
+**A file of an app's own type is acted on by its type** (0.151.0). Every such type
+shares one kind, `30852`, so pass `object.namedType` in both calls above. Without
+it only a comment is built: nothing says which type's actions are the file's.
+
+**Some fields can only be shown** (0.151.0). `object.shownOnly` lists those the app
+says can be changed and this library cannot change, each with its `field`,
+`label`, `current` value and `reason`: `'kind-of-value'`, a `type` it does not
+know such as `"date"`, or `'choices'`, a vocabulary the manifest does not carry.
+Draw the value with no control. It is never among `actions`, so there is nothing
+to draw a text box for.
 
 **Check the string.** `buildActionEvent` returns `UnsignedActionEvent | string`,
 and the string is why it refused — an undeclared field, a required one left
@@ -310,8 +323,18 @@ event, and the actions beside it are unaffected.
 
 A `type: "pubkey"` input or property takes no `enum`: a person is picked from the
 people. A team's built-in "Start a conversation" is the one action outside the
-table. `actionProblems` names an action that is none of these, so run it before
-you publish.
+table.
+
+`appliesTo` names what an action is for by the key your `projections` uses: a
+kind's number (`"30851"`), a type's own name (`"acme.customer"`), or `"39000"`, a
+team. It is exact, and `"30852"` matches nothing. An app that reads manifests
+itself asks `actionAppliesTo(action, { kind, namedType })`, the test this library
+uses. Each `id` is used once in a manifest, across all its types.
+
+`manifestActionProblems(manifest)` names every action no app will offer and why: a
+form or a kind of value it does not know, a name that matches no file, a
+vocabulary that is missing, an `id` used twice. Run it before you publish.
+`actionProblems` is the same for one action.
 
 ### Actions that delete
 

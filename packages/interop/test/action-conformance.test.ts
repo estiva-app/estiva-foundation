@@ -144,5 +144,6 @@ test('nothing in resolution calls it', async () => {
   const source = readFileSync(new URL('../src/projection.ts', import.meta.url), 'utf8')
   const callSites = source.match(/actionProblems\(/g) ?? []
 
-  assert.equal(callSites.length, 1, 'actionProblems should be declared once and called nowhere')
+  assert.equal(callSites.length, 2, 'actionProblems should be declared once and called only by the check of a whole manifest')
+  assert.equal((source.match(/manifestActionProblems\(/g) ?? []).length, 1, 'manifestActionProblems should be declared once and called nowhere')
 })

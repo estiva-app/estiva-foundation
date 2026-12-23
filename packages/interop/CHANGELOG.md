@@ -6,6 +6,30 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.151.0 — 2026-12-23
+
+**What can be done to a file of an app's own type comes from that type's own app** (SPEC §7.3; ANE-1). `appliesTo` holds
+the name the manifest opens a file by: a type's name for a `30852`, a kind's number for anything else. An app with two
+types used to have to say `"30852"`, and each type was then offered the other's actions; an action naming its type was
+offered on nothing.
+
+- **Changed**: `appliesTo: "30852"` matches no file; name the type. `"osnova.issue"` matches nothing, as before.
+- **Changed**: an unknown `input.type`, such as `"date"`, or an `enum` whose vocabulary the manifest does not carry, is no
+  longer offered as a text box, and is refused when built. A creation leaves such a property out, and is not offered
+  when it is required.
+- **Changed**: a `30852` of an app's own type reads every `set` of its first record as that field's first value, with
+  its stage, except `description` and the protocol's own fields. It read only `title` and `summary`, so a customer made
+  at "Lead" showed no stage. A shared type (`osnova.*`) reads what it read.
+- **Changed**: `buildActionEvent(s)` on a `30852` needs `type`, the file's own, for everything but a comment. A caller
+  that passes none can still comment, as before.
+- **New**: `ForeignObject.shownOnly`, the fields an app says can be changed and this library can only show;
+  `resolveActingManifest`'s fifth argument, the file's type; `actionAppliesTo`, the one test of `appliesTo`;
+  `manifestActionProblems`, which checks a whole manifest, a repeated `id` included.
+- **`actionProblems`** no longer calls a type's name wrong, and names a value no consumer offers.
+
+Manifests: one that names kinds other than `30852` and uses `"string"`, `"pubkey"` and its own vocabularies means what it
+meant. Every action published in production on this date does, and is offered and built as before.
+
 ## 0.150.0 — 2026-12-23
 
 **A file no added app opens is read plainly, not dropped** (SPEC §7.11; fb6e45f8). When the workspace's list of apps was
