@@ -1,5 +1,20 @@
 # @estiva-app/platform
 
+## 0.32.0 — 2026-12-23
+
+The copy on the device remembers a list that names its files by `#d` file by file: each file's share of the last answer
+that named it, in whatever set it was asked (Leaf opens instantly, LEAFO-11). It remembered each set before. The sets
+change as the files do, so a day in Leaf filled the limit of 500 with old ones, and past it the copy let go of lists an
+earlier page still needed, without a word.
+
+- A page opened first is still answered from the copy after a day of others.
+- A rename or a deletion learnt in one set shows in every other set that names the file.
+- `SNAPSHOT_MAX_LISTS` (500) now counts only lists that name no file. `SNAPSHOT_MAX_LISTED_FILES` (10,000, option
+  `maxListedFiles`) bounds the files, the least recently answered forgotten first.
+- A copy stored by an earlier version is split as it is read; no app needs a new `version`.
+
+No caller changes.
+
 ## 0.31.1 — 2026-12-23
 
 A file opened from the copy (`answersOpens`) comes with every change of it the copy holds, not only those in the last

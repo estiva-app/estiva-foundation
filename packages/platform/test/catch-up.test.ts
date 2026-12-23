@@ -17,6 +17,7 @@ import {
   matchesSnapshotFilter,
   memorySnapshotStorage,
   relaySpeaksNip77,
+  snapshotListKey,
   type CatchUpRelay,
   type SnapshotFilter,
   type SnapshotTimers,
@@ -591,6 +592,108 @@ test('a list none of whose files the copy holds is asked plainly', async () => {
   const result = await catchUp(snap, [other], r.relay)
   assert.equal(result.asked, 1)
   assert.deepEqual(ids(result.events), await listedNow(r, other))
+})
+
+test('a page opened first is still held whole after a day of others, however many sets of files they asked (LEAFO-11)', async () => {
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 60)
+  const snap = await copy()
+  const first = pooled(roots.slice(0, 20))
+  snap.absorb([first], await r.relay.query([first]))
+  // Each later page asks another cut of the files, none of them the first page's own.
+  const others = roots.slice(20)
+  for (let page = 0; page < 700; page++) {
+    const at = page % others.length
+    const cut = pooled([...others.slice(at), ...others.slice(0, at)].slice(0, 2 + Math.floor(page / others.length)))
+    snap.absorb([cut], await r.relay.query([cut]))
+  }
+
+  assert.deepEqual(ids(snap.held(first)!), await listedNow(r, first))
+  r.sent.events = 0
+  const result = await catchUp(snap, [first], r.relay)
+  assert.equal(result.asked, 0, 'caught up, not read again')
+  assert.equal(r.sent.events, 0, 'nothing changed, so nothing is downloaded')
+})
+
+test('a rename and a deletion learnt in one set of files show in every other set that names the file', async () => {
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots, titles } = filesIn(r, 't1', 6)
+  const snap = await copy()
+  const early = pooled(roots.slice(0, 4))
+  snap.absorb([early], await r.relay.query([early]))
+
+  const retitle = change(roots[2]!, 'title', 'Renamed', 4_000)
+  r.publish(retitle)
+  r.publish(change(roots[3]!, 'deleted', 'true', 4_001))
+  const later = pooled(roots.slice(2))
+  snap.absorb([later], await r.relay.query([later]))
+
+  const held = ids(snap.held(early)!)
+  assert.ok(held.includes(retitle.id) && !held.includes(titles[2]!.id), 'the new title, not the old one')
+  assert.ok(!held.includes(roots[3]!.id), 'the deleted file is gone')
+  assert.deepEqual(held, await listedNow(r, early))
+})
+
+test('a copy stored set by set, before 0.32, answers another cut of its files; one it cannot vouch for is asked', async () => {
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 6)
+  const stored = pooled(roots)
+  const answer = await r.relay.query([stored])
+  const trimmed = roots[5]!
+  const storage = memorySnapshotStorage()
+  await storage.save(`wss://r|${OWNER}`, {
+    version: 1,
+    epoch: 0,
+    put: answer.filter((event) => event.id !== trimmed.id).map((event) => ({ event, seenAt: 1 })),
+    remove: [],
+    filters: [],
+    whole: [],
+    lists: { [snapshotListKey(stored)!]: ids(answer) },
+  })
+  const snap = createEventSnapshot({ storage, scope: `wss://r|${OWNER}`, version: 1, timers: still })
+  await snap.ready
+
+  const cut = pooled(roots.slice(1, 4))
+  assert.deepEqual(ids(snap.held(cut)!), await listedNow(r, cut))
+  assert.equal(snap.held(pooled([trimmed])), null, 'its first record was dropped from the copy: never drawn as "no such file"')
+})
+
+test('past the most files the copy remembers, the least recently answered is forgotten and asked plainly', async () => {
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 6)
+  const snap = createEventSnapshot({ storage: memorySnapshotStorage(), scope: `wss://r|${OWNER}`, version: 1, timers: still, maxListedFiles: 4 })
+  await snap.ready
+  for (const cut of [roots.slice(0, 2), roots.slice(2, 4), roots.slice(0, 2), roots.slice(4, 6)]) {
+    snap.absorb([pooled(cut)], await r.relay.query([pooled(cut)]))
+  }
+
+  assert.equal(snap.held(pooled(roots.slice(2, 4))), null)
+  assert.deepEqual(ids(snap.held(pooled(roots.slice(0, 2)))!), await listedNow(r, pooled(roots.slice(0, 2))))
+  const result = await catchUp(snap, [pooled(roots.slice(2, 4))], r.relay)
+  assert.equal(result.asked, 1)
+  assert.deepEqual(ids(result.events), await listedNow(r, pooled(roots.slice(2, 4))))
+})
+
+test('files forgotten while the relay compares their list are kept as the relay compared them', async () => {
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 40)
+  const snap = createEventSnapshot({ storage: memorySnapshotStorage(), scope: `wss://r|${OWNER}`, version: 1, timers: still, maxListedFiles: 20 })
+  await snap.ready
+  const [list, other] = [pooled(roots.slice(0, 20)), pooled(roots.slice(20))]
+  snap.absorb([list], await r.relay.query([list]))
+  const otherAnswer = await r.relay.query([other])
+  const relay: CatchUpRelay = {
+    ...r.relay,
+    reconcile: async (...asked) => {
+      const outcome = await r.relay.reconcile(...asked)
+      snap.absorb([other], otherAnswer)
+      return outcome
+    },
+  }
+
+  const result = await catchUp(snap, [list], relay)
+  assert.equal(result.reconciled, 1)
+  assert.deepEqual(ids(result.events), await listedNow(r, list))
 })
 
 test('past the most lists the copy remembers, the least recently answered is forgotten and asked plainly', async () => {
