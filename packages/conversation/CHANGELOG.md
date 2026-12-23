@@ -6,6 +6,18 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.67.0 — 2026-12-23
+
+**SPEC: none of §6 or §9 (PEE-126).** The files half of `[` is written once.
+`referenceFiles({ search, topics, spaces, ownKinds })` holds the rows and says
+what is offered: the order of the sources, every topic by its title (read
+again when the list opens and they are five minutes old, none once the relay
+says the reader is no longer a member), and the open file only once its name
+is typed. `knownSpaces()` holds which topics a team marks as its own, for `[`,
+links and ⌘K alike; a row of such a topic carries `space`, and the app draws
+its #. Moved from Peek, Ship and Leaf, which each had a copy. How an event is
+read or written is unchanged.
+
 ## 0.66.0 — 2026-12-23
 
 **SPEC: none of §6 or §9 (LEAFO-12).** `forgetAllDrafts(storage)` forgets every
