@@ -32,8 +32,11 @@ export interface CatchUpRelay {
   /** Whether the relay speaks NIP-77: `77` in its NIP-11 `supported_nips` ({@link relaySpeaksNip77}). */
   speaksNip77(): boolean | Promise<boolean>
   reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome>
-  /** A plain read to its end (EOSE): the fallback, and how missing ids are fetched. */
-  query(filters: SnapshotFilter[]): Promise<SignedEvent[]>
+  /**
+   * A plain read to its end (EOSE): the fallback, and how missing ids are fetched. `joined` is told when the answer was
+   * asked ({@link askClock}), by a reader that joined it to a read already on its way.
+   */
+  query(filters: SnapshotFilter[], joined?: (askedAt: number) => void): Promise<SignedEvent[]>
 }
 
 export interface CatchUpOptions {
@@ -264,8 +267,8 @@ export async function catchUp(
   )
 
   if (askAgain.length) {
-    const asked = askClock()
-    const answer = await relay.query(askAgain)
+    let asked = askClock()
+    const answer = await relay.query(askAgain, (askedAt) => (asked = Math.min(asked, askedAt)))
     snapshot.absorb(askAgain, answer, { asked, arrived: askClock() })
     result.asked = askAgain.length
     for (const event of answer) out.set(event.id, event)

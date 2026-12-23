@@ -123,6 +123,8 @@ export interface DeviceCopy {
   keptAtOpen(): boolean | undefined
   /** For the page-open timing, with `noteHeldAtOpen`: {@link EventSnapshot.heldAtOpen}, `undefined` when not known. */
   heldAtOpen(): { had?: CopyHad; letGo: boolean } | undefined
+  /** The page asks these now ({@link ListReadRelay.onAsked}): they count in {@link heldAtOpen} before their answer. */
+  noteAsked(filters: Record<string, unknown>[]): void
   /**
    * The copy, once read, for a reopen's catch-up: `null` on an open that found it empty (a first open, or the first
    * after a sign-out), for a copy not this person's, and for one not read within the wait. With `firstOpen`, the open
@@ -374,6 +376,9 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     wasKept: () => keptBeforeOpen === true && !leaving,
     keptAtOpen: () => (leaving ? undefined : keptBeforeOpen),
     heldAtOpen: () => (leaving ? undefined : current?.snapshot.heldAtOpen()),
+    noteAsked(filters) {
+      if (!leaving) current?.snapshot.noteAsked(filters)
+    },
 
     async toCatchUp(relayUrl, pubkey, { firstOpen = false } = {}) {
       const snapshot = current?.snapshot

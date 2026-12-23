@@ -212,6 +212,27 @@ describe('a reopen catches a question up from the copy (THE-6)', () => {
     assert.equal((answer?.events)?.length, 21)
   })
 
+  it('a list whose comparison is refused, answered by a read sent earlier, does not bring back a file a newer answer left out', async () => {
+    const file = (d: string, at: number) => event(30851, [['d', d]], at)
+    const files = Array.from({ length: 40 }, (_, i) => file(`f${i}`, 1_000 + i))
+    const list = { kinds: [30851], authors: [ME], '#d': files.map((_, i) => `f${i}`), fields: 'newest' }
+    const sent = performance.now()
+    const copy = await copyHolding([], [])
+    // Newer than the read on its way: the first file is gone.
+    copy.absorb([list], files.slice(1), { asked: sent + 0.001, arrived: sent + 0.002 })
+    const relay = fakeRelay(files)
+
+    await catchUpFromCopy(copy, [list], {
+      ...options(relay),
+      keep: (filters: SnapshotFilter[], events: SignedEvent[], asked: number) => copy.absorb(filters, events, { asked, arrived: performance.now() }),
+      reconcile: async () => ({ ok: false, reason: 'refused', message: 'restricted' }),
+      ask: async (filters: Record<string, unknown>[]) => ({ ...(await relay.ask(filters)), askedAt: sent }),
+    } as unknown as Parameters<typeof catchUpFromCopy>[2])
+
+    assert.equal(relay.asked().length, 1)
+    assert.ok(!(copy.held(list) ?? []).some((e) => e.id === files[0]!.id))
+  })
+
   describe("the workspace's project list (SPEC §6.13), which lists each team's projects (THE-11)", () => {
     const projectList = { fields: 'newest', kinds: [30850] }
     const project = (i: number, at: number) => event(30850, [['d', `p${i}`], ['buzz-channel', `team-${i % 3}`]], at)

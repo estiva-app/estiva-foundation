@@ -561,9 +561,10 @@ async function catchUpInFull(session: Session, copy: EventSnapshot, filters: Rec
   const relay = {
     speaksNip77: () => true,
     reconcile: options.reconcile,
-    query: async (asking: SnapshotFilter[]) => {
+    query: async (asking: SnapshotFilter[], joined?: (askedAt: number) => void) => {
       const answer = await options.ask(asking)
       if (!answer.ok) throw new AskFailed(answer)
+      if (answer.askedAt !== undefined) joined?.(answer.askedAt)
       return answer.events
     },
   }

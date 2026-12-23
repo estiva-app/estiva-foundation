@@ -96,6 +96,12 @@ function pageOf(filter: Record<string, unknown>, size: number): string {
 
 export class ListReadRelay extends Relay {
   /**
+   * Hears every question as it is asked, before its answer: `DeviceCopy.noteAsked`, so a page still waiting for the
+   * relay, or refused, counts in what its copy had. A list paged to its end is heard once, whole.
+   */
+  onAsked?: (filters: Record<string, unknown>[]) => void
+
+  /**
    * Hears every answer to a `POST /query`, with the filters sent in it: the copy on the device keeps them (SPD-4).
    * Every read reaches the relay through here: one alone, a merged batch, and each page of a `queryAll`. `askedAt` is
    * when it was asked ({@link askClock}), for `DeviceCopy.keep`.
@@ -131,6 +137,7 @@ export class ListReadRelay extends Relay {
 
   override async queryWithMatches(filters: Record<string, unknown>[]): ReturnType<Relay['queryWithMatches']> {
     const askedAt = askClock()
+    this.onAsked?.(filters)
     const answer = await super.queryWithMatches(filters)
     this.onAnswer?.(filters, answer.events, askedAt)
     return answer
@@ -222,11 +229,17 @@ export class ListReadRelay extends Relay {
    */
   onWhole?: (filter: Record<string, unknown>, events: SignedEvent[], askedAt: number) => void
 
+  private askedWhole(lists: Record<string, unknown>[]) {
+    if (lists.length) this.onAsked?.(lists.map(({ limit: _limit, ...whole }) => whole))
+  }
+
   /** `super.queryAll`, and each list read in it said to be whole once every page has come. */
   private async pagedToTheEnd(filters: Record<string, unknown>[], options?: QueryAllOptions): Promise<SignedEvent[]> {
     const askedAt = askClock()
+    const lists = filters.filter((filter) => filter.fields === 'newest' && filter.until === undefined)
+    this.askedWhole(lists)
     const events = await this.pagedAt(filters, options)
-    for (const filter of filters) if (filter.fields === 'newest' && filter.until === undefined) this.onWhole?.(filter, events, askedAt)
+    for (const list of lists) this.onWhole?.(list, events, askedAt)
     return events
   }
 
@@ -238,6 +251,7 @@ export class ListReadRelay extends Relay {
   private async anyoneWhole(filters: Record<string, unknown>[], options?: QueryAllOptions): Promise<SignedEvent[]> {
     const atCeiling = (asking: Record<string, unknown>[]) => asking.map((filter) => (anyoneListRead(filter) ? { ...filter, limit: RELAY_PAGE_CEILING } : filter))
     const askedAt = askClock()
+    this.askedWhole(filters)
     const caughtUp = this.catchUp && filesNamed(filters) > 1 ? await this.catchUp(filters, (asking) => this.plainly(atCeiling(asking))) : null
     const events = caughtUp ?? (await super.query(atCeiling(filters)))
     const full = filters.filter((filter) => firstRecords(filter, events) >= ANYONE_FULL)

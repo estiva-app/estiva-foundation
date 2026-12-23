@@ -283,6 +283,31 @@ test('a listing read page by page counts as what the copy had only when the copy
   }
 })
 
+test('a page still waiting for the relay counts in what the copy had, beside the lists it was answered', async () => {
+  const copy = app({ noteHeldAtOpen: true })
+  const storage = memorySnapshotStorage()
+  const sidebar = { kinds: [30850], fields: 'newest' }
+  copy.resetForTest(storage)
+  copy.open(RELAY, ME)
+  await settle()
+  copy.keep([sidebar], [])
+  idle()
+
+  for (const page of [{ kinds: [30851], '#d': ['one'], fields: 'newest' }, { kinds: [30851], fields: 'newest' }]) {
+    copy.resetForTest(storage)
+    await settle()
+    copy.open(RELAY, ME)
+    await settle()
+    const never = { fetch: () => new Promise<never>(() => {}) }
+    const relay = new ListReadRelay(RELAY, secretKeySigner('1'.repeat(64)), never as unknown as ConstructorParameters<typeof ListReadRelay>[2])
+    relay.onAsked = copy.noteAsked
+    copy.keep([sidebar], [])
+    void relay.queryAll([page])
+    await settle()
+    assert.equal(copy.heldAtOpen()?.had, 'some')
+  }
+})
+
 test('the page-open timing is told nothing was kept on a first open, something on the reopen, and nothing once a sign-out began', async () => {
   const copy = app()
   const storage = memorySnapshotStorage()
