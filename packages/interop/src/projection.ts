@@ -457,7 +457,7 @@ export async function conversationsOf(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -632,7 +632,7 @@ export async function threadsOf(
   } catch {
     return empty
   }
-  const resolved = await resolveManifest(pointer, query, cache)
+  const resolved = await resolveReading(pointer, query, cache)
   if (!resolved) return empty
   const kinds = commentKindsOf(resolved.manifest)
 
@@ -1433,6 +1433,8 @@ export interface ResolvedManifest {
    * no app has declared that aspect.
    */
   webTemplate?: string
+  /** Set by {@link resolveReading} when no added app describes the type: the file is read plainly (SPEC §7.11). */
+  unclaimed?: true
 }
 
 /**
@@ -2073,11 +2075,78 @@ function artifactOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
   }
 }
 
+/** Where a file no added app describes says its reading came from: the protocol, not an app (SPEC §7.11). */
+export const PLAIN_FILE_MANIFEST_ADDRESS = 'spec:6.1/plain'
+
+const PLAIN_KINDS: readonly number[] = FILE_KINDS.filter((kind) => kind !== KIND_BARE_FILE)
+
+/**
+ * A file whose type no added app describes (SPEC §7.11): its app was removed, or none was ever added. It keeps its row,
+ * its title, its type and its conversation, and nothing here says where to open it or changes a field of it.
+ *
+ * The three base types' titles, words and parents are the protocol's (TYPES.md), so a removed app's issue still sits
+ * under its project and is hidden with it. A named type's word is the last part of its name ({@link plainReading}).
+ */
+const PLAIN_FILE_MANIFEST: Manifest = {
+  name: '',
+  about: 'A file no app here opens.',
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    '30850': {
+      widget: 'card',
+      noun: 'project',
+      slots: {
+        title: { tag: ['name', 'title'], fold: 'title' },
+        list: { children: { kind: 30851, via: 'a', limit: 200, movedBy: 'project' } },
+      },
+    },
+    '30851': { widget: 'card', noun: 'issue', slots: { title: { tag: 'title', fold: 'title' } } },
+    '30842': {
+      widget: 'card',
+      noun: 'document',
+      slots: {
+        title: { tag: 'title', fold: 'title' },
+        list: { children: { kind: 30842, via: 'a', limit: 200, movedBy: 'parent', anyParent: true } },
+      },
+    },
+  },
+  // The conversation is every file's (SPEC §6.4), whoever opens the file.
+  actions: BARE_FILE_MANIFEST.actions!.filter((action) => action.id === 'comment').map((action) => ({ ...action, appliesTo: PLAIN_KINDS.map(String) })),
+}
+
+/** The last part of a type's name, as a word: `acme.purchase-order` is a "purchase order". None for a name of another shape. */
+function wordOfType(type: string): string | undefined {
+  return wordOf(/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.([a-z0-9-]+)$/.exec(type)?.[1]!.replace(/-+/g, ' '))
+}
+
+/** The reading of a file no added app describes, by its kind or, for a `30852`, its type. */
+function plainReading(namedType?: string): ResolvedManifest {
+  const base = { address: PLAIN_FILE_MANIFEST_ADDRESS, viaRecommendation: false, unclaimed: true as const }
+  if (!namedType) return { ...base, manifest: PLAIN_FILE_MANIFEST }
+  const noun = wordOfType(namedType)
+  const projection: Projection = { widget: 'card', ...(noun ? { noun } : {}), slots: { title: { fold: 'title' } } }
+  return {
+    ...base,
+    manifest: { ...PLAIN_FILE_MANIFEST, projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE)]: projection } },
+    namedType,
+  }
+}
+
+/** The answer for a kind no added app claims: read plainly when it is a file's, nothing for any other kind. */
+function plainReadingOf(kind: number): ResolvedManifest | null {
+  return PLAIN_KINDS.includes(kind) ? plainReading() : null
+}
+
+/** A plainly read file that describes another type (its `of`, such as a company's settings) is on no list (SPEC §7.11). */
+function onNoList(root: SignedEvent | undefined, reading: ResolvedManifest | null | undefined): boolean {
+  return !!reading?.unclaimed && root?.kind === KIND_NAMED_FILE && tagValue(root, 'of') !== undefined
+}
+
 /**
  * The app that claims a named type by its name (SPEC §6.1, "An app claims a named type by its name"): a recommendation
  * for the type first, then the newest claim projecting it, as for a kind. Its projection for the type is put under
- * `"30852"` as well, so every reader keyed by kind draws a file of the type with it. `null` when no app claims it:
- * such a file is not listed and has nowhere to open.
+ * `"30852"` as well, so every reader keyed by kind draws a file of the type with it. When no app claims it, the
+ * {@link plainReading}; `null` when the workspace's list of apps was not heard, so nobody knows.
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-names-the-types-it-opens-in-its-own-listing.md
  */
 async function resolveClaimedType(type: string, pointer: AddressPointer, query: QueryFn, cache?: ProjectionCache): Promise<ResolvedManifest | null> {
@@ -2106,7 +2175,7 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
     if (resolved) return resolved
   }
   if (!listed) throw new Unremembered(null)
-  return null
+  return plainReading(type)
 }
 
 /** Whether a `30852` is a signal (`osnova.highlight`), the one named type every app reads without a claim. */
@@ -2573,11 +2642,8 @@ function manifestKeyOf(pointer: AddressPointer): string {
 }
 
 /**
- * A negative answer is cached too.
- *
- * "No app claims this kind" costs the same two round trips as a hit and is just
- * as stable. Caching only successes would leave the expensive case — a
- * reference nothing can draw — paying full price on every tick for ever.
+ * The app that describes a type, or `null` when no added app does: what a caller that writes a field, creates a file
+ * or links to the app asks. To draw a file, ask {@link resolveReading}, which always has a reading for one.
  */
 export async function resolveManifest(
   pointer: AddressPointer,
@@ -2587,6 +2653,24 @@ export async function resolveManifest(
    * For a `30852`, its named type when known (its `k`): a type an app claims by name resolves to that app (SPEC
    * §6.1). Left out, or a signal's, a `30852` reads as a signal, as before.
    */
+  namedType?: string,
+): Promise<ResolvedManifest | null> {
+  const reading = await resolveReading(pointer, query, cache, namedType)
+  return reading?.unclaimed ? null : reading
+}
+
+/**
+ * How a file is drawn: by the app that describes its type, or, when the workspace's list of apps was heard and none on
+ * it does, plainly (`unclaimed`, SPEC §7.11). `null` when the list was not heard, which says nothing about who opens
+ * the file and is not remembered, and for a kind that is no file. A refused read rejects.
+ *
+ * "No app here opens it" is cached as a hit is: it costs the same two round trips and is just as stable.
+ */
+export async function resolveReading(
+  pointer: AddressPointer,
+  query: QueryFn,
+  cache?: ProjectionCache,
+  /** As {@link resolveManifest}'s. */
   namedType?: string,
 ): Promise<ResolvedManifest | null> {
   // An Artifact is shared like a signal: read built in, opened by the document app, never by a claim (SPEC §6.1).
@@ -2690,7 +2774,7 @@ async function resolveManifestUncached(
     }
   }
   if (!listed) throw new Unremembered(null)
-  return null
+  return plainReadingOf(pointer.kind)
 }
 
 /**
@@ -2781,6 +2865,8 @@ function creatorsOrNone(kind: number, query: QueryFn, cache?: ProjectionCache): 
  * declares no actions, so these are offered once.
  */
 function borrowedFrom(kind: number, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedManifest[] {
+  // A file no app here opens carries no app's actions, another's included (SPEC §7.3).
+  if (owner.unclaimed) return []
   const builtIn = kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : []
   const builtInMakes = new Set(builtIn.flatMap((creator) => (creator.manifest.actions ?? []).map((a) => a.emits.kind)))
   const ownerMakes = new Set(
@@ -2814,7 +2900,7 @@ function borrowedActions(kind: number, owner: ResolvedManifest, creators: readon
  * The manifest to build an action with — the object's own, or the one named by
  * the action's {@link ResolvedAction.declaredBy} (MAN-8).
  *
- * `declaredBy` omitted, or naming the owner, is exactly {@link resolveManifest}.
+ * `declaredBy` omitted, or naming the owner, is exactly {@link resolveReading}.
  * Otherwise the answer is that manifest **only if resolving the object would
  * have offered the action from it** — the same sweep, the same filtering — and
  * null if not. So a caller cannot act on a Folder with an arbitrary manifest by
@@ -2831,7 +2917,7 @@ export async function resolveActingManifest(
   // (INT-12). Asked before the owner, whose address is the same section and
   // whose manifest only draws: every Folder action is the creator's.
   if (pointer.kind === KIND_CHANNEL_METADATA && declaredBy === FOLDER_ACTIONS_ADDRESS) return FOLDER_CREATOR
-  const owner = await resolveManifest(pointer, query, cache)
+  const owner = await resolveReading(pointer, query, cache)
   if (!owner || !declaredBy || declaredBy === owner.address) return owner
   const creators = await creatorsOn(pointer.kind, query, cache)
   return borrowedFrom(pointer.kind, owner, creators).find((creator) => creator.address === declaredBy) ?? null
@@ -4214,6 +4300,12 @@ export interface ForeignObject {
    * opens it (PRO-24), and absent when that app declares none.
    */
   noun?: string
+  /**
+   * No app the workspace added opens files of this type (SPEC §7.11): the object is its title, summary, type and
+   * conversation, with no `openUrl` and no action on a field. A page says "No app here opens this file." Absent when
+   * an app opens it, and when nobody could tell: a list of apps not heard draws nothing at all.
+   */
+  unclaimed?: true
   /** Named single slots: title, subtitle, status. */
   slots: Record<string, ResolvedSlot>
   /** Repeating slots, e.g. `meta`. */
@@ -4469,6 +4561,8 @@ function buildObject(args: {
   address?: string
   /** {@link ForeignObject.changes}, where the caller asked for them. */
   changes?: ObjectChange[]
+  /** {@link ResolvedManifest.unclaimed} of the reading. */
+  unclaimed?: true
 }): ForeignObject {
   const { root, pointer, manifest, projection, folded } = args
   const shape = args.shape ?? kindShapeOf(manifest, projection, pointer.kind)
@@ -4542,6 +4636,7 @@ function buildObject(args: {
     object.fields = fields
   }
   if (args.changes) object.changes = args.changes
+  if (args.unclaimed) object.unclaimed = true
   return object
 }
 
@@ -4642,7 +4737,7 @@ export async function resolveForeignEvent(
   // needs when no recommendation exists. The pointer's `author` is a hint and
   // may disagree with the event; the event wins, because it is the thing.
   // A named-type file resolves by its type: a signal as built in, another type by the app claiming it (SPEC §6.1).
-  const resolved = await resolveManifest(
+  const resolved = await resolveReading(
     { kind: root.kind, pubkey: root.pubkey, identifier: '', relays: pointer.relays },
     query,
     cache,
@@ -4668,6 +4763,7 @@ export async function resolveForeignEvent(
     // the event rather than at nothing. A bare id is upgraded to an `nevent`
     // carrying what we now know, which is more than the caller had.
     nevent: encodeNevent({ id: root.id, relays: pointer.relays, pubkey: root.pubkey, kind: root.kind }),
+    unclaimed: resolved.unclaimed,
   })
 
   const people = await (lookupPeople ?? peopleViaRelay(query))(pubkeysIn(object))
@@ -4696,7 +4792,7 @@ export async function resolveForeignObject(
 ): Promise<ForeignObject | null> {
   const pointer = addressPointerOf(naddr)
   if (!pointer) return null
-  const resolved = await resolveManifest(pointer, query, cache, options.namedType)
+  const resolved = await resolveReading(pointer, query, cache, options.namedType)
   if (!resolved) return null
   const plan = planObject(naddr, pointer, resolved, depth, forms)
   if (!plan) return null
@@ -4731,7 +4827,7 @@ export async function resolveForeignObject(
     // Not a signal: read again as its own type, by the app that claims it (SPEC §6.1). Only such a file pays the
     // second read; one of a type nobody claims stays unread.
     const type = assembled.namedType
-    if (!type || options.namedType || !(await resolveManifest(pointer, query, cache, type))) return null
+    if (!type || options.namedType || !(await resolveReading(pointer, query, cache, type))) return null
     return resolveForeignObject(naddr, query, lookupPeople, depth, cache, { ...options, namedType: type }, forms)
   }
   if (assembled.object.unreachable) return assembled.object
@@ -4829,7 +4925,7 @@ export async function resolveForeignObjects(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache, options.namedType)
+      const resolved = await resolveReading(pointer, query, cache, options.namedType)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -5153,6 +5249,7 @@ export function projectEvents(
       shape: shapeOf(manifest, root.kind),
       address,
       changes: lines,
+      unclaimed: resolved.unclaimed,
     })
     if (objectForms) object.forms = objectForms
     if (!options.remember) return object
@@ -5299,6 +5396,7 @@ export async function resolveForeignRoots(
       webTemplate: resolved.webTemplate,
       viaRecommendation: resolved.viaRecommendation,
       childChanges: childEvents,
+      unclaimedBy: resolved.unclaimed && (await unclaimedAmong(childFilter.kind, childEvents, query, cache)),
     })
     if (children) {
       parent.children = textUnread(children)
@@ -5337,6 +5435,18 @@ function childListsOf(
   })
 }
 
+/** The authors among `events` whose files of `kind` no app here opens, for a plain parent's children. */
+async function unclaimedAmong(kind: number, events: readonly SignedEvent[], query: QueryFn, cache?: ProjectionCache): Promise<Set<string>> {
+  const authors = [...new Set(events.filter((e) => e.kind === kind).map((e) => e.pubkey))]
+  const plain = await Promise.all(
+    authors.map(async (pubkey) => {
+      const reading = await resolveReading({ kind, pubkey, identifier: '', relays: [] }, query, cache).catch(() => null)
+      return reading?.unclaimed ? [pubkey] : []
+    }),
+  )
+  return new Set(plain.flat())
+}
+
 /**
  * Topics as their roots and changes draw them, through the bare file's
  * built-in manifest (§6.7) — what {@link resolveForeignRoots} draws a topic
@@ -5373,13 +5483,13 @@ export async function markTopicsArchivedWith(
 }
 
 /**
- * {@link resolveManifest}'s answer for many files' apps at once, remembered
+ * {@link resolveReading}'s answer for many files' apps at once, remembered
  * in `cache`: one request, the `kind:31990` claims per kind and every
  * author's `kind:31989` recommendation in one filter, where a resolve each
  * asks two requests per `kind:pubkey`. Each answer is the one
  * {@link resolveManifestUncached} gives from the same events; a
  * recommendation naming a manifest that no claim of its kind carries is left
- * to `resolveManifest`, which reads it by its address. A key `cache` already
+ * to `resolveReading`, which reads it by its address. A key `cache` already
  * holds is not asked, and the built-in kinds never are. The query is sent
  * before the first `await`, so a caller gathering requests holds it at once.
  * @internal readYourTopics'.
@@ -5433,7 +5543,7 @@ export async function seedManifests(pointers: Iterable<AddressPointer>, query: Q
       if (manifest) answer = { manifest, address: manifestAddr, viaRecommendation: true, webTemplate: webTemplate(copy, 'naddr') }
     }
     if (answer === undefined) {
-      answer = null
+      answer = plainReadingOf(pointer.kind)
       for (const candidate of claimed) {
         const manifest = parseManifest(candidate)
         if (manifest?.projections?.[kind]) {
@@ -5517,7 +5627,7 @@ async function manifestsOf(pointers: Iterable<AddressPointer>, query: QueryFn, c
   for (const pointer of pointers) byApp.set(manifestKeyOf(pointer), pointer)
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -5541,7 +5651,7 @@ export async function projectListedFiles(events: readonly SignedEvent[], query: 
   return textUnread(projectEvents(events, (pointer) => readingOf(pointer, byType, manifests)))
 }
 
-/** A file's reading: its named type's when it has one (none, for a type nobody claims), else its kind's. */
+/** A file's reading: its named type's when it has one, else its kind's. */
 function readingOf(
   pointer: AddressPointer,
   byType: (pointer: AddressPointer) => ResolvedManifest | null | undefined,
@@ -5553,8 +5663,9 @@ function readingOf(
 
 /**
  * How each named-type file among `events` other than a signal is drawn: an Artifact built in, another type by the app
- * claiming it, once per type and author (SPEC §6.1). The lookup answers `null` for one of a type nobody claims, which
- * is not drawn, and `undefined` for any other file, which its kind's reading draws.
+ * claiming it, or plainly when none does, once per type and author (SPEC §7.11). The lookup answers `null` for one that
+ * is not drawn (who claims it is unknown, or it is on no list), and `undefined` for any other file, which its kind's
+ * reading draws.
  */
 async function namedTypeReadings(
   events: readonly SignedEvent[],
@@ -5562,22 +5673,29 @@ async function namedTypeReadings(
   cache?: ProjectionCache,
 ): Promise<(pointer: AddressPointer) => ResolvedManifest | null | undefined> {
   const typeOfFile = new Map<string, string>()
+  const describing = new Map<string, SignedEvent>()
   for (const event of events) {
     const type = event.kind === KIND_NAMED_FILE ? namedTypeOf(event) : undefined
-    if (type && type !== HIGHLIGHT_TYPE) typeOfFile.set(`${event.pubkey}:${tagValue(event, 'd') ?? ''}`, type)
+    if (!type || type === HIGHLIGHT_TYPE) continue
+    const file = `${event.pubkey}:${tagValue(event, 'd') ?? ''}`
+    typeOfFile.set(file, type)
+    if (tagValue(event, 'of') !== undefined) describing.set(file, event)
   }
   const claimed = new Map<string, ResolvedManifest | null>()
   await Promise.all(
     [...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
       // A claim that cannot be read leaves that type's files undrawn, never the rest of the read.
-      const resolved = await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type).catch(() => null)
+      const resolved = await resolveReading({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type).catch(() => null)
       claimed.set(key, resolved)
     }),
   )
   return (pointer) => {
-    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
-    return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? null) : undefined
+    const file = `${pointer.pubkey}:${pointer.identifier}`
+    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(file) : undefined
+    if (!type) return undefined
+    const reading = claimed.get(typeKey(type, pointer.pubkey))
+    return reading && !onNoList(describing.get(file), reading) ? reading : null
   }
 }
 
@@ -5638,7 +5756,7 @@ export async function resolveParents(
   const manifests = new Map<string, Manifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved.manifest)
     }),
   )
@@ -5908,7 +6026,7 @@ async function walkArchivedAbove(
         if (!own && !theirOwn.has(walk.at)) {
           theirOwn.set(
             walk.at,
-            resolveManifest(pointer, query, cache).then(
+            resolveReading(pointer, query, cache).then(
               (r) => r?.manifest,
               () => (pointer.kind === KIND_BARE_FILE ? bareFileManifest().manifest : undefined),
             ),
@@ -6373,6 +6491,7 @@ function assembleObject(
     webTemplate: resolved.webTemplate,
     comments,
     archived: archiveOf(events, address, archiveRuleOf(manifest), root),
+    unclaimed: resolved.unclaimed,
   })
   // Who wrote a converted file is its first form's author (§6.15, §11.8), never whoever wrote the form it shows now.
   const firstForm = plan.forms && firstFormOf(events, plan.forms)
@@ -6405,6 +6524,7 @@ function assembleObject(
     childOwners,
     archivedChildren,
     childrenListed: plan.childrenOpened,
+    unclaimedBy: resolved.unclaimed && childOwners,
   })
 
   return { object, ...(children ? { children } : {}) }
@@ -6716,6 +6836,8 @@ function childrenFrom(args: {
   archivedChildren?: boolean
   /** `childChanges` is the children's list read ({@link ObjectPlan.childrenOpened}): a child it left out is not drawn. */
   childrenListed?: boolean
+  /** Whose children no app here opens: a plain parent's reading draws them all, and an app may still open their kind. */
+  unclaimedBy?: ReadonlySet<string>
 }): ForeignObject[] | undefined {
   const {
     events,
@@ -6727,6 +6849,7 @@ function childrenFrom(args: {
     childOwners = new Set(),
     archivedChildren = false,
     childrenListed = false,
+    unclaimedBy,
   } = args
   if (childFilter === undefined) return undefined
   if (childFilter === null) return []
@@ -6795,6 +6918,7 @@ function childrenFrom(args: {
         folded,
         ownsKind: childOwners.has(event.pubkey),
         archived,
+        ...(unclaimedBy?.has(event.pubkey) ? { unclaimed: true as const } : {}),
       }),
     ]
   })
@@ -6837,7 +6961,7 @@ async function childOwnersOf(
   ])
   const owners = await Promise.all(
     [...authors].map(async (pubkey) => {
-      const owner = await resolveManifest({ kind: childFilter.kind, pubkey, identifier: '', relays: [] }, query, cache).catch(
+      const owner = await resolveReading({ kind: childFilter.kind, pubkey, identifier: '', relays: [] }, query, cache).catch(
         () => null,
       )
       return owner?.address === resolved.address ? [pubkey] : []
@@ -6982,8 +7106,10 @@ function buildChildObject(args: {
   ownsKind?: boolean
   /** The child's own archive, for a child kept archived (`archivedChildren`). */
   archived?: Archive
+  /** {@link ResolvedManifest.unclaimed} of the reading. */
+  unclaimed?: true
 }): ForeignObject {
-  const { root, manifest, projection, webTemplate, viaRecommendation, nevent, folded = {}, ownsKind = false, archived } = args
+  const { root, manifest, projection, webTemplate, viaRecommendation, nevent, folded = {}, ownsKind = false, archived, unclaimed } = args
   const identifier = tagValue(root, 'd')
   const addressable = identifier !== undefined
   const pointer: AddressPointer = {
@@ -7038,6 +7164,7 @@ function buildChildObject(args: {
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
     ...(archived ? { archived } : {}),
+    ...(unclaimed ? { unclaimed } : {}),
   }
 }
 
@@ -9048,7 +9175,7 @@ async function countLiveChildren(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -9433,7 +9560,7 @@ export async function resolveFolderContents(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -9498,7 +9625,7 @@ export async function resolveFolderContents(
       ),
     ].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
-      claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
+      claimedTypes.set(key, await resolveReading({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
     }),
   )
   // A team listed in this one; a DM listed here is still never looked after.
@@ -9541,8 +9668,8 @@ export async function resolveFolderContents(
           : type
             ? (claimedTypes.get(typeKey(type, pointer.pubkey)) ?? undefined)
             : undefined
-    // No app claims this kind, so there is no projection to draw it with.
-    if (!resolved) continue
+    // Whose type it is could not be read, or it is no file: no projection to draw it with.
+    if (!resolved || onNoList(root, resolved)) continue
     const projection = resolved.manifest.projections?.[String(pointer.kind)]
     if (!projection) continue
     // The disclosure rule. Absent, not "unavailable".
@@ -9609,6 +9736,7 @@ export async function resolveFolderContents(
         folded,
         viaRecommendation: resolved.viaRecommendation,
         webTemplate: resolved.webTemplate,
+        unclaimed: resolved.unclaimed,
       }),
     })
   }

@@ -6,6 +6,28 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.150.0 — 2026-12-23
+
+**A file no added app opens is read plainly, not dropped** (SPEC §7.11; fb6e45f8). When the workspace's list of apps was
+heard and none on it describes a file's type, every reader here now answers the file with its title, summary, type,
+parent and conversation, `unclaimed: true`, no `openUrl` and no action but `comment`. It used to answer `null`, and
+the file fell out of every list when its app was removed. The type is the protocol's word for a project, an issue and a
+document, and the last part of the name for a named type (`acme.purchase-order` is a "purchase order"). No other app's
+creation is offered on such a file. A file that describes another type (`of`) is on no list and reads when linked.
+
+- **Changed**: `resolveForeignObject(s)`, `resolveForeignEvent`, `resolveForeignRoots`, `resolveFolderContents`,
+  `projectListedFiles`, `resolveParents`, `conversationsOf` and `threadsOf` answer for such a file. A caller that took
+  `null` to mean "no app opens it" checks `unclaimed`. `resolveActingManifest` answers with the plain reading, whose
+  one action is the comment.
+- **Unchanged**: `resolveManifest` is `null` when no added app describes the type. A list of apps not heard, and a
+  refused read, are still not an answer and not remembered.
+- **New**: `resolveReading` (how a file is drawn: its app's manifest, or plainly), `PLAIN_FILE_MANIFEST_ADDRESS`,
+  `LinkReader.knownIn(tags)` and `linkNamedByTags` (a link no added app's shapes read, by its host or its type word, names
+  the file its message recorded).
+
+Manifests: a published one means what it meant. A type with none, or only a removed app's, is no longer a file a reader
+drops.
+
 ## 0.149.0 — 2026-12-23
 
 **`readYourTopics` also says which topics are a team's** (PEE-127): `spaces`, the address of every topic a team marks as

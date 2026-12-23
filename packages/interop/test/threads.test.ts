@@ -165,9 +165,10 @@ describe('threadsOf reads every thread of a file in one request', () => {
     assert.deepEqual(await threadsOf('not a reference', [root.id], query()), { roots: {}, replies: {} })
   })
 
-  it('answers empty where no app claims the kind, rather than guessing 1111', async () => {
+  it('reads the threads of a file no added app opens: the conversation is every file’s (SPEC §6.4)', async () => {
     const threads = await threadsOf(ADDRESS, [root.id], relayOver([root, nipReply]))
-    assert.deepEqual(threads, { roots: {}, replies: {} })
+    assert.deepEqual(Object.keys(threads.roots), [root.id])
+    assert.deepEqual(threads.replies[root.id]?.map((e) => e.id), [nipReply.id])
   })
 })
 
