@@ -6,7 +6,7 @@
  * in) throws {@link NotInCopy}, and the whole pass is dropped: the screen then waits for the relay, rather than drawing
  * half of what it shows.
  */
-import { RELAY_PAGE_CEILING, type Relay, type SignedEvent } from '@estiva-app/protocol'
+import { RELAY_PAGE_CEILING, type FileTimes, type Relay, type SignedEvent } from '@estiva-app/protocol'
 
 export class NotInCopy extends Error {
   constructor(readonly filters: Record<string, unknown>[]) {
@@ -26,11 +26,13 @@ const asPaged = (filters: Record<string, unknown>[]) =>
 
 /**
  * The copy as a `Relay`: reads only, no writes. `read` is the copy's answer ({@link DeviceCopy.read}); each read it
- * cannot answer is pushed onto `missed`, for a speed kit and a test.
+ * cannot answer is pushed onto `missed`, for a speed kit and a test. `times` is the app's kept times rows
+ * ({@link TimesCopy.held}), for an app that keeps them.
  */
 export function createCopyRelay(
   read: (filters: Record<string, unknown>[]) => Promise<SignedEvent[] | null>,
   missed?: Record<string, unknown>[][],
+  times?: (filters: Record<string, unknown>[]) => FileTimes[] | null,
 ): Relay {
   const answer = async (filters: Record<string, unknown>[]): Promise<SignedEvent[]> => {
     const held = await read(filters)
@@ -43,10 +45,18 @@ export function createCopyRelay(
     queryAll: (filters: Record<string, unknown>[]) => answer(asPaged(filters)),
     queryWithMatches: async (filters: Record<string, unknown>[]) => ({ events: await answer(filters) }),
     /*
-      The copy keeps no times answer (§6.13): it holds events, and a times row is none. Asked of a file in no list, it
-      says nothing, and that row comes with the relay's read a few seconds later.
+      The copy keeps no times answer (§6.13): it holds events, and a times row is none. An app that keeps those rows
+      beside it (`createTimesCopy`) hands them over in `times`, and a question they cannot answer drops the pass as any
+      other does: a list ordered without them would be drawn in the wrong order. An app that keeps none hears nothing,
+      and that row comes with the relay's read a few seconds later.
     */
-    queryTimes: async () => [],
+    queryTimes: async (filters: Record<string, unknown>[]) => {
+      if (!times) return []
+      const held = times(filters)
+      if (held) return held
+      missed?.push(filters)
+      throw new NotInCopy(filters)
+    },
     publish: async () => {
       throw new Error('The copy on the device is read-only.')
     },
