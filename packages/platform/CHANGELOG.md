@@ -1,5 +1,15 @@
 # @estiva-app/platform
 
+## 0.36.0 — 2026-12-23
+
+- New entry `@estiva-app/platform/saved-screen`: a screen as it was last seen, shown the moment the page arrives and
+  replaced by the live one once it has drawn. It is Ship's `screenPicture` with the app's name passed in, so Leaf
+  (LEAFO-5) does not keep a third copy of what Ship and Peek each have. `savedScreenScript(app)` gives the script an
+  app's build writes into `index.html`; both halves are made from one list of names, so they cannot drift.
+- One rule is new for an app coming from Ship's: a placeholder inside a closed (`hidden`) section, which nobody sees,
+  does not keep a screen from counting as drawn.
+- The main entry is unchanged.
+
 ## 0.35.0 — 2026-12-23
 
 - `TimesCopy.held(relayUrl, pubkey, filters)` gives the kept times rows as they are and asks the relay nothing, `null`
