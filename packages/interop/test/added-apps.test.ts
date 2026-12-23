@@ -72,8 +72,9 @@ const relay = (events: SignedEvent[]) => {
   return { asked, query }
 }
 const at = (kind: number, identifier = ID) => ({ kind, pubkey: AUTHOR, identifier, relays: [] })
-/** A full sweep is not believed whole, so each reader falls back to its own question. */
-const crowd = () => Array.from({ length: 100 }, (_, i) => manifest(STRANGER, `crowd${i}`, 100 + i))
+const crowd = (pubkey: string, size: number, from: number) => Array.from({ length: size }, (_, i) => manifest(pubkey, `crowd${i}`, from + i))
+/** An added app's own hundred older ones: the sweep is not believed whole, so each reader falls back to its own question. */
+const notWhole = () => crowd(REAL, 100, 100)
 const app = (address?: string) => address?.split(':')[2]
 
 /** One way in: what it reads, and what a stranger's manifest would make of it. */
@@ -81,7 +82,7 @@ const ways: { name: string; events?: SignedEvent[]; read: (query: ReturnType<typ
   { name: 'every manifest, by the sweep', read: async (q) => (await readAllManifests(q)).length, real: 1, strange: 2 },
   { name: 'the app of a kind, from the sweep', read: async (q) => app((await resolveManifest(at(ISSUE), q, createProjectionCache()))?.address), real: 'real', strange: 'strange' },
   { name: 'the app of a kind, asked by the kind', read: async (q) => app((await resolveManifest(at(ISSUE), q))?.address), real: 'real', strange: 'strange' },
-  { name: 'the app of a kind, when the sweep is not whole', events: crowd(), read: async (q) => app((await resolveManifest(at(ISSUE), q, createProjectionCache()))?.address), real: 'real', strange: 'strange' },
+  { name: 'the app of a kind, when the sweep is not whole', events: notWhole(), read: async (q) => app((await resolveManifest(at(ISSUE), q, createProjectionCache()))?.address), real: 'real', strange: 'strange' },
   { name: 'the app of a named type', read: async (q) => app((await resolveManifest(at(30852), q, undefined, NAMED))?.address), real: 'real', strange: 'strange' },
   {
     name: 'the app a file’s author recommends, read by its address',
@@ -95,7 +96,7 @@ const ways: { name: string; events?: SignedEvent[]; read: (query: ReturnType<typ
     real: 'real', strange: 'strange',
   },
   {
-    name: 'many files’ apps at once, when the sweep is not whole', events: crowd(),
+    name: 'many files’ apps at once, when the sweep is not whole', events: notWhole(),
     read: async (q) => { const cache = createProjectionCache(); await seedManifests([at(ISSUE)], q, cache); return app((cache.lookup(`${ISSUE}:${AUTHOR}`, Date.now())?.value as { address?: string } | null)?.address) },
     real: 'real', strange: 'strange',
   },
@@ -112,6 +113,13 @@ describe('a manifest counts only while its signer is an app the workspace added'
     })
     test(`${way.name}: the same manifest from an added app does`, async () => {
       assert.deepEqual(await way.read(relay([...stored, appList([REAL, STRANGER])]).query), way.strange)
+    })
+  }
+
+  for (const way of ways) {
+    test(`${way.name}: six hundred newer ones from a removed app hide nothing`, async () => {
+      const stored = [real, issue, ...(way.events ?? []), ...crowd(STRANGER, 600, 3000)]
+      assert.deepEqual(await way.read(relay([...stored, appList([REAL])]).query), way.real)
     })
   }
 

@@ -2211,14 +2211,19 @@ export const ADDED_APPS_FILTER = { kinds: [13534], limit: 1 }
  * published and keeps a removed app's, so a stored manifest is no proof that its signer is an app.
  *
  * `null` when `events` holds no list: none counts, and it is not known that none should, so an answer like that is not
- * one to remember. Only the relay can publish the list, which is why its signer is not compared here.
+ * one to remember. The list's signer is not compared here: a relay refuses a `kind:13534` anyone else sends, and this
+ * rests on that refusal.
  */
 // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-counts-only-once-the-workspace-adds-it.md
 export function fromAddedApps<E extends { kind: number; pubkey: string; created_at: number; tags: string[][] }>(events: readonly E[]): E[] | null {
+  const apps = addedAppsOf(events)
+  return apps && events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey))
+}
+
+/** The keys the newest workspace list in `events` holds as `app`, or null when there is no list. */
+function addedAppsOf(events: readonly { kind: number; created_at: number; tags: string[][] }[]): Set<string> | null {
   const list = events.filter((e) => e.kind === ADDED_APPS_FILTER.kinds[0]).sort((a, b) => b.created_at - a.created_at)[0]
-  if (!list) return null
-  const apps = new Set(list.tags.filter((t) => t[0] === 'member' && t[2] === 'app').map((t) => t[1]))
-  return events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey))
+  return list ? new Set(list.tags.filter((t) => t[0] === 'member' && t[2] === 'app').map((t) => t[1])) : null
 }
 
 /** What {@link askManifests} heard. */
@@ -2231,11 +2236,26 @@ interface CountedManifests {
   readonly answered: readonly SignedEvent[]
 }
 
-/** Every question this file asks for a `kind:31990` goes through here, the list asked in the same request. */
-async function askManifests(filters: Record<string, unknown>[], query: QueryFn): Promise<CountedManifests> {
-  const answered = await query([...filters, ADDED_APPS_FILTER])
-  const counted = fromAddedApps(answered)
-  return { manifests: counted ?? [], listed: counted !== null, answered }
+/**
+ * Every question this package asks for a `kind:31990` goes through here, the list asked in the same request.
+ *
+ * A relay fills a page before the manifests that do not count are left out, so a removed app that published many could
+ * keep the added apps' out of it. A page that may have been filled that way is asked once more, by the added apps' keys.
+ *
+ * @internal links.ts'.
+ */
+export async function askManifests(filters: Record<string, unknown>[], query: QueryFn): Promise<CountedManifests> {
+  const heard = (answered: readonly SignedEvent[]): CountedManifests => {
+    const counted = fromAddedApps(answered)
+    return { manifests: counted ?? [], listed: counted !== null, answered }
+  }
+  const first = heard(await query([...filters, ADDED_APPS_FILTER]))
+  const apps = [...(addedAppsOf(first.answered) ?? [])]
+  const held = first.answered.filter((e) => e.kind === KIND_HANDLER_INFORMATION).length
+  const byAnyone = (f: Record<string, unknown>) => (f.kinds as number[]).includes(KIND_HANDLER_INFORMATION) && !f.authors
+  const crowded = held > first.manifests.length && filters.some((f) => byAnyone(f) && held >= (f.limit as number))
+  if (!crowded || apps.length === 0) return first
+  return heard(await query([...filters.map((f) => (byAnyone(f) ? { ...f, authors: apps } : f)), ADDED_APPS_FILTER]))
 }
 
 /** Thrown inside {@link throughCache} by a reader whose answer is good for this once and not to be remembered. */
@@ -2273,7 +2293,7 @@ async function handlerSweepOf(kind: number, limit: number, query: QueryFn, cache
       return { sweep: true, events, complete: events.length < limit, listed: true }
     }
     const { manifests, listed, answered } = await askManifests([{ kinds: [kind], limit }], query)
-    // Complete is about what the relay holds, so it is counted before the ones that do not count are left out.
+    // Complete is about the page the relay answered, so it is counted before the ones that do not count are left out.
     const held = answered.filter((e) => e.kind === kind).length
     if (held === 0 || !listed) throw new Unremembered({ ...EMPTY_SWEEP, listed })
     return { sweep: true, events: manifests, complete: held < limit, listed }

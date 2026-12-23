@@ -14,7 +14,8 @@ a removed app could take over the name and link of another app's files. Each rea
 workspace's list (`kind:13534`) in the same request, one more filter and no more requests, and leaves out a manifest
 whose signer is not on it as `app`: the sweep, the question by kind, a recommended app's address, `seedManifests` and
 `linkReader`'s own read. An answer that held no list counts no manifest and is not remembered, so the next read asks
-again. A `kind:31989` that names an address of any other kind is no longer followed.
+again. A page a removed app's manifests may have filled is asked once more, by the added apps' keys, so however many it
+left behind hide nobody's. A `kind:31989` that names an address of any other kind is no longer followed.
 
 New: `fromAddedApps(events)` and `ADDED_APPS_FILTER`, for a consumer that reads manifests itself. A consumer that hands
 `linkReader` its own `manifests` must keep to the rule itself.

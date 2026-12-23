@@ -26,7 +26,7 @@
 import { MAX_PARTS } from '@estiva-app/conversation'
 import { FILE_KINDS, fileIdFormOf, isFileId, naddrToAddr, partTag, valuesIn, type LinkResolver, type PartPointer, type RenderBlock } from '@estiva-app/protocol'
 import { matchObjectUrl, urlPatternsOf, type UrlPattern } from './objectUrl.js'
-import { ADDED_APPS_FILTER, fromAddedApps, type QueryFn } from './projection.js'
+import { askManifests, type QueryFn } from './projection.js'
 
 /** What one link names: an address or a message's event id, and the block when it links to one. */
 export interface LinkAnswer {
@@ -157,7 +157,7 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
   let shapes: Promise<UrlPattern[]> | null = null
   const shapesOf = (): Promise<UrlPattern[]> => {
     if (shapes) return shapes
-    const read = (options.manifests ?? (async () => fromAddedApps(await query([{ kinds: [KIND_APP_HANDLER], limit: 500 }, ADDED_APPS_FILTER])) ?? []))().then((manifests) => {
+    const read = (options.manifests ?? (async () => (await askManifests([{ kinds: [KIND_APP_HANDLER], limit: 500 }], query)).manifests))().then((manifests) => {
       const found = manifests.flatMap((manifest) => urlPatternsOf(manifest))
       for (const shape of found) {
         try {
