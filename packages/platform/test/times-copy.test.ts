@@ -170,6 +170,19 @@ describe('the rows kept, for a screen drawn before the relay answers (LEAFO-5)',
     assert.equal(copy.held(RELAY, ME, [{ ...named('i1', 'i2', 'i3'), '#h': [TEAM] }]), null)
   })
 
+  it('leaves out a file made since the last visit when asked for the part it has, and says so when it has none', async () => {
+    file(30851, 'i1', T0 - 500)
+    const named = (...ds: string[]) => ({ fields: 'times', kinds: [30851], '#d': ds })
+    await copy.read(RELAY, ME, [named('i1')], reads())
+    file(30851, 'i2', T0 + 100)
+    reload()
+    assert.deepEqual(
+      copy.held(RELAY, ME, [named('i1', 'i2'), { ...UNDER, kinds: [30850] }], { partly: true })?.map((row) => row.a),
+      [`30851:${ME}:i1`],
+    )
+    assert.equal(copy.held(RELAY, ME, [named('i2')], { partly: true }), null)
+  })
+
   it('answers the files under a changed list of files, from the questions that asked about each', async () => {
     const other = PROJECT.replace(/[^:]+$/, 'other')
     file(30851, 'i1', T0 - 500)

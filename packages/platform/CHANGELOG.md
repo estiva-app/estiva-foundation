@@ -4,8 +4,8 @@
 
 - `TimesCopy.held(relayUrl, pubkey, filters)` gives the kept times rows as they are and asks the relay nothing, `null`
   when it cannot answer. For a list ordered by when its files changed, drawn before the relay answers (Leaf's Home,
-  LEAFO-5). A list of named files is answered file by file, so one made or moved since the last visit does not leave the
-  rest unanswered.
+  LEAFO-5). A list of named files is answered file by file, from whichever kept question last asked about each. With
+  `{ partly: true }` a file nobody asked about, one made since the last visit, is left out and the rest are answered.
 - `createCopyRelay(read, missed, times)` answers `queryTimes` from those rows when an app hands them over, and drops the
   pass when they cannot answer. An app that passes no `times` reads as before.
 
