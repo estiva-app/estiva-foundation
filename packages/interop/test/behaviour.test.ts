@@ -1986,12 +1986,9 @@ describe('counting a conversation without resolving each file', () => {
     assert.equal(counts[ADDR_A], 1)
   })
 
-  it('omits a file whose app published no manifest instead of guessing NIP-22', async () => {
-    // With no manifest there is no declared comment kind. Defaulting to 1111
-    // and reporting the result would be a confident zero for an app that uses
-    // something else.
+  it('counts the conversation of a file no added app opens (SPEC §6.4)', async () => {
     const counts = await conversationCountsOf([file(ADDR_A)], relay([comment(ADDR_A)]))
-    assert.deepEqual(counts, {})
+    assert.deepEqual(counts, { [ADDR_A]: 1 })
   })
 
   /**

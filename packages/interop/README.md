@@ -152,9 +152,19 @@ because you control none of its lifecycle.
 | --- | --- |
 | resolved | you got an object |
 | **you may not see it** | `object.unreachable === true` |
-| nothing claims this kind | `null` |
+| **no app here opens it** | `object.unclaimed === true` |
+| nobody could tell which app opens it, or it is no file | `null` |
 | declared a list, and it is empty | `children` is `[]` |
 | declared no list | `children` is `undefined` |
+
+**A file no app here opens is still a file.** Its app was removed from the
+workspace, or none was ever added for its type (SPEC §6.1). It resolves with its
+title, summary, type (`noun`) and conversation, `unclaimed: true`, no `openUrl`
+and no action but `comment`. Keep its row, link it to a page of your own, and say
+there "No app here opens this file." With no `noun`, call it a file.
+`resolveManifest` still answers `null` for its type: that asks which app describes
+it, `resolveReading` asks how to draw it. A list of apps that was not heard is
+neither: the answer is `null`, and is not remembered.
 
 **"You may not see it" and "it is empty" must never look the same.** A gated
 read returns *nothing at all* — the same nothing as a thing with no content —
@@ -577,7 +587,10 @@ serve as a `urls` tag on the manifest event, with the kind it names:
 placeholder in the query is the identity, and the path's is then the container
 (`within`). A consumer calls `matchObjectUrl(url, urlPatternsOf(manifest))` and
 gets `{ identifier, by, kind }` or null — a URL nothing claims is a link and
-stays one.
+stays one. In a message or comment the sender recorded what each link named, so
+draw its links with `links.knownIn(event.tags)` rather than `links.known`: a link
+to a removed app's file, whose host nobody declares any more, still names its
+file. Open that file in your own app, never at the written host.
 
 To write a file's link, read the words once from every manifest you hold, then
 build links in render:

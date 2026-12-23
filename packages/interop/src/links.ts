@@ -68,6 +68,12 @@ export interface LinkReader {
   ask(urls: readonly string[]): Promise<void>
   /** What a link names, from what has come back: undefined until it has, and for nothing. A `LinkResolver`. */
   known: LinkResolver
+  /**
+   * {@link known} for the links of one message or comment, given its own tags: a link on a host no added app declares
+   * names the file its sender recorded beside it ({@link linkNamedByTags}), so a removed app's file keeps its chip
+   * (SPEC §7.7). On a declared host the answer is the reader's alone.
+   */
+  knownIn(tags: readonly (readonly string[])[]): LinkResolver
   /** The file and block a link to one block names, from what has come back. */
   knownBlock(url: string): PartPointer | undefined
   /** Whether a link's answer has come back, naming something or nothing. */
@@ -145,6 +151,39 @@ function openedAt(url: string, origins: ReadonlySet<string>): { address: string 
   const thread = (parts[3] ?? '').split('&').find((pair) => pair.startsWith('thread='))?.slice('thread='.length)
   if (thread !== undefined) return EVENT_ID.test(thread) ? { thread: thread.toLowerCase() } : null
   return { address }
+}
+
+const HOST_AND_PATH = /^(https:\/\/[^/?#@]+)(\/[^?#]*)/i
+/** A path every app writes for a file: `<type>/<slug>-<id>`, its slug left out or not (§7.7). */
+const FILE_PATH = /^\/[a-z0-9.-]+\/(?:[^/]*-)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/
+
+/**
+ * The file a link names by what its message recorded when it was sent, its `a` tags (§13.1): the one `a` whose id is
+ * the link's own, or the `naddr`'s address when an `a` names it. Undefined when the link carries no file's id, none
+ * of the tags is that file, or two are. The host is not looked at, and must never be opened from this answer.
+ */
+export function linkNamedByTags(url: string, tags: readonly (readonly string[])[]): string | undefined {
+  const path = HOST_AND_PATH.exec(url.trim())?.[2]
+  // A link to one message names the message, recorded as a `q`, never the file it is under.
+  if (!path || /[?&]thread=/.test(url)) return undefined
+  const files = new Set(
+    tags.flatMap(([name, value]) => {
+      const [kind, pubkey, id] = name === 'a' && value ? value.split(':') : []
+      return FILE_KINDS.includes(Number(kind)) && /^[0-9a-f]{64}$/.test(pubkey ?? '') && isFileId(id ?? '') ? [value!] : []
+    }),
+  )
+  const naddr = NADDR_PATH.exec(path)?.[1]
+  if (naddr) {
+    try {
+      const address = naddrToAddr(naddr)
+      return files.has(address) ? address : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const id = FILE_PATH.exec(path)?.[1]
+  const named = id ? [...files].filter((address) => address.endsWith(`:${id}`)) : []
+  return named.length === 1 ? named[0] : undefined
 }
 
 /** NIP-89's handler information, where an app publishes its manifest and `urls` (§7.2). */
@@ -257,6 +296,12 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
       if (waiting.some((url) => !known.has(url))) throw new Error('A link could not be asked about; asked again later.')
     },
     known: knownValue,
+    knownIn: (tags) => (url) => {
+      const value = knownValue(url)
+      if (value !== undefined || !known.has(url)) return value
+      const host = HOST_AND_PATH.exec(url.trim())?.[1]?.toLowerCase()
+      return host && !origins.has(host) ? linkNamedByTags(url, tags) : undefined
+    },
     knownBlock,
     answered: (url) => known.has(url),
     changed(listener) {

@@ -26,6 +26,8 @@
  */
 export {
   resolveManifest,
+  resolveReading,
+  PLAIN_FILE_MANIFEST_ADDRESS,
   readAllManifests,
   fromAddedApps,
   ADDED_APPS_FILTER,
@@ -384,6 +386,7 @@ export {
  */
 export {
   linkReader,
+  linkNamedByTags,
   linkTagsOf,
   linksIn,
   writtenOpenerOf,

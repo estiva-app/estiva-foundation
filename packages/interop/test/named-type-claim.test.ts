@@ -190,16 +190,18 @@ describe('an Artifact is read built in, and opens in the document app', () => {
     assert.deepEqual(found.map((o) => o.address), [ARTIFACT])
   })
 
-  it('leaves a card of a type nobody claims unread, never read as a signal', async () => {
+  it('reads a card of a type nobody claims plainly, never as a signal', async () => {
     const found = await resolveForeignRoots([INVOICE], relay([leafListing(), invoice()]))
-    assert.deepEqual(found, [])
+    assert.deepEqual(found.map((o) => [o.noun, o.slots.title?.value, o.unclaimed, o.actions.map((a) => a.id)]), [['invoice', 'Invoice 42', true, ['comment']]])
   })
 })
 
 describe('another type is read by the app that claims it by its name', () => {
-  it('leaves it unread when no app claims its type, or only another type', async () => {
-    assert.equal(await resolveForeignObject(INVOICE, relay([invoice()])), null)
-    assert.equal(await resolveForeignObject(INVOICE, relay([claim('acme.order'), invoice()])), null)
+  it('reads it plainly when no app claims its type, or only another type', async () => {
+    for (const stored of [[invoice()], [claim('acme.order'), invoice()]]) {
+      const found = await resolveForeignObject(INVOICE, relay(stored))
+      assert.deepEqual([found?.noun, found?.slots.title?.value, found?.unclaimed, found?.openUrl], ['invoice', 'Invoice 42', true, undefined])
+    }
   })
 
   it('opens an Artifact and a claimed type by one author each in its own app, through one cache', async () => {
@@ -230,10 +232,10 @@ describe("a team's files list an Artifact", () => {
     assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.appName, f.namedType]), [[ARTIFACT, 'UX review: sharing a page in Leaf', 'Leaf', 'osnova.artifact']])
   })
 
-  it('leaves out a type nobody claims, and one named by a kind number', async () => {
+  it('lists a type nobody claims plainly, and leaves out one named by a kind number', async () => {
     const NUMBERED = `30852:${AGENT}:f0f0f0f0-0000-4000-8000-000000000002`
     const { files } = await resolveFolderContents(TEAM, relay([teamList(INVOICE, NUMBERED), claim('30851', 'Ship'), invoice(), invoice('30851', 'f0f0f0f0-0000-4000-8000-000000000002')]))
-    assert.deepEqual(files.map((f) => f.address), [])
+    assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.unclaimed]), [[INVOICE, 'Invoice 42', true]])
   })
 
   it('still leaves a signal out, beside a listed Artifact', async () => {
