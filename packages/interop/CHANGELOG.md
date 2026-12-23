@@ -6,6 +6,14 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.149.0 — 2026-12-23
+
+**`readYourTopics` also says which topics are a team's** (PEE-127): `spaces`, the address of every topic a team marks as
+one of its own, whether or not the viewer is in it. It always read every team's list and kept only the viewer's topics
+from it, so Ship and Leaf could not tell a link to a team's topic from one to an initiative. No request is added.
+
+Manifests: nothing changes.
+
 ## 0.148.1 — 2026-12-23
 
 **`readYourTopics` leaves out a deleted topic**, as `readTopics` always did (PEE-125). A topic the list read does not
