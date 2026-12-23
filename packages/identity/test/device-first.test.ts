@@ -160,15 +160,18 @@ describe('signing and decrypting on the device first', () => {
 
   it('decrypts and encrypts nothing with another person’s key when the account is switched in another tab after the app has worked', async () => {
     let now = MINE
-    const f = fake((r) => (r.method === 'sign_event' ? signedBy(now)(r) : { id: r.id, result: r.method === 'get_public_key' ? now : 'secret' }))
+    // As the signer does (SPEC §4.3): it opens and seals for its own person only.
+    const f = fake((r) => {
+      if (r.method === 'sign_event') return signedBy(now)(r)
+      if (r.method === 'get_public_key') return { id: r.id, result: now }
+      return r.params[0] === now ? { id: r.id, result: 'secret' } : { id: r.id, error: 'peer_not_allowed' }
+    })
     const m = make(f, http(), MINE)
     await m.first.sign(unsigned, 'tok', MINE)
     assert.equal(await m.first.decrypt('ct', 'tok'), 'secret')
     now = OTHER
-    const before = f.sent.length
     await assert.rejects(m.first.decrypt('ct', 'tok'), { name: 'Nip44Refused', status: 401 })
     await assert.rejects(m.first.encrypt('p', 'tok'), { name: 'Nip44Refused', status: 401 })
-    assert.deepEqual(f.sent.slice(before).map((r) => r.method), ['get_public_key', 'get_public_key'])
     assert.deepEqual(m.h.asked, [])
   })
 

@@ -390,44 +390,55 @@ export function deviceSigner({
     return JSON.parse(raw) as SignedEvent
   }
 
-  /** The signer's person now, who must be `as` when the app names one. */
-  const person = async (as: string | undefined): Promise<string> => {
-    const theirs = await ask('get_public_key')
-    if (as && theirs !== as) throw new DeviceSignerSignedOut()
-    return theirs
+  /** Per person the app names: asked once; `begun` is {@link silences} as the check began. */
+  const checks = new Map<string, { asked: Promise<void>; begun: number; passed: boolean }>()
+
+  /** The signer's person is `pubkey`, the app's own sign-in: compared once, before the first request made as them (SPEC §4.3). */
+  const isPerson = (pubkey: string): Promise<void> => {
+    const last = checks.get(pubkey)
+    // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
+    if (last && (last.passed || last.begun === silences)) return last.asked
+    const asked = ask('get_public_key').then((theirs) => {
+      if (theirs !== pubkey) throw new DeviceSignerSignedOut()
+    })
+    const mine = { asked, begun: silences, passed: false }
+    checks.set(pubkey, mine)
+    asked.then(
+      () => (mine.passed = true),
+      () => {
+        if (checks.get(pubkey) === mine) checks.delete(pubkey)
+      },
+    )
+    return asked
+  }
+
+  /**
+   * One request each, after the one check. An account switched later is caught by the signer: it opens and seals for
+   * its own person only, so the app's own pubkey as the peer is refused once that is someone else.
+   */
+  const toSelf = async (method: 'nip44_encrypt' | 'nip44_decrypt', text: string, as?: string): Promise<string> => {
+    if (!as) return ask(method, [await ask('get_public_key'), text])
+    await isPerson(as)
+    try {
+      return await ask(method, [as, text])
+    } catch (error) {
+      if (error instanceof DeviceSignerRefused && error.code === 'peer_not_allowed') throw new DeviceSignerSignedOut()
+      throw error
+    }
   }
 
   const self: DeviceSigner = {
     getPublicKey: () => ask('get_public_key'),
     signEvent,
-    async encryptToSelf(plaintext, as) {
-      return ask('nip44_encrypt', [await person(as), plaintext])
-    },
-    async decryptFromSelf(ciphertext, as) {
-      return ask('nip44_decrypt', [await person(as), ciphertext])
-    },
+    encryptToSelf: (plaintext, as) => toSelf('nip44_encrypt', plaintext, as),
+    decryptFromSelf: (ciphertext, as) => toSelf('nip44_decrypt', ciphertext, as),
     asSigner(pubkey) {
-      /** Asked once; `begun` is {@link silences} as the check began. */
-      let last: { asked: Promise<unknown>; begun: number; passed: boolean } | undefined
-      const check = (): Promise<unknown> => {
-        // Requests made together share one check. One made after silence asks its own: the older check is about to fail.
-        if (last && (last.passed || last.begun === silences)) return last.asked
-        const mine = { asked: person(pubkey), begun: silences, passed: false }
-        last = mine
-        mine.asked.then(
-          () => (mine.passed = true),
-          () => {
-            if (last === mine) last = undefined
-          },
-        )
-        return mine.asked
-      }
       return {
         pubkey,
         // Estiva ID's signer, on the device rather than at the server.
         kind: 'estiva-id',
         async sign(unsigned) {
-          await check()
+          await isPerson(pubkey)
           const signed = await signEvent(unsigned)
           if (signed.pubkey !== pubkey) throw new DeviceSignerSignedOut()
           return signed

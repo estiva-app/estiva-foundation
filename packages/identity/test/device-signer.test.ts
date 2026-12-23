@@ -651,3 +651,55 @@ describe('encrypting on the device', () => {
     assert.deepEqual(call?.params, [MINE, 'read up to 42'])
   })
 })
+
+describe('encrypting and decrypting as the app’s own sign-in', () => {
+  /** Answers as the real signer: its own person only, and `who` can change as an account switch does. */
+  const signerOf = (who: { now: string }) =>
+    fakeSigner((r) => {
+      if (r.method === 'get_public_key') return { id: r.id, result: who.now }
+      if (r.method === 'sign_event') return signedBy(who.now, r)
+      return r.params[0] === who.now ? { id: r.id, result: `done:${r.params[1]}` } : { id: r.id, error: 'peer_not_allowed' }
+    })
+  const methods = (fake: { sent: { method: string }[] }) => fake.sent.map((r) => r.method)
+
+  it('sends one request for each item, after one check of who is signed in', async () => {
+    const fake = signerOf({ now: MINE })
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    assert.deepEqual(await Promise.all(['a', 'b', 'c'].map((ct) => signer.decryptFromSelf(ct, MINE))), ['done:a', 'done:b', 'done:c'])
+    assert.equal(await signer.encryptToSelf('d', MINE), 'done:d')
+    assert.deepEqual(methods(fake), ['get_public_key', 'nip44_decrypt', 'nip44_decrypt', 'nip44_decrypt', 'nip44_encrypt'])
+  })
+
+  it('does not ask who is signed in again after a signature has', async () => {
+    const fake = signerOf({ now: MINE })
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    await signer.asSigner(MINE).sign({ ...unsigned, pubkey: MINE })
+    await signer.decryptFromSelf('a', MINE)
+    assert.deepEqual(methods(fake), ['get_public_key', 'sign_event', 'nip44_decrypt'])
+  })
+
+  it('sends nothing to open or seal when the signer’s person is someone else', async () => {
+    const fake = signerOf({ now: OTHER })
+    const signer = deviceSigner({ transport: fake.transport, onLocked: () => {} })
+    await assert.rejects(signer.decryptFromSelf('a', MINE), { name: 'DeviceSignerSignedOut' })
+    await assert.rejects(signer.encryptToSelf('b', MINE), { name: 'DeviceSignerSignedOut' })
+    assert.equal(methods(fake).filter((m) => m.startsWith('nip44')).length, 0)
+  })
+
+  it('is signed out when the account is switched after the check', async () => {
+    const who = { now: MINE }
+    const signer = deviceSigner({ transport: signerOf(who).transport, onLocked: () => {} })
+    assert.equal(await signer.decryptFromSelf('a', MINE), 'done:a')
+    who.now = OTHER
+    await assert.rejects(signer.decryptFromSelf('b', MINE), { name: 'DeviceSignerSignedOut' })
+    await assert.rejects(signer.encryptToSelf('c', MINE), { name: 'DeviceSignerSignedOut' })
+  })
+
+  it('checks again after a check that failed', async () => {
+    const who = { now: OTHER }
+    const signer = deviceSigner({ transport: signerOf(who).transport, onLocked: () => {} })
+    await assert.rejects(signer.decryptFromSelf('a', MINE), { name: 'DeviceSignerSignedOut' })
+    who.now = MINE
+    assert.equal(await signer.decryptFromSelf('a', MINE), 'done:a')
+  })
+})
