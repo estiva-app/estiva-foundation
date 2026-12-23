@@ -142,6 +142,11 @@ export interface DeviceSignerOptions {
    */
   onSignedOut?: () => void
   /**
+   * The signer said unasked that a person is signed in again on this browser (`{ result: "signed_in" }` with no id,
+   * SPEC §4.3; PEEKS-32). It says neither who nor that it is this app's person: ask {@link DeviceSigner.getPublicKey}.
+   */
+  onSignedIn?: () => void
+  /**
    * Whether a request has met silence and is being asked again: `true` when the first one does, `false` once none
    * waits any more, answered or failed. For an app to say that it is waiting (PEEKS-26).
    */
@@ -156,6 +161,11 @@ export interface DeviceSignerOptions {
 }
 
 export interface DeviceSigner {
+  /**
+   * Says which app is on this page and asks nothing about the person, so the signer can tell it later that somebody
+   * signed in. Refused with {@link DeviceSignerSignedOut} while nobody is, which introduces the app all the same.
+   */
+  connect(): Promise<void>
   /** The signed-in person's pubkey, as the signer knows it. */
   getPublicKey(): Promise<string>
   signEvent(unsigned: Omit<UnsignedEvent, 'pubkey'> & { pubkey?: string }): Promise<SignedEvent>
@@ -194,6 +204,7 @@ export function deviceSigner({
   onLocked,
   onUnlocked,
   onSignedOut,
+  onSignedIn,
   onSilent,
   answerMs = DEVICE_ANSWER_MS,
   stallMs = DEVICE_STALL_MS,
@@ -248,8 +259,9 @@ export function deviceSigner({
 
   const stop = transport.listen((reply) => {
     if (reply.id === undefined) {
-      // The one unasked message; anything else without an id is not for us.
+      // The two unasked messages; anything else without an id is not for us.
       if (reply.error === 'not_signed_in') onSignedOut?.()
+      else if (reply.result === 'signed_in') onSignedIn?.()
       return
     }
     // A late answer, to a request that already failed, still says the page is alive.
@@ -428,6 +440,7 @@ export function deviceSigner({
   }
 
   const self: DeviceSigner = {
+    connect: async () => void (await ask('connect')),
     getPublicKey: () => ask('get_public_key'),
     signEvent,
     encryptToSelf: (plaintext, as) => toSelf('nip44_encrypt', plaintext, as),

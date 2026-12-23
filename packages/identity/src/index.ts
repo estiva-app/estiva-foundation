@@ -82,7 +82,10 @@ export {
   type RenewalHandlers,
   type RenewalSchedule,
   type Renewal,
+  type ComeBack,
+  RETURN_AGAIN_MS,
   SignInError,
+  SignedInAsSomeoneElse,
   createEstivaId,
 } from './client.js'
 
@@ -122,6 +125,8 @@ export {
   opensInFrame,
   sinceAnswered,
 } from './device-keys.js'
+
+export { type WatchForReturnOptions, watchForReturn } from './come-back.js'
 
 export {
   type DeviceFirst,
