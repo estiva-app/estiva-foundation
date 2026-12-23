@@ -359,9 +359,12 @@ describe('a click on the saved screen', () => {
     assert.deepEqual(await clickThenDraw(card('m1', message), card('m2', message)), [], 'another message has moved under it')
   })
 
-  it('never presses a button inside a card that says what it opens', async () => {
+  it('never presses a button or ticks a box inside a card that says what it opens', async () => {
     const dismiss = card('m1', '<p>Can you look?</p><button data-row>Dismiss</button>')
     assert.deepEqual(await clickThenDraw(dismiss, dismiss), [])
+    const done = card('m1', '<p>Can you look?</p><input type="checkbox" data-row>')
+    assert.deepEqual(await clickThenDraw(done, done), [])
+    assert.equal(root().querySelector('input')!.checked, false)
   })
 
   it('never presses a button for the person: an Accept on the saved screen accepts nothing on the live one', async () => {
