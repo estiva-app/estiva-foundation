@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { Negentropy, NegentropySet, type ReconcileOutcome, type SignedEvent } from '@estiva-app/protocol'
 import {
   catchUp,
-  askClock,
   createEventSnapshot,
   matchesSnapshotFilter,
   memorySnapshotStorage,
@@ -707,7 +706,7 @@ const comparing = (relay: CatchUpRelay, during: () => void): CatchUpRelay => ({
   },
 })
 
-/** The clock answers are ordered by (`askClock`), by hand, one step a read, so what overlaps is what the test says overlaps. */
+/** The clock answers are ordered by (`performance.now`), by hand, one step a read, so what overlaps is what the test says overlaps. */
 const clockOf = (t: { mock: { method: typeof import('node:test').mock.method } }) => {
   let at = 1_000_000
   t.mock.method(performance, 'now', () => at++)
@@ -724,13 +723,13 @@ for (const when of ['during', 'after'] as const) {
       const list = pooled(roots.slice(0, 21))
       const other = pooled([deleted, ...roots.slice(21)])
       snap.absorb([list], await r.relay.query([list]))
-      const asked = askClock()
+      const asked = performance.now()
       const answer = await r.relay.query([other])
-      const arrived = askClock()
+      const arrived = performance.now()
       r.publish(change(deleted, 'deleted', 'true', 4_000))
       // The copy has learnt of the deletion already, so the comparison cannot name the file as gone.
       if (when === 'during') snap.absorb([list], await r.relay.query([list]))
-      const takeLate = () => snap.absorb([other], answer, { asked, arrived: late === 'given before the deletion' ? arrived : askClock() })
+      const takeLate = () => snap.absorb([other], answer, { asked, arrived: late === 'given before the deletion' ? arrived : performance.now() })
 
       const result = await catchUp(snap, [list], when === 'during' ? comparing(r.relay, takeLate) : r.relay)
       if (when === 'after') takeLate()
@@ -776,9 +775,9 @@ test('a file edited while two lists naming it are read stays in both, with its n
   const relay: CatchUpRelay = { ...r.relay, reconcile: async (...compared) => {
     const outcome = await r.relay.reconcile(...compared)
     r.publish(retitle)
-    const asked = askClock()
+    const asked = performance.now()
     const answer = await r.relay.query([other])
-    snap.absorb([other], answer, { asked, arrived: askClock() })
+    snap.absorb([other], answer, { asked, arrived: performance.now() })
     return outcome
   } }
 
@@ -797,14 +796,14 @@ test('a file out of reach since stays gone when two reads of its team overlapped
   const lost = roots[0]!
   const list = pooled(roots)
   const before = await r.relay.query([list])
-  const older = { asked: askClock(), arrived: askClock() }
-  const [first, second] = [askClock(), askClock()]
-  snap.absorb([list], before, { asked: first, arrived: askClock() })
+  const older = { asked: performance.now(), arrived: performance.now() }
+  const [first, second] = [performance.now(), performance.now()]
+  snap.absorb([list], before, { asked: first, arrived: performance.now() })
 
   // A read of the records themselves no longer has it, so the copy drops it before the second list read is taken in.
   const records = { kinds: [lost.kind], ids: roots.map((root) => root.id) }
   snap.absorb([records], roots.slice(1))
-  snap.absorb([list], before.filter((e) => e.id !== lost.id), { asked: second, arrived: askClock() })
+  snap.absorb([list], before.filter((e) => e.id !== lost.id), { asked: second, arrived: performance.now() })
   snap.absorb([list], before, older)
   assert.ok(!(snap.held(list) ?? []).some((e) => e.id === lost.id))
 })
@@ -817,14 +816,14 @@ test('a comparison used again counts as asked when it was first asked, not as ne
   const deleted = roots[0]!
   const [list, other] = [pooled(roots.slice(0, 21)), pooled([deleted, ...roots.slice(21)])]
   snap.absorb([list, other], await r.relay.query([list, other]))
-  const askedAt = askClock()
+  const askedAt = performance.now()
   const reused = snap.held(list)!
   const outcome = await r.relay.reconcile(list, reused)
 
   r.publish(change(deleted, 'deleted', 'true', 4_000))
-  const asked = askClock()
+  const asked = performance.now()
   const answer = await r.relay.query([other])
-  const heard = { asked, arrived: askClock() }
+  const heard = { asked, arrived: performance.now() }
   await catchUp(snap, [list], { ...r.relay, reconcile: async () => ({ ...outcome, askedAt }) })
   snap.absorb([other], answer, heard)
   for (const cut of [list, other]) assert.ok(!(snap.held(cut) ?? []).some((e) => e.id === deleted.id))
@@ -836,9 +835,9 @@ test('a team\'s listing keeps what a comparison said when an older answer to it 
   const { roots } = filesIn(r, 't1', 20)
   const snap = await copy()
   const list = listOf('t1')
-  const asked = askClock()
+  const asked = performance.now()
   const old = await r.relay.query([list])
-  const heard = { asked, arrived: askClock() }
+  const heard = { asked, arrived: performance.now() }
   r.publish(change(roots[0]!, 'deleted', 'true', 4_000))
   snap.absorb([list], await r.relay.query([list]))
 
@@ -859,9 +858,9 @@ test('a file back in reach after a catch-up said it was gone is remembered from 
   r.publish(change(roots[0]!, 'deleted', '', 4_001))
 
   const alone = pooled([roots[0]!])
-  const asked = askClock()
+  const asked = performance.now()
   const answer = await r.relay.query([alone])
-  snap.absorb([alone], answer, { asked, arrived: askClock() })
+  snap.absorb([alone], answer, { asked, arrived: performance.now() })
   assert.ok(answer.some((e) => e.id === roots[0]!.id), 'the relay lists it again')
   assert.deepEqual(ids(snap.held(alone) ?? []), ids(answer))
 })
