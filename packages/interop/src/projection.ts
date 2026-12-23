@@ -5396,7 +5396,7 @@ export async function resolveForeignRoots(
       webTemplate: resolved.webTemplate,
       viaRecommendation: resolved.viaRecommendation,
       childChanges: childEvents,
-      unclaimed: resolved.unclaimed,
+      unclaimedBy: resolved.unclaimed && (await unclaimedAmong(childFilter.kind, childEvents, query, cache)),
     })
     if (children) {
       parent.children = textUnread(children)
@@ -5433,6 +5433,18 @@ function childListsOf(
     if (!childFilter || !FILE_KINDS.includes(childFilter.kind)) return []
     return [{ address: `${pointer.kind}:${pointer.pubkey}:${pointer.identifier}`, resolved, childFilter }]
   })
+}
+
+/** The authors among `events` whose files of `kind` no app here opens, for a plain parent's children. */
+async function unclaimedAmong(kind: number, events: readonly SignedEvent[], query: QueryFn, cache?: ProjectionCache): Promise<Set<string>> {
+  const authors = [...new Set(events.filter((e) => e.kind === kind).map((e) => e.pubkey))]
+  const plain = await Promise.all(
+    authors.map(async (pubkey) => {
+      const reading = await resolveReading({ kind, pubkey, identifier: '', relays: [] }, query, cache).catch(() => null)
+      return reading?.unclaimed ? [pubkey] : []
+    }),
+  )
+  return new Set(plain.flat())
 }
 
 /**
@@ -6512,7 +6524,7 @@ function assembleObject(
     childOwners,
     archivedChildren,
     childrenListed: plan.childrenOpened,
-    unclaimed: resolved.unclaimed,
+    unclaimedBy: resolved.unclaimed && childOwners,
   })
 
   return { object, ...(children ? { children } : {}) }
@@ -6824,8 +6836,8 @@ function childrenFrom(args: {
   archivedChildren?: boolean
   /** `childChanges` is the children's list read ({@link ObjectPlan.childrenOpened}): a child it left out is not drawn. */
   childrenListed?: boolean
-  /** {@link ResolvedManifest.unclaimed} of the parent's reading, which draws the children too. */
-  unclaimed?: true
+  /** Whose children no app here opens: a plain parent's reading draws them all, and an app may still open their kind. */
+  unclaimedBy?: ReadonlySet<string>
 }): ForeignObject[] | undefined {
   const {
     events,
@@ -6837,7 +6849,7 @@ function childrenFrom(args: {
     childOwners = new Set(),
     archivedChildren = false,
     childrenListed = false,
-    unclaimed,
+    unclaimedBy,
   } = args
   if (childFilter === undefined) return undefined
   if (childFilter === null) return []
@@ -6906,7 +6918,7 @@ function childrenFrom(args: {
         folded,
         ownsKind: childOwners.has(event.pubkey),
         archived,
-        unclaimed,
+        ...(unclaimedBy?.has(event.pubkey) ? { unclaimed: true as const } : {}),
       }),
     ]
   })

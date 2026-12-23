@@ -124,6 +124,23 @@ describe('a file whose app the workspace removed', () => {
     assert.deepEqual(left.map((f) => f.address), [PAGE, INVOICE])
   })
 
+  test('says nothing of the files under it that an added app does open', async () => {
+    // An app that opens issues and no projects: the project is plain, its issue is not.
+    const issues = event({
+      kind: 31990, pubkey: 'd'.repeat(64), tags: [['d', 'issues'], ['k', '30851'], ['web', 'https://issues.example/o/<bech32>', 'naddr']],
+      content: JSON.stringify({ name: 'Issues', records, projections: { 30851: row('issue') } }),
+    })
+    for (const [apps, plain] of [[[], true], [['d'.repeat(64)], undefined]] as const) {
+      const query = workspace([...apps], [issues])
+      const [listed] = await resolveForeignRoots([PROJECT], query, undefined, { children: true })
+      const opened = await open(PROJECT, query)
+      for (const project of [listed, opened]) {
+        assert.equal(project?.unclaimed, true)
+        assert.deepEqual(project?.children?.map((c) => [c.address, c.unclaimed]), [[ISSUE, plain]])
+      }
+    }
+  })
+
   test('takes a comment, written as on any file', async () => {
     const pointer = { kind: 30851, pubkey: AUTHOR, identifier: id(2), relays: [] }
     const acting = await resolveActingManifest(pointer, undefined, workspace([]))
