@@ -162,6 +162,7 @@ export {
   type StoredSnapshotMeta,
   type EventSnapshot,
   type EventSnapshotOptions,
+  type CopyHad,
   type HeardAt,
   type IdbFactoryLike,
   type SnapshotChange,

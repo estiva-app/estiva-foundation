@@ -1,5 +1,14 @@
 # @estiva-app/platform
 
+## 0.33.0 — 2026-12-23
+
+- A page load's timing can say how much of what the page asked for the copy had when it was opened (`copyHad`: `all`,
+  `some` or `none`), and whether the copy has let data go to make room since it was started empty (`copyLetGo`).
+  So a page that lost its saved data is told apart from a first visit and from a slow relay (LEAFO-11).
+- To send them, an app makes its copy with `noteHeldAtOpen: true` and gives its timer
+  `tally: { held: copy.heldAtOpen }`. What counts is what the page reads from the copy or keeps in it; a catch-up's
+  own questions are not counted yet. Nothing changes for an app that does neither.
+
 ## 0.32.0 — 2026-12-23
 
 The copy on the device remembers a list that names its files by `#d` file by file: each file's share of the last answer

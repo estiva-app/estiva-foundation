@@ -430,6 +430,30 @@ describe('the copy kept in blocks (0.19)', () => {
     assert.deepEqual(read.record?.events.map((s) => s.event.id), [ROADMAP.id])
   })
 
+  it('a page whose files the copy let go says none was had and that data was let go, also after the next reload', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, maxListedFiles: 1 })
+    const one = (d: string) => ({ kinds: [30850], authors: [ME], '#d': [d], limit: 1, fields: 'newest' })
+    const first = open()
+    await first.ready
+    first.absorb([one('plan')], [PLAN])
+    await first.flush()
+    const kept = open()
+    await kept.ready
+    kept.noteAsked([one('plan')])
+    assert.deepEqual(kept.heldAtOpen(), { had: 'all', letGo: false })
+    kept.absorb([one('roadmap')], [ROADMAP])
+    await kept.flush()
+
+    for (let reload = 0; reload < 2; reload++) {
+      const again = open()
+      await again.ready
+      again.noteAsked([one('plan')])
+      assert.deepEqual(again.heldAtOpen(), { had: 'none', letGo: true })
+      again.absorb([one('roadmap')], [ROADMAP, RENAMED])
+      await again.flush()
+    }
+  })
+
   it('negative control: a save after a sign-out writes nothing', async () => {
     const storage = indexedDbSnapshotStorage(device)
     await storage.load(SCOPE)

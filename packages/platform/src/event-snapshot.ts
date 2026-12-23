@@ -90,6 +90,8 @@ export interface SnapshotRecord {
    * 0.32, a copy written before is split as it is read). Absent in a copy written before 0.14.
    */
   lists?: Record<string, string[]>
+  /** Whether it has let data go to make room since it was started empty; absent in a copy written before 0.33. */
+  letGo?: boolean
 }
 
 /** What changed since the last save. */
@@ -103,7 +105,11 @@ export interface SnapshotChange {
   whole: string[]
   /** Every list's ids, when one changed since the last save; absent, the stored lists stay. */
   lists?: Record<string, string[]>
+  letGo?: boolean
 }
+
+/** How much of what a page asked for its copy had when the page was opened. */
+export type CopyHad = 'all' | 'some' | 'none'
 
 /** Where a copy lives between page loads. {@link indexedDbSnapshotStorage} is the browser's. */
 export interface SnapshotStorage {
@@ -206,6 +212,15 @@ export interface EventSnapshot {
   plaintextOf(content: string): string | undefined
   keepPlaintext(content: string, plaintext: string): void
   size(): number
+  /** These questions are the page's: {@link heldAtOpen} counts whether the copy had them when it was read. */
+  noteAsked(filters: SnapshotFilter[]): void
+  /**
+   * How much of the questions noted so far the copy had when it was read from the device, a list naming files by `#d`
+   * counted file by file; `had` is left out when none was noted. And whether it has let data go to make room since it
+   * was started empty. `undefined` until it is read.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-load-timing-also-says-how-much-of-the-page-the-saved-copy-had-and-whether-the-copy-ever-let-data-go.md
+   */
+  heldAtOpen(): { had?: CopyHad; letGo: boolean } | undefined
   /** Write what changed now, rather than after `saveAfterMs`. */
   flush(): Promise<void>
   /** Stop, writing what changed first; nothing more is written after. */
@@ -622,6 +637,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       remove: [...removed],
       filters: [...filters],
       whole: [...whole],
+      letGo,
       ...(listsDirty ? { lists: Object.fromEntries([...lists, ...files].map(([key, ids]) => [key, [...ids]])) } : {}),
     }
     for (const stored of change.put) writtenSeenAt.set(stored.event.id, stored.seenAt)
@@ -649,6 +665,11 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   /** Whole lists taken in before the stored copy was read, as `early`. */
   const earlyWhole: [SnapshotFilter, SignedEvent[], HeardAt][] = []
   let loaded = false
+  let letGo = false
+  /** What the copy had answered when it was read, and whether each question noted since was among it. */
+  let atOpen = { filters: new Set<string>(), files: new Set<string>(), lists: new Set<string>() }
+  const hadAtOpen = new Map<string, boolean>()
+  const askedEarly: SnapshotFilter[] = []
 
   const ready = (async () => {
     try {
@@ -659,7 +680,11 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
         for (const stored of record.events) hold(stored, false)
         for (const key of record.filters) filters.add(key)
         for (const key of record.whole ?? []) if (filters.has(key)) whole.add(key)
-        for (const [key, ids] of Object.entries(record.lists ?? {})) loadList(key, ids)
+        const stored = Object.entries(record.lists ?? {})
+        // A copy written before 0.33 does not say: it let go down to its limit and no further, so a full one has.
+        letGo = record.letGo ?? (record.events.length >= maxEvents || stored.length >= maxLists)
+        for (const [key, ids] of stored) loadList(key, ids)
+        atOpen = { filters: new Set(filters), files: new Set(files.keys()), lists: new Set(lists.keys()) }
         // An answer asked before the stored copy was read built what is covered without it.
         covers = undefined
       }
@@ -667,6 +692,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       // Unreadable (a private window, storage refused, a corrupt record): no copy.
     }
     loaded = true
+    for (const filter of askedEarly.splice(0)) noteOne(filter)
     for (const answer of early.splice(0)) take(...answer)
     for (const answer of earlyWhole.splice(0)) takeWholeList(...answer)
   })()
@@ -788,7 +814,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     for (const oldest of files.keys()) {
       if (files.size <= maxListedFiles) break
       files.delete(oldest)
-      listsDirty = true
+      listsDirty = letGo = true
     }
   }
 
@@ -871,7 +897,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     for (const oldest of lists.keys()) {
       if (lists.size <= maxLists) break
       lists.delete(oldest)
-      listsDirty = true
+      listsDirty = letGo = true
     }
   }
 
@@ -974,6 +1000,26 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * Record that `filter` was answered, and whether whole. Newly whole: its values
    * join what is covered; no longer whole: what is covered is worked out again.
    */
+  /** Noted once: what this page load learns later is not what the copy had when it was opened. */
+  function noteOne(filter: SnapshotFilter) {
+    const note = (key: string, had: () => boolean) => void (hadAtOpen.has(key) || hadAtOpen.set(key, had()))
+    if (filter.fields === undefined) {
+      if (!answerable(filter)) return
+      const key = snapshotFilterKey(filter)
+      return note(key, () => atOpen.filters.has(key) && (filters.has(key) || covered(filter)))
+    }
+    const key = snapshotListKey(filter)
+    if (key === null) return
+    const fileKey = listedFileKey(key)
+    if (!fileKey) return note(key, () => atOpen.lists.has(key))
+    const isRoot = snapshotMatcher(listRoots(filter))
+    for (const d of new Set((filter['#d'] as unknown[]).map(String))) {
+      const file = fileKey(d)
+      // A file whose first record was let go is asked for again, so the copy did not have it.
+      note(file, () => atOpen.files.has(file) && vouchedFor(d, files.get(file) ?? new Set(), isRoot))
+    }
+  }
+
   function markAnswered(filter: SnapshotFilter, isWhole: boolean) {
     const key = snapshotFilterKey(filter)
     if (!filters.has(key)) {
@@ -1036,6 +1082,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
 
   function trim() {
     if (events.size <= maxEvents) return
+    letGo = true
     const oldest = [...events.values()].sort((a, b) => a.seenAt - b.seenAt)
     const gone = oldest.slice(0, events.size - maxEvents).map((stored) => stored.event)
     forgetAnswersHolding(gone)
@@ -1209,6 +1256,17 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       schedule()
     },
     size: () => events.size,
+    noteAsked(asked) {
+      if (closed) return
+      if (!loaded) askedEarly.push(...asked)
+      else for (const filter of asked) noteOne(filter)
+    },
+    heldAtOpen() {
+      if (!loaded || closed) return undefined
+      const had = [...hadAtOpen.values()]
+      const some = had.some(Boolean)
+      return { letGo, ...(had.length ? { had: !some ? 'none' : had.every(Boolean) ? 'all' : 'some' } : {}) }
+    },
     flush,
     close() {
       // What changed is written first: a deletion taken in a moment ago must not come back next load.
@@ -1243,6 +1301,7 @@ export function memorySnapshotStorage(): SnapshotStorage & { records: Map<string
               filters: [...record.filters],
               whole: [...(record.whole ?? [])],
               lists: { ...record.lists },
+              letGo: record.letGo,
             }
           : null,
       }
@@ -1260,6 +1319,7 @@ export function memorySnapshotStorage(): SnapshotStorage & { records: Map<string
         filters: [...change.filters],
         whole: [...change.whole],
         lists: { ...(change.lists ?? (same ? record.lists : undefined)) },
+        letGo: change.letGo,
       })
     },
     async clear() {
@@ -1352,6 +1412,7 @@ export interface StoredSnapshotMeta {
   whole?: string[]
   /** {@link SnapshotRecord.lists} as JSON text: one string reads back far faster than thousands of small arrays. */
   listsText?: string
+  letGo?: boolean
 }
 
 /** A row in the `blocks` store: some of a scope's events, as the JSON text of a `StoredSnapshotEvent[]`. */
@@ -1374,6 +1435,7 @@ export function snapshotRecordFromRows(meta: StoredSnapshotMeta | undefined, blo
     filters: meta.filters,
     whole: meta.whole ?? [],
     lists: meta.listsText ? (JSON.parse(meta.listsText) as Record<string, string[]>) : {},
+    letGo: meta.letGo,
     events,
   }
 }
@@ -1602,7 +1664,7 @@ export function indexedDbSnapshotStorage(indexedDB: IdbFactoryLike, name = 'esti
         })
         // The lists are written only when one changed: a save of events alone keeps those stored.
         const listsText = change.lists ? JSON.stringify(change.lists) : ((sameVersion ? meta?.listsText : undefined) ?? '{}')
-        metaStore.put({ scope, version: change.version, filters: change.filters, whole: change.whole, listsText } satisfies StoredSnapshotMeta)
+        metaStore.put({ scope, version: change.version, filters: change.filters, whole: change.whole, listsText, letGo: change.letGo } satisfies StoredSnapshotMeta)
       }
       await done(tx)
     },

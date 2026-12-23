@@ -558,7 +558,7 @@ const spentOf = (body: Record<string, unknown>) => Object.fromEntries(SPENT.map(
 const addsUp = (body: Record<string, unknown>) => SPENT.reduce((sum, k) => sum + (body[k] as number), 0)
 
 test('a page load sends six steps that add up to the wait, each overlapping moment in the first step it belongs to, and the two counts', async () => {
-  const h = harness({ steps: () => ({ copy: 500 }), tally: { kept: () => true } }, { now: 300 })
+  const h = harness({ steps: () => ({ copy: 500 }), tally: { kept: () => true, held: () => ({ had: 'some', letGo: true }) } }, { now: 300 })
   h.timer.loaded() // the code ran by 300
   h.placeholders(1)
   h.advance(250) // 550
@@ -599,6 +599,8 @@ test('a page load sends six steps that add up to the wait, each overlapping mome
   assert.equal(body.idAsks, 2)
   assert.equal(body.relayAsks, 3)
   assert.equal(body.kept, true)
+  assert.equal(body.copyHad, 'some')
+  assert.equal(body.copyLetGo, true)
 })
 
 test('a move inside the app sends its steps too: no sign-in, code or copy, and a request already in flight counts its time from the click but not in the count', async () => {
