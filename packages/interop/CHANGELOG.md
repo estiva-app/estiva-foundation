@@ -8,7 +8,7 @@ manifests already published still mean what they meant.
 
 ## 0.150.0 — 2026-12-23
 
-**A file no added app opens is read plainly, not dropped** (SPEC §6.1; fb6e45f8). When the workspace's list of apps was
+**A file no added app opens is read plainly, not dropped** (SPEC §7.11; fb6e45f8). When the workspace's list of apps was
 heard and none on it describes a file's type, every reader here now answers the file with its title, summary, type,
 parent and conversation, `unclaimed: true`, no `openUrl` and no action but `comment`. It used to answer `null`, and
 the file fell out of every list when its app was removed. The type is the protocol's word for a project, an issue and a

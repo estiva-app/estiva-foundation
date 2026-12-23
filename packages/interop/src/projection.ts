@@ -1433,7 +1433,7 @@ export interface ResolvedManifest {
    * no app has declared that aspect.
    */
   webTemplate?: string
-  /** Set by {@link resolveReading} when no added app describes the type: the file is read plainly (SPEC §6.1). */
+  /** Set by {@link resolveReading} when no added app describes the type: the file is read plainly (SPEC §7.11). */
   unclaimed?: true
 }
 
@@ -2075,13 +2075,13 @@ function artifactOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
   }
 }
 
-/** Where a file no added app describes says its reading came from: the protocol, not an app (SPEC §6.1). */
+/** Where a file no added app describes says its reading came from: the protocol, not an app (SPEC §7.11). */
 export const PLAIN_FILE_MANIFEST_ADDRESS = 'spec:6.1/plain'
 
 const PLAIN_KINDS: readonly number[] = FILE_KINDS.filter((kind) => kind !== KIND_BARE_FILE)
 
 /**
- * A file whose type no added app describes (SPEC §6.1): its app was removed, or none was ever added. It keeps its row,
+ * A file whose type no added app describes (SPEC §7.11): its app was removed, or none was ever added. It keeps its row,
  * its title, its type and its conversation, and nothing here says where to open it or changes a field of it.
  *
  * The three base types' titles, words and parents are the protocol's (TYPES.md), so a removed app's issue still sits
@@ -2137,7 +2137,7 @@ function plainReadingOf(kind: number): ResolvedManifest | null {
   return PLAIN_KINDS.includes(kind) ? plainReading() : null
 }
 
-/** A plainly read file that describes another type (its `of`, such as a company's settings) is on no list (SPEC §6.1). */
+/** A plainly read file that describes another type (its `of`, such as a company's settings) is on no list (SPEC §7.11). */
 function onNoList(root: SignedEvent | undefined, reading: ResolvedManifest | null | undefined): boolean {
   return !!reading?.unclaimed && root?.kind === KIND_NAMED_FILE && tagValue(root, 'of') !== undefined
 }
@@ -2661,7 +2661,7 @@ export async function resolveManifest(
 
 /**
  * How a file is drawn: by the app that describes its type, or, when the workspace's list of apps was heard and none on
- * it does, plainly (`unclaimed`, SPEC §6.1). `null` when the list was not heard, which says nothing about who opens
+ * it does, plainly (`unclaimed`, SPEC §7.11). `null` when the list was not heard, which says nothing about who opens
  * the file and is not remembered, and for a kind that is no file. A refused read rejects.
  *
  * "No app here opens it" is cached as a hit is: it costs the same two round trips and is just as stable.
@@ -4301,7 +4301,7 @@ export interface ForeignObject {
    */
   noun?: string
   /**
-   * No app the workspace added opens files of this type (SPEC §6.1): the object is its title, summary, type and
+   * No app the workspace added opens files of this type (SPEC §7.11): the object is its title, summary, type and
    * conversation, with no `openUrl` and no action on a field. A page says "No app here opens this file." Absent when
    * an app opens it, and when nobody could tell: a list of apps not heard draws nothing at all.
    */
@@ -5651,7 +5651,7 @@ function readingOf(
 
 /**
  * How each named-type file among `events` other than a signal is drawn: an Artifact built in, another type by the app
- * claiming it, or plainly when none does, once per type and author (SPEC §6.1). The lookup answers `null` for one that
+ * claiming it, or plainly when none does, once per type and author (SPEC §7.11). The lookup answers `null` for one that
  * is not drawn (who claims it is unknown, or it is on no list), and `undefined` for any other file, which its kind's
  * reading draws.
  */

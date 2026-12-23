@@ -158,7 +158,7 @@ because you control none of its lifecycle.
 | declared no list | `children` is `undefined` |
 
 **A file no app here opens is still a file.** Its app was removed from the
-workspace, or none was ever added for its type (SPEC §6.1). It resolves with its
+workspace, or none was ever added for its type (SPEC §7.11). It resolves with its
 title, summary, type (`noun`) and conversation, `unclaimed: true`, no `openUrl`
 and no action but `comment`. Keep its row, link it to a page of your own, and say
 there "No app here opens this file." With no `noun`, call it a file.
