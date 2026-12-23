@@ -30,13 +30,13 @@ function browserTab() {
       void (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(on),
     removeEventListener: (type: string, on: () => void) => void listeners.get(type)?.delete(on),
   }
-  const document = { ...target, visibilityState: 'visible' }
+  const document = { ...target, visibilityState: 'visible', cookie: '' }
   Object.assign(globalThis, { document, window: target })
   const see = (state: 'visible' | 'hidden') => {
     document.visibilityState = state
     for (const on of listeners.get('visibilitychange') ?? []) on()
   }
-  return { hide: () => see('hidden'), show: () => see('visible') }
+  return { hide: () => see('hidden'), show: () => see('visible'), cookie: (said: string) => void (document.cookie = said) }
 }
 
 afterEach(() => {
@@ -116,6 +116,7 @@ function setup() {
     left,
     pages,
     local,
+    perTab,
     /** The round trip to Estiva ID comes back with a code, for `person`. */
     async returnsAs(person: string) {
       tokenFor = person
@@ -192,6 +193,53 @@ describe('back in the app by itself after a tap in another app (PEEKS-32)', () =
     assert.equal(t.left.length, 1)
   })
 
+  it('never enters as somebody who signs in while it is on its way, though the tab is looked at meanwhile', async () => {
+    const t = setup()
+    await t.runsOut()
+    t.screen()
+    t.signsIn(ANA)
+    await settle()
+    // The page is still here until Estiva ID answers.
+    t.signsIn(BEN)
+    t.tab.show()
+    await settle()
+    await assert.rejects(t.returnsAs(BEN), SignedInAsSomeoneElse)
+    assert.equal(t.client.hasSession(), false)
+    assert.equal(t.left.length, 1)
+  })
+
+  it('stays when a second tab of the same app lets somebody else in', async () => {
+    const t = setup()
+    await t.runsOut()
+    t.screen()
+    await settle()
+    t.local.setItem('ship.estiva-id.token', JSON.stringify({ accessToken: 'at', pubkey: BEN, expiresAt: 4e12 }))
+    t.signsIn(BEN)
+    t.tab.show()
+    await settle()
+    assert.equal(t.left.length, 0)
+  })
+
+  it('waits for a click after a sign-out it knows only by the note', async () => {
+    const t = setup()
+    await t.runsOut()
+    t.screen()
+    t.tab.cookie('estiva_signed_out=1787142018999')
+    t.signsIn(ANA)
+    await settle()
+    assert.equal(t.left.length, 0)
+  })
+
+  it('keeps nothing of the person in the tab after a sign-out, though a return had failed', async () => {
+    const t = setup()
+    await t.runsOut()
+    t.screen()
+    t.signsIn(ANA)
+    await settle()
+    t.client.beginSignOut()
+    assert.equal([...t.local.map.values(), ...t.perTab.map.values()].some((kept) => kept.includes(ANA)), false)
+  })
+
   it('waits for a click after a sign-out, whoever signs in next', async () => {
     const t = setup()
     await t.client.beginSignIn('/')
@@ -215,6 +263,11 @@ describe('back in the app by itself after a tap in another app (PEEKS-32)', () =
     await assert.rejects(t.returnsAs(BEN), (error) => error instanceof SignedInAsSomeoneElse && error.returnTo === '/issue/1#block-2')
     assert.equal(t.local.map.get('ship.estiva-id.token'), before)
     assert.equal(t.client.hasSession(), false)
+    // Nor again and again: this return failed, though the signer still says Ana.
+    t.later(60 * 60_000)
+    t.screen()
+    await settle()
+    assert.equal(t.left.length, 1)
   })
 
   it('does not go again after a return that failed, until a new sign-in; a click still works', async () => {
@@ -224,9 +277,9 @@ describe('back in the app by itself after a tap in another app (PEEKS-32)', () =
     t.signsIn(ANA)
     await settle()
     assert.equal(t.left.length, 1)
-    // Estiva ID answered `login_required`: the page is back on its sign-in screen, and the signer still says Ana.
+    // Estiva ID answered `login_required`: a new page on the sign-in screen, and the signer still says Ana.
     t.later(60 * 60_000)
-    t.tab.show()
+    t.screen()
     await settle()
     assert.equal(t.left.length, 1)
     t.signsIn(ANA)

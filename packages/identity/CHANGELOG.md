@@ -3,9 +3,9 @@
 ## 0.15.0 — 2026-12-23
 
 - An app on its sign-in screen goes back by itself once the person it was open for is signed in again on this browser, after one tap in any app (PEEKS-32; SPEC §4.4). Pass `client.comeBack(() => returnTo)` to `deviceKeys().checkWhileSignedOut(back)` on that screen, except for a reason a sign-in cannot clear (`isRecoverable`). It asks the signer who is signed in when the screen appears, when the tab is looked at again, and when the signer says unasked that somebody signed in (`{ result: "signed_in" }` with no id, SPEC §4.3). It leaves with `prompt=none`, for that person only, and not again after a return that failed until there is a new sign-in or a click. Without the argument nothing changes.
-- `createEstivaId`: whom the app was open for is kept under `<keyPrefix>.openFor` once the sign-in ends (`clearSession`, a refused renewal). `beginSignOut` removes it; an app that clears its storage for a sign-out elsewhere must remove it too, so that the app then waits for a click.
+- `createEstivaId`: whom the app was open for is kept under `<keyPrefix>.openFor` once the sign-in ends (`clearSession`, a refused renewal). `beginSignOut` removes it, and `<keyPrefix>.returnAs` in the per-tab store. An app that clears its storage for a sign-out elsewhere must remove both too, so that nothing of the person stays and the app then waits for a click.
 - `completeSignIn` throws `SignedInAsSomeoneElse`, and keeps nothing, when an automatic return finds another person signed in. It carries `returnTo`: show the ordinary sign-in screen there, not a failure.
-- `deviceSigner`: `connect()` and `onSignedIn`. `watchForReturn` is the watch by itself.
+- `deviceSigner`: `connect()` and `onSignedIn`.
 
 ## 0.14.1 — 2026-12-23
 

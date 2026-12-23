@@ -78,6 +78,8 @@ export function watchForReturn({ back, openSigner, shown = pageShown, onWake = p
     if (!back.allowed()) return
     try {
       await back.enter()
+      // Leaving: this page lives until the trip is over, and nothing it hears meanwhile is for it any more.
+      stop()
     } catch {
       // The tab did not leave: the screen stays, with its button.
     }
@@ -92,9 +94,11 @@ export function watchForReturn({ back, openSigner, shown = pageShown, onWake = p
   const stopWaking = onWake(() => {
     if (shown()) void ask()
   })
-  return () => {
+  function stop(): void {
+    if (stopped) return
     stopped = true
     stopWaking()
     signer.close()
   }
+  return stop
 }
