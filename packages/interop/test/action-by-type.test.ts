@@ -143,6 +143,12 @@ describe('what a type’s own app offers on its files', () => {
       manifest: crmContent([STAGE]) as never, kind: 30852, address: addressOf(FILE), objectAuthor: AUTHOR, folder: TEAM, actionId: 'set-stage', value: 'won', pubkey: PERSON, createdAtMs: 1,
     })
     assert.equal(typeof built, 'string')
+    // A new file too: nothing says the one under it is a customer.
+    const task = { ...change('add-task', 'New task', 'acme.customer', '', undefined), emits: { kind: 30851, setTag: 'a', toAddressOf: 'self' }, input: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } }
+    const made = buildActionEvent({
+      manifest: crmContent([task]) as never, kind: 30852, address: addressOf(DEAL), objectAuthor: AUTHOR, folder: TEAM, actionId: 'add-task', value: { title: 'Call them' }, newId: NEW, pubkey: PERSON, createdAtMs: 1,
+    })
+    assert.match(String(made), /type is not known/)
   })
 
   it('another app may offer a new file on a customer, by the type’s name, and never a change to it', async () => {
