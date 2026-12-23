@@ -1,6 +1,6 @@
 {
   "name": "@estiva-app/platform",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Browser lifecycle two Estiva apps share: the one live relay socket a tab should hold, its credential read per connect, the network coming back, when a tab re-reads, the copy on the device a reload draws from, and the error reporter.",
   "license": "Apache-2.0",
   "type": "module",
@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./saved-screen": {
+      "types": "./dist/saved-screen/index.d.ts",
+      "default": "./dist/saved-screen/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -42,7 +46,7 @@
   ],
   "scripts": {
     "prebuild": "npm run build --workspace @estiva-app/protocol",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.page.json",
     "test": "npm run build && node --test test/*.test.ts",
     "typecheck": "npm run build && tsc -p tsconfig.test.json",
     "prepublishOnly": "npm run build"
@@ -52,6 +56,7 @@
   },
   "devDependencies": {
     "@estiva-app/protocol": ">=0.70.0",
+    "jsdom": "^29.1.1",
     "typescript": "~5.9.3"
   }
 }

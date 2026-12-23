@@ -218,6 +218,27 @@ await copy.clear() // at sign-out
 `createCopyReads` brings a reopen's reads up to date from it (set as the
 relay's `catchUp`), and `copyFirst` asks one read of the copy once a page load.
 
+### A screen as it was last seen
+
+The copy still waits for the app's code. `@estiva-app/platform/saved-screen` shows the screen before that: the markup
+the app last drew for the address, kept beside the copy for the same person, shown by a script in `index.html`, and
+replaced in place once the live screen has drawn.
+
+```ts
+import { createSavedScreen } from '@estiva-app/platform/saved-screen'
+
+// `data-loaded`: the app's own mark on a page that is read and drawn, never on "This didn't load" or a sign-in page.
+export const savedScreen = createSavedScreen({ app: 'my-app', isScreen: () => document.querySelector('[data-loaded]') !== null })
+savedScreen.watch() // first thing the app does
+savedScreen.keep() // once somebody is signed in
+savedScreen.clear() // in createDeviceCopy's `forget`, and at sign-out
+savedScreen.reveal() // before drawing a sign-in page
+savedScreen.drop() // the page at this address is deleted, or no longer theirs to see
+```
+
+The build writes `savedScreenScript('my-app')` into `index.html` right after `<div id="root">`. The app's keys must be
+`my-app-device-copy-owner`, `my-app.estiva-id.token` and `my-app.estiva-id.cleared-for`: the script reads them.
+
 ### Loading what is opened next, without slowing a click
 
 `createPacer` holds a tab's socket reads to the relay's meter (buzz: 50 REQs
