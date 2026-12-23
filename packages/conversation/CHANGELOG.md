@@ -6,6 +6,14 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.66.0 — 2026-12-23
+
+**SPEC: none of §6 or §9 (LEAFO-12).** `forgetAllDrafts(storage)` forgets every
+draft this browser keeps. A sign-out calls it, in the app it was pressed in and
+on every other app's signed-out page. `draftsBelongTo(storage, pubkey)`, called
+once somebody is signed in, forgets the drafts of anybody else. How an event is read or written is
+unchanged.
+
 ## 0.65.0 — 2026-12-16
 
 **SPEC: §6.1 *An app claims a named type by its name* (estiva-docs#630).** A

@@ -12,7 +12,7 @@
  * apps: it imports no app's data layer, opens no socket, and takes every
  * environment touch — the relay read, the clock, storage — as a parameter.
  */
-export const CONVERSATION_VERSION = '0.65.0'
+export const CONVERSATION_VERSION = '0.66.0'
 
 export {
   KIND_MESSAGE,
@@ -334,6 +334,9 @@ export {
 export {
   createDraftStore,
   draftKeys,
+  draftsBelongTo,
+  forgetAllDrafts,
+  type DraftSweepStorage,
   NO_DRAFTS,
   DRAFT_MAX_AGE_MS,
   DRAFT_MAX_CHARS,
