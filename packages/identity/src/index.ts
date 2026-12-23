@@ -140,3 +140,4 @@ export {
   SIGNED_OUT_PAGE_MARKER,
   runSignedOutPage,
 } from './signed-out-page.js'
+export { SIGN_OUT_NOTE, leaveSignOutNote, signOutNote, signOutNoteCookie } from './sign-out-note.js'

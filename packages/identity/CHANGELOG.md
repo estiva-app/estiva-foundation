@@ -3,6 +3,7 @@
 ## 0.14.0 — 2026-12-23
 
 - `runSignedOutPage`: an app's own signed-out page, which the identity service sends the tab through at a sign-out, so a sign-out anywhere clears what this app keeps in the browser, open or closed (LEAFO-12; SPEC §4.4). It clears only when the identity service sent the tab, holds the tab for at most half a second (`SIGNED_OUT_PAGE_LIMIT_MS`), and always sends it back to `/logout/next`. The page carries `<meta name="signed-out-page" content="1">` (`SIGNED_OUT_PAGE_MARKER`), which the identity service reads before it sends the tab there.
+- `leaveSignOutNote`, `signOutNote`: a cookie on the domain the identity service shares with its apps, so an app a sign-out could not reach (it did not answer, or there was no network) learns of it as it opens and clears before it draws.
 
 ## 0.13.1 — 2026-12-18
 
