@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveForeignRoots } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const TEAM = '4fea760b-5ad6-4c6a-b6d3-c105181d9a30'
 const AGENT = 'a'.repeat(64)
@@ -74,7 +75,8 @@ function teamList(...addresses: string[]): SignedEvent {
 }
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false

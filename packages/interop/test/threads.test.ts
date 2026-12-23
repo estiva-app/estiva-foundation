@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { buildActionEvent, conversationsOf, threadsOf, type QueryFn } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const SHIP = 'b38fd2687b17bbde2e8079577cba601936acfe1b731d2d2ba7cdef29a063db46'
 const CATH = 'a8a7d739dda599143ec2e88a1c3b2d69808cd2a50001179c786f51d00dc3c697'
@@ -89,7 +90,8 @@ const markedNested = event({
 })
 
 let calls: Record<string, unknown>[][] = []
-function relayOver(world: SignedEvent[]): QueryFn {
+function relayOver(given: SignedEvent[]): QueryFn {
+  const world = withAppList(given)
   const read = withListRead(matchingIn(world), world)
   return async (filters) => {
     calls.push(filters)

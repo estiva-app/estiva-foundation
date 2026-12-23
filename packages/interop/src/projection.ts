@@ -2094,7 +2094,7 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
       namedType: type,
     }
   }
-  const [claims, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)])
+  const [{ manifests: claims, listed }, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)])
   const recommendedAddress = recommended[0]?.tags.find((t) => t[0] === 'a')?.[1]
   const recommendedClaim = recommendedAddress && claims.find((e) => `${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}` === recommendedAddress)
   if (recommendedClaim) {
@@ -2105,6 +2105,7 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
     const resolved = narrowed(candidate, false)
     if (resolved) return resolved
   }
+  if (!listed) throw new Unremembered(null)
   return null
 }
 
@@ -2191,12 +2192,59 @@ const RECOMMENDATION_SWEEP_LIMIT = 100
  */
 interface HandlerSweep {
   readonly sweep: true
+  /** A sweep of manifests holds only those that count ({@link fromAddedApps}). */
   readonly events: readonly SignedEvent[]
   readonly complete: boolean
+  /** For manifests, whether the answer held the workspace's list ({@link CountedManifests.listed}). */
+  readonly listed: boolean
+}
+
+/**
+ * The workspace's list (`kind:13534`), as a filter to send beside one that asks for manifests: {@link fromAddedApps}
+ * reads both out of the one answer.
+ */
+export const ADDED_APPS_FILTER = { kinds: [13534], limit: 1 }
+
+/**
+ * The manifests that count (SPEC §2.1, "Which manifests count"): of the `kind:31990`s in `events`, those signed by a key
+ * the workspace's list, in the same `events`, holds as `app`. A relay checks a signer only when the manifest is
+ * published and keeps a removed app's, so a stored manifest is no proof that its signer is an app.
+ *
+ * `null` when `events` holds no list: none counts, and it is not known that none should, so an answer like that is not
+ * one to remember. Only the relay can publish the list, which is why its signer is not compared here.
+ */
+// why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-counts-only-once-the-workspace-adds-it.md
+export function fromAddedApps<E extends { kind: number; pubkey: string; created_at: number; tags: string[][] }>(events: readonly E[]): E[] | null {
+  const list = events.filter((e) => e.kind === ADDED_APPS_FILTER.kinds[0]).sort((a, b) => b.created_at - a.created_at)[0]
+  if (!list) return null
+  const apps = new Set(list.tags.filter((t) => t[0] === 'member' && t[2] === 'app').map((t) => t[1]))
+  return events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey))
+}
+
+/** What {@link askManifests} heard. */
+interface CountedManifests {
+  /** The manifests that count, none when the answer held no list. */
+  readonly manifests: SignedEvent[]
+  /** Whether the answer held the workspace's list: without it, "no app" is not an answer to remember. */
+  readonly listed: boolean
+  /** Everything answered, for a caller that asked for more than manifests or counts what came back. */
+  readonly answered: readonly SignedEvent[]
+}
+
+/** Every question this file asks for a `kind:31990` goes through here, the list asked in the same request. */
+async function askManifests(filters: Record<string, unknown>[], query: QueryFn): Promise<CountedManifests> {
+  const answered = await query([...filters, ADDED_APPS_FILTER])
+  const counted = fromAddedApps(answered)
+  return { manifests: counted ?? [], listed: counted !== null, answered }
+}
+
+/** Thrown inside {@link throughCache} by a reader whose answer is good for this once and not to be remembered. */
+class Unremembered<T> {
+  constructor(readonly value: T) {}
 }
 
 /** A sweep that answered nothing: not remembered, so the next resolve asks again. */
-const EMPTY_SWEEP = Symbol('empty sweep')
+const EMPTY_SWEEP: HandlerSweep = { sweep: true, events: [], complete: false, listed: false }
 
 /**
  * ## Every manifest, asked once (THE-4)
@@ -2218,24 +2266,26 @@ const EMPTY_SWEEP = Symbol('empty sweep')
  * Without a cache every reader asks, as before.
  */
 async function handlerSweepOf(kind: number, limit: number, query: QueryFn, cache?: ProjectionCache): Promise<HandlerSweep> {
-  const read = async (): Promise<HandlerSweep> => {
-    const events = await query([{ kinds: [kind], limit }])
-    if (events.length === 0) throw EMPTY_SWEEP
-    return { sweep: true, events, complete: events.length < limit }
-  }
-  try {
-    return await throughCache(cache, `sweep:${kind}`, read)
-  } catch (error) {
-    if (error === EMPTY_SWEEP) return { sweep: true, events: [], complete: false }
-    throw error
-  }
+  return throughCache(cache, `sweep:${kind}`, async (): Promise<HandlerSweep> => {
+    if (kind !== KIND_HANDLER_INFORMATION) {
+      const events = await query([{ kinds: [kind], limit }])
+      if (events.length === 0) throw new Unremembered(EMPTY_SWEEP)
+      return { sweep: true, events, complete: events.length < limit, listed: true }
+    }
+    const { manifests, listed, answered } = await askManifests([{ kinds: [kind], limit }], query)
+    // Complete is about what the relay holds, so it is counted before the ones that do not count are left out.
+    const held = answered.filter((e) => e.kind === kind).length
+    if (held === 0 || !listed) throw new Unremembered({ ...EMPTY_SWEEP, listed })
+    return { sweep: true, events: manifests, complete: held < limit, listed }
+  })
 }
 
 /**
- * Every app's published manifest (`kind:31990`), read once per `cache` and
- * shared with every resolve that uses the same cache: the sweep a resolve, a
- * Folder read and a link reader all ask. Newest first, as the relay answers.
- * Without a cache, one question each call.
+ * The manifest (`kind:31990`) of every app the workspace added, read once per
+ * `cache` and shared with every resolve that uses the same cache: the sweep a
+ * resolve, a Folder read and a link reader all ask. Newest first, as the relay
+ * answers. Without a cache, one question each call. Empty when the answer held
+ * no list of the workspace's apps ({@link fromAddedApps}).
  */
 export async function readAllManifests(query: QueryFn, cache?: ProjectionCache): Promise<readonly SignedEvent[]> {
   return (await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)).events
@@ -2244,27 +2294,30 @@ export async function readAllManifests(query: QueryFn, cache?: ProjectionCache):
 const newestFirst = (a: SignedEvent, b: SignedEvent) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /**
- * The manifests claiming `kind`, newest first, at most 20 — what the `#k`
- * question answers — from the cached sweep when it holds every manifest.
+ * The manifests claiming `kind` that count, newest first, at most 20 — what
+ * the `#k` question answers — from the cached sweep when it holds every
+ * manifest.
  */
-async function claimsFor(kind: string, query: QueryFn, cache?: ProjectionCache): Promise<SignedEvent[]> {
+async function claimsFor(kind: string, query: QueryFn, cache?: ProjectionCache): Promise<Pick<CountedManifests, 'manifests' | 'listed'>> {
+  const ask = () => askManifests([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }], query)
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     if (all.complete) {
       const claims = all.events.filter((e) => e.tags.some((t) => t[0] === 'k' && t[1] === kind)).sort(newestFirst).slice(0, 20)
-      if (claims.length > 0) return claims
+      if (claims.length > 0) return { manifests: claims, listed: true }
       // No manifest in the sweep claims the kind: an app published since the sweep was read (the cache keeps it an
       // hour in Peek) is found by asking for the kind, as before the sweep, rather than an hour later. Once per kind,
       // not per author whose file is of it.
-      const asked = await throughCache(cache, `claims:${kind}`, async (): Promise<HandlerSweep> => ({
-        sweep: true,
-        events: await query([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }]),
-        complete: true,
-      }))
-      return [...(asked as HandlerSweep).events]
+      const asked = (await throughCache(cache, `claims:${kind}`, async (): Promise<HandlerSweep> => {
+        const { manifests, listed } = await ask()
+        const answer: HandlerSweep = { sweep: true, events: manifests, complete: true, listed }
+        if (!listed) throw new Unremembered(answer)
+        return answer
+      })) as HandlerSweep
+      return { manifests: [...asked.events], listed: asked.listed }
     }
   }
-  return query([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }])
+  return ask()
 }
 
 /** The author's newest recommendation for `kind`, as its own question answers, from the cached sweep when complete. */
@@ -2311,7 +2364,7 @@ async function resolveAspectApp(
   entity: 'naddr' | 'nevent' = 'naddr',
 ): Promise<ResolvedManifest | null> {
   return throughCache(cache, `aspect:${aspect}:${entity}`, async () => {
-    const handlers = await readAllManifests(query, cache)
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
       const manifest = parseManifest(candidate)
       if (manifest?.aspect !== aspect) continue
@@ -2327,6 +2380,7 @@ async function resolveAspectApp(
         webTemplate: template,
       }
     }
+    if (!listed) throw new Unremembered(null)
     return null
   })
 }
@@ -2337,6 +2391,20 @@ async function resolveAspectApp(
  * look up, read, remember.
  */
 async function throughCache<T extends CachedManifests>(
+  cache: ProjectionCache | undefined,
+  key: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await rememberedOr(cache, key, read)
+  } catch (error) {
+    // The answer, for everyone who shared the read; no cache keeps a failure, so the next asker asks.
+    if (error instanceof Unremembered) return error.value as T
+    throw error
+  }
+}
+
+async function rememberedOr<T extends CachedManifests>(
   cache: ProjectionCache | undefined,
   key: string,
   read: () => Promise<T>,
@@ -2565,14 +2633,15 @@ async function resolveManifestUncached(
   void claim.catch(() => {})
   const recommended = await recommendationFor(pointer, query, cache)
   const manifestAddr = recommended[0]?.tags.find((t) => t[0] === 'a')?.[1]
-  if (manifestAddr) {
-    const [kind, pubkey, ...rest] = manifestAddr.split(':')
-    const claimedCopy = (await claim.catch(() => []))
-      .filter((event) => addressOf(event) === `${Number(kind)}:${pubkey}:${rest.join(':')}`)
+  // A recommendation names a manifest and nothing else: an address of another kind is any member's event to write.
+  if (manifestAddr?.startsWith(`${KIND_HANDLER_INFORMATION}:`)) {
+    const [, pubkey, ...rest] = manifestAddr.split(':')
+    const claimedCopy = (await claim.then((c) => c.manifests, () => []))
+      .filter((event) => addressOf(event) === manifestAddr)
       .sort((a, b) => b.created_at - a.created_at)
     const found = claimedCopy.length
       ? claimedCopy
-      : await query([{ kinds: [Number(kind)], authors: [pubkey], '#d': [rest.join(':')], limit: 1 }])
+      : (await askManifests([{ kinds: [KIND_HANDLER_INFORMATION], authors: [pubkey], '#d': [rest.join(':')], limit: 1 }], query)).manifests
     const manifest = found[0] ? parse(found[0]) : null
     if (manifest) {
       return {
@@ -2584,7 +2653,7 @@ async function resolveManifestUncached(
     }
   }
 
-  const claimed = await claim
+  const { manifests: claimed, listed } = await claim
   // Newest wins among unrecommended candidates. Arbitrary, and honest about it:
   // there is no principled ranking without a recommendation, which is exactly
   // why the recommendation exists.
@@ -2600,6 +2669,7 @@ async function resolveManifestUncached(
       }
     }
   }
+  if (!listed) throw new Unremembered(null)
   return null
 }
 
@@ -2632,7 +2702,7 @@ async function resolveManifestUncached(
  */
 async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
   return throughCache(cache, `creators:${kind}`, async () => {
-    const handlers = await readAllManifests(query, cache)
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     const creators: ResolvedManifest[] = []
     const claimed = new Set<number>()
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
@@ -2657,6 +2727,7 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
         webTemplate: webTemplate(candidate, 'naddr'),
       })
     }
+    if (!listed) throw new Unremembered(creators)
     return creators
   })
 }
@@ -5312,7 +5383,14 @@ export async function seedManifests(pointers: Iterable<AddressPointer>, query: Q
     handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache),
     handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache),
   ])
-  const events = manifests.complete && recommended.complete ? [...manifests.events, ...recommended.events] : await query([...claims, ...recommendations])
+  let events: SignedEvent[]
+  if (manifests.complete && recommended.complete) events = [...manifests.events, ...recommended.events]
+  else {
+    const asked = await askManifests([...claims, ...recommendations], query)
+    // No list in the answer is nothing to remember: each resolve asks its own question.
+    if (!asked.listed) return
+    events = [...asked.manifests, ...asked.answered.filter((e) => e.kind === KIND_HANDLER_RECOMMENDATION)]
+  }
   const addressOf = (event: SignedEvent) => `${event.kind}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`
   for (const [key, pointer] of wanted) {
     const kind = String(pointer.kind)

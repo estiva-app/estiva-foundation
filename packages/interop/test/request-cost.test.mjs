@@ -16,6 +16,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObject, resolveManifest, createProjectionCache, MANIFEST_TTL_MS } from '../dist/index.js'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const KIND = 30850
@@ -34,7 +35,8 @@ const event = (partial) => ({
 })
 
 /** The fake relay, plus a count of how many times it was asked. */
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const answer = withListRead(matching(events), events)
   const query = async (filters) => {

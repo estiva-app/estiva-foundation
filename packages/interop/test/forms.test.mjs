@@ -13,6 +13,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as interop from '../dist/index.js'
 import { encodeNaddr } from '@estiva-app/protocol'
+import { withAppList } from './appList.ts'
 
 const { filesOf, historyOf, openFile, projectEvents, resolveManifest } = interop
 // Called through the module, so a build without it fails this file's other tests on their assertions.
@@ -165,7 +166,8 @@ describe('a converted file\'s history', () => {
 })
 
 /** A relay over `events`: plain reads by `kinds`, `#d`, `#O`, `#a`; a list read answers each matched file's forms' heads. */
-function relayOver(events) {
+function relayOver(given) {
+  const events = withAppList(given)
   const asked = []
   const matches = (f, e) =>
     (!f.kinds || f.kinds.includes(e.kind)) && Object.entries(f).every(([k, v]) => !k.startsWith('#') || e.tags.some((t) => t[0] === k.slice(1) && v.includes(t[1])))

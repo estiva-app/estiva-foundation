@@ -25,6 +25,7 @@ import {
 } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const TEAM = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const AUTHOR = 'a'.repeat(64)
@@ -69,7 +70,8 @@ function comment(body: string, author = OTHER) {
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
 
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false
@@ -168,8 +170,8 @@ describe('a bare file resolves with no manifest anywhere', () => {
     assert.equal(sent.length, 1)
     assert.deepEqual(
       sent[0].map((f) => f.kinds),
-      [[31990]],
-      'the only request is the sweep for every manifest — never a #k or a recommendation',
+      [[31990], [13534]],
+      'the only request is the sweep for every manifest, with the list of added apps — never a #k or a recommendation',
     )
     assert.ok(!sent[0].some((f) => '#k' in f || '#d' in f))
     assert.equal(resolved?.address, BARE_FILE_MANIFEST_ADDRESS)

@@ -9,6 +9,7 @@ import { test, describe, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { encodeNaddr, toRenderTree } from '@estiva-app/protocol'
 import { buildActionEvent, linkReader, readMentionedIn, writtenOpenerOf } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const SHIP = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -53,7 +54,8 @@ const event = (kind, pubkey, tags, content = '', created_at = 1000 + serial) => 
 })
 
 /** A relay in memory: kinds, ids, `#d`, `#a`, `#e`, limit. `reads` counts the queries. */
-function relayOf(events) {
+function relayOf(given) {
+  const events = withAppList(given)
   const relay = {
     reads: 0,
     query: async (filters) => {

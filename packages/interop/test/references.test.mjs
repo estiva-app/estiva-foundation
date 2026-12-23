@@ -11,6 +11,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileCandidates, resolveForeignObjects, searchFileReferences } from '../dist/index.js'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const PROJECT = 30850
@@ -31,7 +32,8 @@ const event = (partial) => ({
 })
 
 /** Honours kinds, tags and `limit`; `search` matches a word of `title` or `value`, as the relay ticket indexes. */
-function searchingRelay(events) {
+function searchingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const matches = (f, e) => {
     if (f.kinds && !f.kinds.includes(e.kind)) return false
