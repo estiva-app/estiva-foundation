@@ -1,5 +1,9 @@
 # @estiva-app/identity
 
+## 0.14.1 — 2026-12-23
+
+- `deviceSigner`, `deviceFirst` and `deviceKeys`: an encrypt or decrypt is one request to the signer, not two (PEEKS-22). Who is signed in is asked once per page and shared with signing, as SPEC §4.3 says; each encrypt and decrypt then names the app's own pubkey as the peer. An account switched in another tab is still signed out: the signer refuses a peer that is not its person (`peer_not_allowed`), and `encryptToSelf` and `decryptFromSelf` called with a pubkey report that as `DeviceSignerSignedOut`. Without a pubkey they ask who is signed in each time, as before.
+
 ## 0.14.0 — 2026-12-23
 
 - `runSignedOutPage`: an app's own signed-out page, which the identity service sends the tab through at a sign-out, so a sign-out anywhere clears what this app keeps in the browser, open or closed (LEAFO-12; SPEC §4.4). It clears only when the identity service sent the tab, holds the tab for at most half a second (`SIGNED_OUT_PAGE_LIMIT_MS`), and always sends it back to `/logout/next`. The page carries `<meta name="signed-out-page" content="1">` (`SIGNED_OUT_PAGE_MARKER`), which the identity service reads before it sends the tab there.
