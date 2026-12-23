@@ -22,6 +22,8 @@ const topic = (d: string, title: string, tier: number = FILE_TIER.search): Refer
 
 interface Read {
   rows: ReferenceCandidate[]
+  /** When its rows are built; at once if not said. */
+  built?: Promise<void>
 }
 
 /** An app's own holding of the topics: `answer` is what its next read gives, or the error it fails with. */
@@ -42,7 +44,10 @@ function heldTopics(answer: Read | Error) {
         if (app.answer instanceof Error) refused(app.answer)
         else app.land(app.answer)
       },
-      rows: async (read: Read) => read.rows,
+      rows: async (read: Read) => {
+        await read.built
+        return read.rows
+      },
       subscribe(listener: () => void) {
         listeners.add(listener)
         return () => void listeners.delete(listener)
@@ -148,6 +153,28 @@ describe('every topic you can open', () => {
     files.reset()
     await settle()
     assert.deepEqual(titles('bug'), [])
+  })
+
+  it('is never offered to the next person while the rows of their own topics are still being built', async () => {
+    const { app, files, titles, openOnce } = list({ rows: [topic('bugs', 'Bugs')] })
+    await openOnce()
+    assert.deepEqual(titles('bug'), ['Bugs'])
+    files.reset()
+    app.land({ rows: [topic('theirs', 'Bug bash')], built: new Promise(() => {}) })
+    files.subscribe(() => {})
+    await settle()
+    assert.deepEqual(titles('bug'), [])
+  })
+
+  it('comes from the newest read, also when an older one’s rows are built after it', async () => {
+    let buildOld = () => {}
+    const { app, files, titles } = list({ rows: [topic('old', 'Bugs of 2025')], built: new Promise((done) => (buildOld = done)) })
+    files.subscribe(() => {})
+    app.land({ rows: [topic('bugs', 'Bugs')] })
+    await settle()
+    buildOld()
+    await settle()
+    assert.deepEqual(titles('bug'), ['Bugs'])
   })
 })
 
