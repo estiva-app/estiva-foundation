@@ -12,7 +12,10 @@ about a conversation.
 parent, so `parentOf` skips it, as the relay does: a message whose parent is
 not an event id draws as its own message. Before, a parent named `constructor`
 or `toString`, which the relay stores on a `kind:9`, made `groupThreads` and
-`foldThreads` throw, and no conversation read with it was drawn.
+`foldThreads` throw, and no conversation read with it was drawn. `parentOf`
+also answers the id in lowercase: a reply naming its parent in capitals, which
+the relay accepts, made a second thread with the same id, and an app keying
+threads by id lost the replies of the first.
 
 ## 0.67.0 — 2026-12-23
 

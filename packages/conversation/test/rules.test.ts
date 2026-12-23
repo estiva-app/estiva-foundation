@@ -101,6 +101,20 @@ describe('threading', () => {
     }
   }
 
+  // The relay takes the id in either case; a second thread with the same id would hide the first one's replies.
+  for (const [what, kind, own] of [['message', 9, []], ['comment', 1111, [['A', ISSUE]]]] as const) {
+    it(`a reply naming its ${what} in capitals joins that ${what}'s thread, beside the other replies`, () => {
+      const id = 'ab'.repeat(32)
+      const root = event({ id, kind, tags: [...own.map((t) => [...t]), ...(kind === 1111 ? [['a', ISSUE]] : []), ['h', FOLDER]], content: 'good' })
+      const answer = (parent: string, content: string) =>
+        event({ kind, tags: [...own.map((t) => [...t]), ['e', parent, '', 'reply'], ['h', FOLDER]], content })
+      const read = [root, answer(id, 'good reply'), answer(id.toUpperCase(), 'capitals')]
+      const drawn = foldThreads(read).map((t) => [t.id, t.state, t.replies.map((r) => r.body)])
+      assert.deepEqual(drawn, [[id, 'present', ['good reply', 'capitals']]])
+      assert.deepEqual(groupThreads(read).missingRoots, [])
+    })
+  }
+
   it('a message naming both an odd parent and a real one answers the real one', () => {
     const root = event({ kind: 9, tags: [['h', FOLDER]] })
     const reply = event({ kind: 9, tags: [['h', FOLDER], ['e', 'constructor', '', 'root'], ['e', root.id, '', 'reply']] })
