@@ -179,7 +179,7 @@ export function forgetAllDrafts(storage: DraftSweepStorage | null | undefined): 
   try {
     const all = Array.from({ length: storage.length }, (_, i) => storage.key(i))
     for (const key of all) if (key?.startsWith(PREFIX)) storage.removeItem(key)
-    storage.removeItem(PERSON_KEY)
+    storage.setItem(PERSON_KEY, NOBODY)
   } catch {
     // Storage refused: there is nothing here a person could read either.
   }
@@ -191,17 +191,23 @@ export type DraftSweepStorage = DraftStorage & { readonly length: number; key(in
 /** Whose drafts this browser keeps. */
 const PERSON_KEY = 'estiva.draft-person.v1'
 
+/** Signed out: a draft an open tab still writes after that belongs to nobody, and goes when somebody signs in. */
+const NOBODY = 'signed-out'
+
 /**
  * Somebody is signed in to this app: the drafts here are theirs from now on, and anybody else's go first. An app calls
  * it before it draws. It covers a sign-out this app was not told of (it was down, or the browser was offline), while a
  * sign-in that only ran out leaves the person's own words where they were. Never throws.
+ *
+ * Drafts typed before this was recorded name nobody. They stay only when `copyOwner`, the device copy's owner mark as it
+ * was before this sign-in opened the copy, names the same person.
  */
-export function draftsBelongTo(storage: DraftSweepStorage | null | undefined, pubkey: string): void {
+export function draftsBelongTo(storage: DraftSweepStorage | null | undefined, pubkey: string, copyOwner?: string | null): void {
   if (!storage) return
   try {
     const last = storage.getItem(PERSON_KEY)
     if (last === pubkey) return
-    if (last !== null) forgetAllDrafts(storage)
+    if (last !== null || !copyOwner?.endsWith(pubkey)) forgetAllDrafts(storage)
     storage.setItem(PERSON_KEY, pubkey)
   } catch {
     // Storage refused: no draft can be read either.

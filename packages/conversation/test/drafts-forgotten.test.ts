@@ -44,13 +44,30 @@ describe('a sign-out and the words typed and never sent', () => {
     assert.equal(drafts.read(place), undefined, 'somebody else')
   })
 
-  it('keeps the drafts of whoever is signed in when the app first asks whose they are', () => {
+  it('gives nobody the words an open tab writes back after a sign-out', () => {
     const storage = browser()
     const drafts = createDraftStore(storage)
-    drafts.write(draftKeys.container('topic-1'), 'typed before this version')
+    const place = draftKeys.container('topic-1')
     draftsBelongTo(storage, 'a'.repeat(64))
-    assert.equal(drafts.read(draftKeys.container('topic-1')), 'typed before this version')
+    forgetAllDrafts(storage)
+    drafts.write(place, 'a refused send, written back')
+
+    draftsBelongTo(storage, 'b'.repeat(64))
+    assert.equal(drafts.read(place), undefined)
   })
+
+  for (const [whose, copyOwner, kept] of [
+    ['the person whose copy is here', `wss://relay|${'a'.repeat(64)}`, 'typed before this version'],
+    ['nobody else', `wss://relay|${'b'.repeat(64)}`, undefined],
+    ['nobody after a sign-out', 'signed-out', undefined],
+  ] as const)
+    it(`gives drafts that name nobody to ${whose}`, () => {
+      const storage = browser()
+      const drafts = createDraftStore(storage)
+      drafts.write(draftKeys.container('topic-1'), 'typed before this version')
+      draftsBelongTo(storage, 'a'.repeat(64), copyOwner)
+      assert.equal(drafts.read(draftKeys.container('topic-1')), kept)
+    })
 
   it('lets the person out when the browser refuses storage', () => {
     const refused = { ...browser(), length: 1, key: () => { throw new Error('denied') } }
