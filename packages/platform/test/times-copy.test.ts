@@ -155,6 +155,31 @@ describe('the rows kept, for a screen drawn before the relay answers (LEAFO-5)',
     assert.equal(copy.held(RELAY, ME, [UNDER]), null)
   })
 
+  it('answers a list whose files changed since, each file from the newest question that named it', async () => {
+    const issue = file(30851, 'i1', T0 - 500)
+    file(30851, 'i2', T0 - 400)
+    file(30851, 'i3', T0 - 300)
+    const named = (...ds: string[]) => ({ fields: 'times', kinds: [30851], '#d': ds })
+    await copy.read(RELAY, ME, [named('i1', 'i2')], reads())
+    clock = T0 + 200
+    change(address(issue), ['title'], T0 + 100)
+    await copy.read(RELAY, ME, [named('i1', 'i3', 'gone')], reads())
+    reload()
+    assert.deepEqual(shape(copy.held(RELAY, ME, [named('i1', 'i2', 'i3', 'gone')]) ?? []), shape(relayTimes([named('i1', 'i2', 'i3')])))
+    assert.equal(copy.held(RELAY, ME, [named('i1', 'i4')]), null)
+    assert.equal(copy.held(RELAY, ME, [{ ...named('i1', 'i2', 'i3'), '#h': [TEAM] }]), null)
+  })
+
+  it('answers the files under a changed list of files, from the questions that asked about each', async () => {
+    const other = PROJECT.replace(/[^:]+$/, 'other')
+    file(30851, 'i1', T0 - 500)
+    file(30851, 'i2', T0 - 400, other)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    await copy.read(RELAY, ME, [{ ...UNDER, '#a': [other] }], reads())
+    const both = { ...UNDER, '#a': [PROJECT, other], limit: 2000 }
+    assert.deepEqual(shape(copy.held(RELAY, ME, [both]) ?? []), shape(relayTimes([both])))
+  })
+
   it('gives a file that two questions name once', async () => {
     file(30851, 'i1', T0 - 500)
     const byName = { fields: 'times', kinds: [30851], '#d': ['i1'] }
