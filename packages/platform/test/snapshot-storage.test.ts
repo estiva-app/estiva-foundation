@@ -490,6 +490,22 @@ describe('the copy kept in blocks (0.19)', () => {
     assert.deepEqual(await had(plans), { had: 'all', letGo: true })
   })
 
+  it('a list whose events were all trimmed long ago is still not one the copy had', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, maxEvents: 10, noteHeldAtOpen: true })
+    const plans = { kinds: [30850], fields: 'newest' }
+    const first = open()
+    await first.ready
+    first.absorb([plans], [PLAN, RENAMED])
+    first.absorb([{ kinds: [9] }], Array.from({ length: 5_500 }, (_, i) => event(9, [['h', String(i)]])))
+    await first.flush()
+    first.absorb([{ kinds: [1] }], Array.from({ length: 5_500 }, (_, i) => event(1, [['h', String(i)]])))
+    await first.flush()
+    const again = open()
+    await again.ready
+    again.noteAsked([plans])
+    assert.deepEqual(again.heldAtOpen(), { had: 'none', letGo: true })
+  })
+
   it('a copy from before it said so has let data go when it is full, and files do not count as lists', async () => {
     const letGo = async (keys: number, maxLists: number) => {
       const lists = Object.fromEntries(Array.from({ length: keys }, (_, i) => [snapshotListKey({ kinds: [30850], authors: [ME], '#d': [`f${i}`], fields: 'newest' })!, []]))

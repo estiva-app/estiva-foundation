@@ -92,7 +92,10 @@ export interface SnapshotRecord {
   lists?: Record<string, string[]>
   /** Whether it has let data go to make room since it was started empty; absent in a copy written before 0.33. */
   letGo?: boolean
-  /** The ids of events it let go so, the newest {@link MAX_LOST}, in an app that says what it had (`noteHeldAtOpen`). */
+  /**
+   * The ids of events it let go so, the newest {@link MAX_LOST}, in an app that says what it had (`noteHeldAtOpen`).
+   * Past those, an answer that lost only some of its events is taken for whole; one that lost them all never is.
+   */
   lost?: string[]
 }
 
@@ -114,8 +117,12 @@ export interface SnapshotChange {
 
 const MAX_LOST = 5_000
 /** Both tabs' lost ids, not one's over the other's. */
-const lostSoFar = (stored: string[] | undefined, since: string[] | undefined) =>
-  since?.length ? [...new Set([...(stored ?? []), ...since])].slice(-MAX_LOST) : stored
+const lostSoFar = (stored: string[] | undefined, since: string[] | undefined) => {
+  if (!since?.length) return stored
+  // Lost again is lost now, not when it first was.
+  const again = new Set(since)
+  return [...(stored ?? []).filter((id) => !again.has(id)), ...again].slice(-MAX_LOST)
+}
 
 /** How much of what a page asked for its copy had when the page was opened. */
 export type CopyHad = 'all' | 'some' | 'none'
@@ -1198,8 +1205,12 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
 
   /** Whether an answer still has every event it had: one trimmed since is missing, one replaced or deleted is not. */
   const complete = (ids: Set<string>) => {
-    for (const id of ids) if (lost.has(id) && !events.has(id)) return false
-    return true
+    let held = 0
+    for (const id of ids) {
+      if (events.has(id)) held += 1
+      else if (lost.has(id)) return false
+    }
+    return held > 0 || ids.size === 0
   }
 
   /** Whether the copy had this question, or each file it names, noted the first time it is asked. */
