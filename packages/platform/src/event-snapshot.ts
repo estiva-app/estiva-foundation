@@ -149,7 +149,15 @@ export interface EventSnapshotOptions {
   timers?: SnapshotTimers
 }
 
-/** When an answer was asked and when it arrived, by `Date.now()`: the relay gave it somewhere between the two. */
+/**
+ * The time answers are ordered by: when each was asked and arrived, within one page load. Not `Date.now()`, which moves
+ * back when the device's clock is set, and every newer answer would then look older.
+ */
+export function askClock(): number {
+  return (globalThis as unknown as { performance: { now(): number } }).performance.now()
+}
+
+/** When an answer was asked and when it arrived, by {@link askClock}: the relay gave it somewhere between the two. */
 export interface HeardAt {
   asked: number
   arrived: number
@@ -184,7 +192,7 @@ export interface EventSnapshot {
    * The copy then holds, for `reconciled`, what asking it again would return.
    * `compared` are the held events the relay was shown: a list is settled from
    * them, since what the copy holds may have changed while the relay compared.
-   * `askedAt` is when the comparison was asked (`Date.now()`).
+   * `askedAt` is when the comparison was asked ({@link askClock}).
    */
   caughtUp(
     asked: SnapshotFilter,
@@ -366,9 +374,6 @@ const namesOf = (event: SignedEvent) => event.tags.flatMap((tag) => (tag[0] === 
 /** The addresses a change names. */
 const addressesIn = (event: SignedEvent) => event.tags.flatMap((tag) => (tag[0] === 'a' && tag[1] !== undefined ? [tag[1]] : []))
 
-/** The `d` in an address (`kind:pubkey:d`, where `d` may itself hold a colon). */
-const nameInAddress = (address: string) => address.split(':').slice(2).join(':')
-
 /** An answer's events by the `d`s they carry and by the addresses they name, to split it file by file in one pass. */
 interface AnswerIndex {
   byName: Map<string, SignedEvent[]>
@@ -455,7 +460,7 @@ function replaceableKey(event: SignedEvent): string | null {
 }
 
 const heardNow = (): HeardAt => {
-  const at = Date.now()
+  const at = askClock()
   return { asked: at, arrived: at }
 }
 
@@ -502,7 +507,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   const unlisted = new Map<string, Set<string>>()
   /**
    * When the answer each file or list is remembered by was asked and arrived, for this page load's answers, by the
-   * same keys. Answers reach the copy when the tab is idle and in any order, and lists share their files ({@link standing}).
+   * same keys. Answers reach the copy when the tab is idle and in any order, and lists share their files ({@link settled}).
    */
   const said = new Map<string, HeardAt & { unsure?: boolean }>()
   let listsDirty = false
@@ -737,36 +742,45 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   }
 
   /**
-   * What an answer does to what is remembered of a file or a list, `before`. Newer, it replaces it; asked and given
-   * before that was even asked, it is `older` and changes nothing. When the two overlapped, nobody knows which the relay
-   * gave last: if they agree there is nothing to settle, and if they do not it is `unsure` and forgotten, so it is asked
-   * again. Taking either could draw a file deleted, or out of this person's reach, between the two (review-security).
+   * What is remembered of a file or a list once this answer is heard, `before` being what is now: `undefined` for not
+   * known, so it is asked again. A newer answer replaces it. One given before that was even asked changes nothing. When
+   * the two overlapped, nobody knows which the relay gave last. If both list the same files, both answers' changes are
+   * kept: a reader takes each field's newest, and the next comparison drops the rest. If they do not, it is not known:
+   * taking either could draw a file deleted, or out of this person's reach, between the two (review-security).
    */
-  function standing(key: string, before: Set<string> | undefined, ids: Set<string>, heard: HeardAt): 'newer' | 'older' | 'unsure' {
+  function settled(key: string, before: Set<string> | undefined, ids: Set<string>, heard: HeardAt): Set<string> | undefined {
     const last = said.get(key)
     if (!last || heard.asked >= last.arrived) {
       said.set(key, { asked: heard.asked, arrived: heard.arrived })
-      return 'newer'
+      return ids
     }
-    if (heard.arrived <= last.asked) return 'older'
-    const unsure = last.unsure === true || !before || !sameIds(before, ids)
-    said.set(key, { asked: Math.max(last.asked, heard.asked), arrived: Math.max(last.arrived, heard.arrived), unsure })
-    return unsure ? 'unsure' : 'newer'
+    if (heard.arrived <= last.asked) return before
+    const agree = !last.unsure && before !== undefined && (sameIds(before, ids) || sameIds(filesIn(before), filesIn(ids)))
+    said.set(key, { asked: Math.max(last.asked, heard.asked), arrived: Math.max(last.arrived, heard.arrived), unsure: !agree })
+    return agree ? new Set([...before, ...ids]) : undefined
   }
 
   const sameIds = (a: Set<string>, b: Set<string>) => a.size === b.size && [...b].every((id) => a.has(id))
 
+  /** The addresses of the first records held among these ids. */
+  const filesIn = (ids: Set<string>) =>
+    new Set(
+      [...ids].flatMap((id) => {
+        const event = events.get(id)?.event
+        return event && namesOf(event).length ? (replaceableKey(event) ?? []) : []
+      }),
+    )
+
   /** A file's share, now the most recently answered; written only when it changed. */
   function setFile(key: string, d: string, ids: Set<string>, heard: HeardAt) {
     const before = files.get(key)
-    const stands = standing(key, before, ids, heard)
-    if (stands === 'older') return
-    if (stands === 'unsure') {
+    const now = settled(key, before, ids, heard)
+    if (now === undefined) {
       if (files.delete(key)) listsDirty = true
-      return
+    } else if (now !== before) {
+      if (!before || !sameIds(before, now)) listsDirty = true
+      putFile(key, d, now)
     }
-    if (!before || !sameIds(before, ids)) listsDirty = true
-    putFile(key, d, ids)
   }
 
   function forgetOldestFiles() {
@@ -847,15 +861,12 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   /** A list's ids, now the most recently answered; written only when they changed. */
   function setList(key: string, ids: Set<string>, heard: HeardAt) {
     const before = lists.get(key)
-    const stands = standing(key, before, ids, heard)
-    if (stands === 'older') return
-    if (stands === 'unsure') {
-      if (lists.delete(key)) listsDirty = true
-      return
-    }
-    if (!before || !sameIds(before, ids)) listsDirty = true
+    const now = settled(key, before, ids, heard)
+    if (now === before) return
     lists.delete(key)
-    lists.set(key, ids)
+    if (!before || !now || !sameIds(before, now)) listsDirty = true
+    if (!now) return
+    lists.set(key, now)
     for (const oldest of lists.keys()) {
       if (lists.size <= maxLists) break
       lists.delete(oldest)
@@ -929,7 +940,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   ) {
     const seenAt = now()
     for (const event of fetched) hold({ event, seenAt }, true)
-    const heard: HeardAt = { asked: askedAt, arrived: Date.now() }
+    const heard: HeardAt = { asked: askedAt, arrived: askClock() }
     const left = new Set(gone)
     // Never from what is remembered now: an answer taken in while the relay compared may have replaced it.
     const listed = [...compared.filter((event) => !left.has(event.id)), ...fetched]
@@ -938,16 +949,8 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     if (fileKey) {
       const isRoot = snapshotMatcher(listRoots(asked))
       const index = indexAnswer(listed)
-      const { byName, byAddress } = index
-      // A change is its file's by the address it names, whether or not the file's first record is here with it.
-      const changes = new Map<string, SignedEvent[]>()
-      for (const [address, naming] of byAddress) {
-        const d = nameInAddress(address)
-        changes.set(d, [...(changes.get(d) ?? []), ...naming])
-      }
       for (const d of new Set((asked['#d'] as unknown[]).map(String))) {
-        const ids = fileShare((byName.get(d) ?? []).filter(isRoot), index)
-        for (const change of changes.get(d) ?? []) ids.add(change.id)
+        const ids = fileShare((index.byName.get(d) ?? []).filter(isRoot), index)
         setFile(fileKey(d), d, ids, heard)
         for (const id of ids) seen.add(id)
       }

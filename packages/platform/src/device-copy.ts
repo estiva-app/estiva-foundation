@@ -21,6 +21,7 @@ import type { SignedEvent } from '@estiva-app/protocol'
 import type { CaughtUpAt, CaughtUpStorage } from './caught-up-at.js'
 import { answerFromCopy, byRelayOrder } from './copy-catch-up.js'
 import {
+  askClock,
   createEventSnapshot,
   snapshotRecordFromRows,
   snapshotScope,
@@ -129,7 +130,7 @@ export interface DeviceCopy {
   read(filters: Record<string, unknown>[]): Promise<SignedEvent[] | null>
   /**
    * Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. Called as
-   * the answer arrives, with when it was asked (`Date.now()`): one asked before another may arrive after it.
+   * the answer arrives, with when it was asked ({@link askClock}): one asked before another may arrive after it.
    */
   keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt?: number): void
   /** A list read paged to its end: the copy then answers it whole. Kept after the pages it is made of. */
@@ -213,7 +214,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
   }
 
   const heardSince = (askedAt: number | undefined): HeardAt => {
-    const arrived = Date.now()
+    const arrived = askClock()
     return { asked: askedAt ?? arrived, arrived }
   }
 

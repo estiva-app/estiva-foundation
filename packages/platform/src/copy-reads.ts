@@ -13,10 +13,11 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-copy-on-the-device-catches-up-with-nip-77.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-reopen-asks-what-is-new-first-and-compares-in-full-after.md
  */
-import type { ReconcileOutcome, SignedEvent } from '@estiva-app/protocol'
+import type { SignedEvent } from '@estiva-app/protocol'
+import type { TimedOutcome } from './catch-up.js'
 import type { CaughtUpAt } from './caught-up-at.js'
 import { isList, quickable, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
-import type { EventSnapshot, SnapshotFilter } from './event-snapshot.js'
+import { askClock, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 import type { ReadLane } from './read-pacer.js'
 import type { LanedSocketReader } from './socket-reader.js'
 
@@ -100,11 +101,11 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   }
 
   /** List comparisons on the way or still standing, by the question and the versions the copy held for it. */
-  const lists = new Map<string, { outcome: Promise<ReconcileOutcome>; until: number }>()
+  const lists = new Map<string, { outcome: Promise<TimedOutcome>; until: number }>()
 
-  function compare(relayUrl: string, me: string, lane: ReadLane, filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<ReconcileOutcome> {
+  function compare(relayUrl: string, me: string, lane: ReadLane, filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome> {
     const reader = setup.reader()
-    const once = (): Promise<ReconcileOutcome> =>
+    const once = (): Promise<TimedOutcome> =>
       reader?.reconcile ? reader.reconcile(relayUrl, filter, held, me, { lane }) : Promise.resolve({ ok: false, reason: 'unsupported', message: 'no socket reader' })
     if (!listStandsMs || !isList(filter)) return once()
     const now = Date.now()
@@ -112,7 +113,9 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     const key = JSON.stringify([setup.writes?.() ?? 0, relayUrl, me, lane, questionOf(filter), held.map((event) => `${event.id}@${event.created_at}`).sort()])
     const joined = lists.get(key)
     if (joined) return joined.outcome
-    const entry = { outcome: once(), until: Infinity }
+    // Reused, it still says what the relay said when it was asked.
+    const askedAt = askClock()
+    const entry = { outcome: once().then((outcome): TimedOutcome => ({ ...outcome, askedAt })), until: Infinity }
     lists.set(key, entry)
     const forget = () => {
       if (lists.get(key) === entry) lists.delete(key)
@@ -141,11 +144,11 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     // A socket paused for longer than a catch-up waits would send its packs' whole unions over HTTP (THE-15).
     let after = canCompare(relayUrl, me) ? await caughtUp(relayUrl, held, filters, ask, me, () => 'ahead', true) : null
     if (!after) {
-      const askedAt = Date.now()
-      const at = Math.floor(askedAt / 1000)
+      const askedAt = askClock()
+      const at = Math.floor(Date.now() / 1000)
       after = await ask(filters, 'ahead')
       if (after.ok && copy.isOpen(held)) {
-        copy.keep(filters, after.events, askedAt)
+        copy.keep(filters, after.events, after.askedAt ?? askedAt)
         noteAnswered(relayUrl, me, filters, at)
       }
     }

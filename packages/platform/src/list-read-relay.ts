@@ -18,6 +18,7 @@
  * refuses one mixing list reads with plain filters.
  */
 import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, Relay, type FetchLike, type QueryAllOptions, type RelayOptions, type SignedEvent } from '@estiva-app/protocol'
+import { askClock } from './event-snapshot.js'
 import { waitingOn } from './open-tally.js'
 
 /**
@@ -97,7 +98,7 @@ export class ListReadRelay extends Relay {
   /**
    * Hears every answer to a `POST /query`, with the filters sent in it: the copy on the device keeps them (SPD-4).
    * Every read reaches the relay through here: one alone, a merged batch, and each page of a `queryAll`. `askedAt` is
-   * when it was asked (`Date.now()`), for `DeviceCopy.keep`.
+   * when it was asked ({@link askClock}), for `DeviceCopy.keep`.
    */
   onAnswer?: (filters: Record<string, unknown>[], events: SignedEvent[], askedAt: number) => void
 
@@ -129,7 +130,7 @@ export class ListReadRelay extends Relay {
   }
 
   override async queryWithMatches(filters: Record<string, unknown>[]): ReturnType<Relay['queryWithMatches']> {
-    const askedAt = Date.now()
+    const askedAt = askClock()
     const answer = await super.queryWithMatches(filters)
     this.onAnswer?.(filters, answer.events, askedAt)
     return answer
@@ -223,7 +224,7 @@ export class ListReadRelay extends Relay {
 
   /** `super.queryAll`, and each list read in it said to be whole once every page has come. */
   private async pagedToTheEnd(filters: Record<string, unknown>[], options?: QueryAllOptions): Promise<SignedEvent[]> {
-    const askedAt = Date.now()
+    const askedAt = askClock()
     const events = await this.pagedAt(filters, options)
     for (const filter of filters) if (filter.fields === 'newest' && filter.until === undefined) this.onWhole?.(filter, events, askedAt)
     return events
@@ -236,7 +237,7 @@ export class ListReadRelay extends Relay {
    */
   private async anyoneWhole(filters: Record<string, unknown>[], options?: QueryAllOptions): Promise<SignedEvent[]> {
     const atCeiling = (asking: Record<string, unknown>[]) => asking.map((filter) => (anyoneListRead(filter) ? { ...filter, limit: RELAY_PAGE_CEILING } : filter))
-    const askedAt = Date.now()
+    const askedAt = askClock()
     const caughtUp = this.catchUp && filesNamed(filters) > 1 ? await this.catchUp(filters, (asking) => this.plainly(atCeiling(asking))) : null
     const events = caughtUp ?? (await super.query(atCeiling(filters)))
     const full = filters.filter((filter) => firstRecords(filter, events) >= ANYONE_FULL)

@@ -85,6 +85,7 @@ export {
   type CatchUpOptions,
   type CatchUpRelay,
   type CatchUpResult,
+  type TimedOutcome,
 } from './catch-up.js'
 export {
   LIST_SMALLEST_HELD,
@@ -147,6 +148,7 @@ export {
   SNAPSHOT_RELAY_MAX_LIMIT,
   SNAPSHOT_SAVE_AFTER_MS,
   SNAPSHOT_SEEN_REFRESH_MS,
+  askClock,
   createEventSnapshot,
   indexedDbSnapshotStorage,
   matchesSnapshotFilter,

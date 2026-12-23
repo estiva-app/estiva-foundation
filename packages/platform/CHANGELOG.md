@@ -12,14 +12,14 @@ let go of lists an earlier page still needed, without a word.
 - `SNAPSHOT_MAX_LISTS` (500) now counts only lists that name no file. `SNAPSHOT_MAX_LISTED_FILES` (10,000, option
   `maxListedFiles`) bounds the files, the least recently answered forgotten first.
 - An answer is remembered with when it was asked and when it arrived. One older than what the copy already heard of a
-  file changes nothing; two that overlapped and disagree leave the file unknown, so it is asked again. So an answer taken
+  file changes nothing; when two overlapped and only one lists the file, it is asked again. So an answer taken
   in late cannot bring back a deleted file.
 - A catch-up settles a list from the events the relay compared (`caughtUp` takes them, and when it asked).
 - A file whose first record has left the copy is asked for, never answered as "no such file".
 - A copy stored by an earlier version is split as it is read; no app needs a new `version`.
 
 An app passes the time through: `ListReadRelay.onAnswer` and `onWhole` now say when the question was asked
-(`askedAt`), and `DeviceCopy.keep` and `keepWholeList` take it. Left out, an answer counts as asked when it arrived.
+(`askedAt`, by `askClock`), and `DeviceCopy.keep` and `keepWholeList` take it. Left out, an answer counts as asked when it arrived.
 
 ## 0.31.1 — 2026-12-23
 

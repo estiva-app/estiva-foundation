@@ -12,12 +12,13 @@
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-copy-on-the-device-catches-up-with-nip-77.md
  */
-import type { ReconcileOutcome, SignedEvent } from '@estiva-app/protocol'
-import { CATCH_UP_SMALLEST_HELD, catchUp, type CatchUpResult } from './catch-up.js'
-import { matchesSnapshotFilter, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
+import type { SignedEvent } from '@estiva-app/protocol'
+import { CATCH_UP_SMALLEST_HELD, catchUp, type CatchUpResult, type TimedOutcome } from './catch-up.js'
+import { askClock, matchesSnapshotFilter, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 
 /** A read's answer, as an app's plain read gives it: `ok: false` with the relay's reason when refused. */
-export type CopyCatchUpAnswer = { ok: boolean; events: SignedEvent[]; reason?: string }
+/** `askedAt` ({@link askClock}): when this was asked, for a reader that joins a read already on its way. */
+export type CopyCatchUpAnswer = { ok: boolean; events: SignedEvent[]; reason?: string; askedAt?: number }
 type Answer = CopyCatchUpAnswer
 
 /** Keys only the relay can answer: the open read (SPEC §6.13), and NIP-50's search. */
@@ -38,10 +39,10 @@ export const LIST_SMALLEST_HELD = 1
 
 export interface CatchUpFromCopyOptions {
   relayUrl: string
-  reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<ReconcileOutcome>
+  reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome>
   /** The plain read: over the socket or HTTP, as `queryRelay` asks. Not kept in the copy. */
   ask(filters: Record<string, unknown>[]): Promise<Answer>
-  /** Keep a plain read's answer in the copy, as `queryRelay` does; `askedAt` is when it was asked (`Date.now()`). */
+  /** Keep a plain read's answer in the copy, as `queryRelay` does; `askedAt` is when it was asked ({@link askClock}). */
   keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt: number): void
   /** Whether the relay speaks NIP-77; {@link CopyCatchUpSetup.speaksNip77} by default. */
   speaksNip77?(): boolean | Promise<boolean>
@@ -297,9 +298,9 @@ function ownedBy(filter: Record<string, unknown>, index: ReturnType<typeof byFil
 
 /** A plain read, its answer kept in the copy. */
 async function askAndKeep(options: CatchUpFromCopyOptions, filters: Record<string, unknown>[]): Promise<Answer> {
-  const askedAt = Date.now()
+  const askedAt = askClock()
   const answer = await options.ask(filters)
-  if (answer.ok) options.keep(filters, answer.events, askedAt)
+  if (answer.ok) options.keep(filters, answer.events, answer.askedAt ?? askedAt)
   return answer
 }
 
@@ -342,7 +343,7 @@ async function catchUpTogether(
   } as SnapshotFilter
   const held = new Map<string, SignedEvent>()
   for (const member of group) for (const event of member.held) held.set(event.id, event)
-  const askedAt = Date.now()
+  const askedAt = askClock()
   const compare = () =>
     options.reconcile(
       union,
@@ -372,7 +373,7 @@ async function catchUpTogether(
       ours.filter((event) => !had.has(event.id)),
       before.filter((event) => gone.has(event.id)).map((event) => event.id),
       before,
-      askedAt,
+      outcome.askedAt ?? askedAt,
     )
   }
   tally({ events: [], reconciled: members.length, asked: 0, fetched: fetched.length, dropped: gone.size })
@@ -422,7 +423,7 @@ async function catchUpFromCopy(
       continue
     }
     // Taken in as a catch-up of the whole question would be, but for what went away, which the comparison after finds.
-    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [], [], Date.now())
+    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [], [], askClock())
     const held = (heldFor(copy, filter) ?? []).sort(byRelayOrder)
     out.push(...(typeof filter.limit === 'number' ? held.slice(0, filter.limit) : held))
     answered.push(filter)
