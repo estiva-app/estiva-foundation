@@ -134,6 +134,30 @@ describe('a screen as it was last seen', () => {
     assert.match(reopen()?.textContent ?? '', /Conversation across apps/)
   })
 
+  it('opens at every address of the same screen, for an app that keeps its sign-in under a name of its own', async () => {
+    const peek = { app: 'peek', token: 'peek.estivaId.token', clearedFor: 'peek.estivaId.cleared-for', same: { '/': '/app/desk' } }
+    localStorage.setItem('peek-device-copy-owner', OWNER)
+    localStorage.setItem('peek.estivaId.token', JSON.stringify({ pubkey: ME, refreshToken: 'rt' }))
+    history.replaceState(null, '', '/app/desk')
+    draw('Open work')
+    const stop = createSavedScreen({ ...peek, isScreen: () => true }).keep()
+    await pass(1_100)
+    stop()
+    const opens = (path: string) => {
+      history.replaceState(null, '', path)
+      document.body.innerHTML = '<div id="root"></div>'
+      new Function(savedScreenScript(peek))()
+      return document.getElementById('peek-picture')?.textContent ?? null
+    }
+    assert.match(opens('/') ?? '', /Open work/)
+    assert.match(opens('/app/desk') ?? '', /Open work/)
+    assert.equal(opens('/app/teams'), null)
+    document.cookie = 'estiva_signed_out=2; path=/'
+    assert.equal(opens('/'), null)
+    localStorage.setItem('peek.estivaId.cleared-for', '2')
+    assert.match(opens('/') ?? '', /Open work/)
+  })
+
   it('is never shown to someone else signed in on the device, to nobody signed in, nor with another stylesheet', async () => {
     await seen('Plan for January')
     signIn(SOMEONE)

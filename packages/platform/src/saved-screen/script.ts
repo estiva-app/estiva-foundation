@@ -22,18 +22,33 @@ export interface SavedScreenNames {
   noted: string
   /** A file's address with its title in it: the title is left out of the key. */
   titled: string
+  /** Addresses that open the same screen as another: `/` and `/app/desk`. */
+  same: Record<string, string>
 }
 
-export function namesOf(app: string): SavedScreenNames {
+/** What an app names in its own way, given the same to both halves. */
+export interface SavedScreenApp {
+  /** `leaf`, `ship`, `peek`: what the app's keys start with. */
+  app: string
+  /** Where the app keeps its sign-in, when it is not `<app>.estiva-id.token`. */
+  token?: string
+  /** Where it notes the last sign-out it cleared for, when it is not `<app>.estiva-id.cleared-for`. */
+  clearedFor?: string
+  /** Addresses that open the same screen as another: `{ '/': '/app/desk' }`. */
+  same?: Record<string, string>
+}
+
+export function namesOf({ app, token, clearedFor, same }: SavedScreenApp): SavedScreenNames {
   return {
     prefix: `${app}-screen-picture:`,
     list: `${app}-screen-pictures`,
     owner: `${app}-device-copy-owner`,
-    token: `${app}.estiva-id.token`,
-    clearedFor: `${app}.estiva-id.cleared-for`,
+    token: token ?? `${app}.estiva-id.token`,
+    clearedFor: clearedFor ?? `${app}.estiva-id.cleared-for`,
     cover: `${app}-picture`,
     noted: `__${app}Picture`,
     titled: '/[^/]*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=/|$)',
+    same: same ?? {},
   }
 }
 
@@ -59,7 +74,7 @@ export interface Shown {
  */
 function show(names: SavedScreenNames): void {
   try {
-    const path = location.pathname.replace(new RegExp(names.titled, 'g'), '/$1') + location.search
+    const path = (names.same[location.pathname] || location.pathname.replace(new RegExp(names.titled, 'g'), '/$1')) + location.search
     // Coming back from Estiva ID.
     if (/[?&](code|state|error)=/.test(location.search)) return
     // Somebody signed out here since, and this app was not reached: it clears what it kept as it starts.
@@ -130,6 +145,6 @@ function show(names: SavedScreenNames): void {
 }
 
 /** The script for this app's `index.html`, without its `<script>` tags. */
-export function savedScreenScript(app: string): string {
-  return `;(${show.toString()})(${JSON.stringify(namesOf(app))})`
+export function savedScreenScript(app: string | SavedScreenApp): string {
+  return `;(${show.toString()})(${JSON.stringify(namesOf(typeof app === 'string' ? { app } : app))})`
 }

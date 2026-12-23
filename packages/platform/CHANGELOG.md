@@ -1,5 +1,11 @@
 # @estiva-app/platform
 
+## 0.37.0 — 2026-12-23
+
+- `@estiva-app/platform/saved-screen` takes an app's own names, for Peek (LEAFO-5): `token` and `clearedFor`, where its
+  sign-in keys are not `<app>.estiva-id.…`, and `same`, for addresses that open the same screen (`{ '/': '/app/desk' }`).
+  Give `createSavedScreen` and `savedScreenScript` the same ones. An app that passes only its name is unchanged.
+
 ## 0.36.0 — 2026-12-23
 
 - New entry `@estiva-app/platform/saved-screen`: a screen as it was last seen, shown the moment the page arrives and
