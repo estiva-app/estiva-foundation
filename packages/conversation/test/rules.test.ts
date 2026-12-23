@@ -17,6 +17,7 @@ import {
   DRAFT_MAX_AGE_MS,
   DRAFT_MAX_CHARS,
   foldAttachments,
+  foldThreads,
   groupReactions,
   mentionTagsFor,
   mentionText,
@@ -83,6 +84,27 @@ describe('threading', () => {
     assert.deepEqual(threaded.roots, [])
     assert.deepEqual(threaded.missingRoots, [deleted])
     assert.deepEqual(threaded.replies[deleted].map((e) => e.id), [orphan.id])
+  })
+
+  // The relay stores such a message as a top-level one, so every reader meets it (SAPOCW-5).
+  for (const parent of ['constructor', 'toString', '__proto__', 'CONSTRUCTOR', 'not-an-id']) {
+    for (const tag of [['e', parent, '', 'reply'], ['e', parent, '', 'root'], ['e', parent]]) {
+      it(`a message whose parent is ${JSON.stringify(tag)} draws as its own message, beside the good conversations`, () => {
+        const root = event({ kind: 9, tags: [['h', FOLDER]], content: 'good' })
+        const odd = event({ kind: 9, tags: [['h', FOLDER], tag], content: 'odd' })
+        const reply = event({ kind: 9, tags: [['h', FOLDER], ['e', root.id, '', 'reply']], content: 'good reply' })
+        const drawn = foldThreads([root, odd, reply]).map((t) => [t.state, t.root?.body, t.replies.map((r) => r.body)])
+        assert.deepEqual(drawn, [['present', 'good', ['good reply']], ['present', 'odd', []]])
+        // Nothing to ask the relay for by that name.
+        assert.deepEqual(groupThreads([root, odd, reply]).missingRoots, [])
+      })
+    }
+  }
+
+  it('a message naming both an odd parent and a real one answers the real one', () => {
+    const root = event({ kind: 9, tags: [['h', FOLDER]] })
+    const reply = event({ kind: 9, tags: [['h', FOLDER], ['e', 'constructor', '', 'root'], ['e', root.id, '', 'reply']] })
+    assert.equal(parentOf(reply), root.id)
   })
 
   it("a reply's anchors are its thread's object, though it is no comment itself", () => {

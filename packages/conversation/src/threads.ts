@@ -14,14 +14,19 @@
  *   because its parent is not a root.
  */
 import type { SignedEvent } from '@estiva-app/protocol'
-import { KIND_COMMENT } from './kinds.js'
+import { isEventId, KIND_COMMENT } from './kinds.js'
 import { byOrder } from './order.js'
 
 type Tagged = Pick<SignedEvent, 'kind' | 'tags'>
 
-/** The `e` tags that can thread: a NIP-10 `mention`-marked one quotes an event and answers nothing. */
+/**
+ * The `e` tags that can thread: a NIP-10 `mention`-marked one quotes an event
+ * and answers nothing, and one whose value is not 64 hex names no event. The
+ * relay skips such an `e` on a `kind:9` and stores the message as a top-level
+ * one, so readers meet it; on a `kind:1111` it refuses the comment.
+ */
 const es = (event: Pick<SignedEvent, 'tags'>) =>
-  event.tags.filter((t) => t[0] === 'e' && typeof t[1] === 'string' && t[1] !== '' && t[3] !== 'mention')
+  event.tags.filter((t) => t[0] === 'e' && isEventId(t[1]) && t[3] !== 'mention')
 
 /**
  * The event this one answers, or null when it is a root.
