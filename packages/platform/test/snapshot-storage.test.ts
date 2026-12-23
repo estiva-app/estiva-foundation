@@ -210,7 +210,7 @@ describe('a set of files read by their ids alone, every form each may have had',
     const reload = await pageLoad()
     // The catch-up finds three more first records under the id; the list now holds as many as the read's limit.
     const { limit: _limit, ...reconciled } = ONE
-    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [])
+    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [], reload.held(ONE)!, performance.now())
     assert.equal(answerFromCopy(reload, [ONE]), null)
   })
 

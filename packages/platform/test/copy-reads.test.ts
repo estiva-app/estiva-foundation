@@ -162,7 +162,7 @@ async function overCopy() {
   const made = reads(
     async (_copy, filters, options) => {
       const answer = await options.ask(filters)
-      options.keep(filters, answer.events)
+      options.keep(filters, answer.events, Date.now())
       if (options.quickSince) options.later?.(filters)
       return answer
     },
@@ -232,6 +232,7 @@ test('another person’s copy opened while the later comparison asks: its answer
 
 test('one comparison of a file list stands for the same list at the same versions; not across a write, a lane or a refusal', async () => {
   let compared = 0
+  const asked: (number | undefined)[] = []
   let writes = 0
   let outcome: Compared = same
   let lane: 'click' | 'ahead' = 'click'
@@ -239,7 +240,7 @@ test('one comparison of a file list stands for the same list at the same version
   let held = [{ id: issue.id, created_at: 1 }]
   const { made } = reads(
     async (_copy, _filters, options) => {
-      await options.reconcile(question, held)
+      asked.push((await options.reconcile(question, held)).askedAt)
       return whole
     },
     { reader: () => readerThat(() => (compared++, outcome)), listStandsMs: 5_000, writes: () => writes },
@@ -249,6 +250,7 @@ test('one comparison of a file list stands for the same list at the same version
   question = { fields: ['title'], '#a': ['y', 'x'], kinds: [30851] }
   await ask()
   assert.equal(compared, 1)
+  assert.ok(typeof asked[0] === 'number' && asked.every((when) => when === asked[0]), 'each says when the relay was asked')
   held = [{ id: issue.id, created_at: 2 }]
   await ask()
   assert.equal(compared, 2, 'the copy moved on')
