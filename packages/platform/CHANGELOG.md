@@ -1,5 +1,13 @@
 # @estiva-app/platform
 
+## 0.34.0 — 2026-12-23
+
+- `copyHad` counts a question from when it is asked, not from its answer: a page still waiting for the relay, or refused,
+  no longer reads as `all` because the lists beside it were held (LEAFO-11). An app that sends it wires
+  `relay.onAsked = copy.noteAsked` (`ListReadRelay.onAsked`, `DeviceCopy.noteAsked`, both new).
+- A list whose comparison the relay refused, asked again by joining a read already on its way, is kept with that read's
+  time (`CopyCatchUpAnswer.askedAt`). It was kept as asked just now, so it could list a file a newer answer had left out.
+
 ## 0.33.0 — 2026-12-23
 
 - A page load's timing can say how much of what the page asked for the copy had when it was opened (`copyHad`: `all`,
