@@ -364,6 +364,7 @@ async function catchUpTogether(
       withoutLimit(filter),
       ours.filter((event) => !had.has(event.id)),
       before.filter((event) => gone.has(event.id)).map((event) => event.id),
+      before,
     )
   }
   tally({ events: [], reconciled: members.length, asked: 0, fetched: fetched.length, dropped: gone.size })
@@ -413,7 +414,7 @@ async function catchUpFromCopy(
       continue
     }
     // Taken in as a catch-up of the whole question would be, but for what went away, which the comparison after finds.
-    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [])
+    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [], [])
     const held = (heldFor(copy, filter) ?? []).sort(byRelayOrder)
     out.push(...(typeof filter.limit === 'number' ? held.slice(0, filter.limit) : held))
     answered.push(filter)

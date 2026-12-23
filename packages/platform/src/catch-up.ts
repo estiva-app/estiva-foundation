@@ -237,7 +237,7 @@ export async function catchUp(
         return
       }
       const fetched = await fetchByIds(relay, diff.need, fetchOptions)
-      snapshot.caughtUp(asked, reconciled, fetched, diff.have)
+      snapshot.caughtUp(asked, reconciled, fetched, diff.have, held)
       result.fetched += fetched.length
       result.dropped += diff.have.length
       // Only what the relay just compared counts: an older event the copy still holds below the window was never
