@@ -344,7 +344,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
         },
         clear: () => base.clear(),
       }
-      const snapshot = createEventSnapshot({ storage: held, scope, version })
+      const snapshot = createEventSnapshot({ storage: held, scope, version, noteHeldAtOpen: options.noteHeldAtOpen })
       current = { scope, snapshot }
       keptBeforeOpen = undefined
       options.mark?.('open')
@@ -373,7 +373,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     leaving: () => leaving,
     wasKept: () => keptBeforeOpen === true && !leaving,
     keptAtOpen: () => (leaving ? undefined : keptBeforeOpen),
-    heldAtOpen: () => (leaving || !options.noteHeldAtOpen ? undefined : current?.snapshot.heldAtOpen()),
+    heldAtOpen: () => (leaving ? undefined : current?.snapshot.heldAtOpen()),
 
     async toCatchUp(relayUrl, pubkey, { firstOpen = false } = {}) {
       const snapshot = current?.snapshot
@@ -389,14 +389,14 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     async read(filters) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return null
-      if (options.noteHeldAtOpen) snapshot.noteAsked(filters)
+      snapshot.noteAsked(filters)
       await settled(snapshot.ready, readyWaitMs)
       return current?.snapshot === snapshot && !leaving ? answerWithOpens(snapshot, filters) : null
     },
 
     keep(filters, events, askedAt) {
       if (!current || leaving) return
-      if (options.noteHeldAtOpen) current.snapshot.noteAsked(filters)
+      current.snapshot.noteAsked(filters)
       toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted(), heard: heardSince(askedAt) })
       keepWhenIdle()
     },
@@ -404,6 +404,9 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     keepWholeList(filter, events, askedAt) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return
+      // Its pages were asked with a `limit`, which no copy holds: the list itself is what the page asked.
+      const { limit: _limit, until: _until, ...whole } = filter
+      snapshot.noteAsked([whole])
       toKeepWhole.push({ snapshot, filter, events, heard: heardSince(askedAt) })
       keepWhenIdle()
     },
