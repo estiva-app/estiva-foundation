@@ -54,6 +54,7 @@
  */
 import { pageWake } from './page-wake.js'
 import { type KeyValueStore, type ShellReason, clearGuard, markGuard } from './shell.js'
+import { signOutNote } from './sign-out-note.js'
 
 /**
  * `crypto`, `btoa`, `TextEncoder`, `URL`, `URLSearchParams` and `fetch` are not
@@ -291,10 +292,39 @@ interface TokenResponse {
   refresh_token?: string
 }
 
+/** How long after one automatic return the next may follow: an app that keeps losing its sign-in must not bounce. */
+export const RETURN_AGAIN_MS = 60_000
+
+/** What an app on its sign-in screen needs to go back by itself (`watchForReturn`, PEEKS-32). */
+export interface ComeBack {
+  /** Whom this app was last open for; `null` when nobody was, or somebody signed out since. */
+  person: () => string | null
+  /** False after an automatic return that failed, or one just made: the person clicks, or signs in anew first. */
+  allowed: () => boolean
+  /** The sign-in ended and a new one may follow: the last return no longer counts. */
+  clear: () => void
+  /** Leave for Estiva ID, asking nothing of the person, to come back as {@link person} or not at all. */
+  enter: () => Promise<void>
+}
+
+/**
+ * An automatic return found another person signed in: nothing was kept, and the app shows its sign-in screen at
+ * `returnTo` (PEEKS-32; SPEC §4.4).
+ */
+export class SignedInAsSomeoneElse extends SignInError {
+  constructor(readonly returnTo: string) {
+    super('Someone else is signed in to Estiva ID on this browser.')
+    this.name = 'SignedInAsSomeoneElse'
+  }
+}
+
 export interface EstivaIdClient {
+  /** How this app goes back by itself from its sign-in screen; `returnTo` is read as it leaves. */
+  comeBack: (returnTo: () => string) => ComeBack
   redirectUri: () => string
   codeChallenge: (verifier: string) => Promise<string>
-  beginSignIn: (returnTo: string, options?: { silent?: boolean }) => Promise<void>
+  /** `as`: the one person this sign-in may come back as; anybody else is {@link SignedInAsSomeoneElse}. */
+  beginSignIn: (returnTo: string, options?: { silent?: boolean; as?: string }) => Promise<void>
   completeSignIn: (search: string) => Promise<{ token: StoredToken; returnTo: string }>
   refreshAccessToken: () => Promise<StoredToken | null>
   renew: () => Promise<Renewal>
@@ -304,6 +334,7 @@ export interface EstivaIdClient {
   hasSession: () => boolean
   currentAccessToken: () => string | undefined
   beginSignOut: () => void
+  /** The sign-in ended, without a sign-out: the token goes, and {@link comeBack} still knows whose it was. */
   clearSession: () => void
   hasPendingSignIn: () => boolean
   clearPendingSignIn: () => void
@@ -329,6 +360,17 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
   const STATE_KEY = `${config.keyPrefix}.state`
   const RETURN_KEY = `${config.keyPrefix}.returnTo`
   const TOKEN_KEY = `${config.keyPrefix}.token`
+  /**
+   * Whom the app was open for when its sign-in ran out, for {@link ComeBack}. Beside the token, which goes then. A
+   * sign-out removes it: `beginSignOut` here, and each app's own clearing for a sign-out anywhere else.
+   */
+  const PERSON_KEY = `${config.keyPrefix}.openFor`
+  /** The one person the trip under way may come back as. Only the trip itself takes it away: nothing heard meanwhile may. */
+  const AS_KEY = `${config.keyPrefix}.returnAs`
+  /** Set as this tab goes back by itself, gone once it is in: one still here on the sign-in screen has failed. */
+  const RETURNING_KEY = `${config.keyPrefix}.returning`
+  /** When this tab last went back by itself. */
+  const RETURNED_KEY = `${config.keyPrefix}.returnedAt`
   /** Why the last round trip came back empty, handed from the callback to the shell. */
   const REASON_KEY = `${config.keyPrefix}.shellReason`
 
@@ -444,9 +486,14 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
    * record of a failure at all because nothing was asked of it.
    *
    * Anything that wants both says so, and only `beginSignOut` does.
+   *
+   * Whom the sign-in was for stays, so the app can go back to them ({@link ComeBack}); a sign-out drops that too.
    */
   const clearSession = (): void => {
-    session()?.removeItem(TOKEN_KEY)
+    const s = session()
+    const person = storedToken()?.pubkey
+    if (person) s?.setItem(PERSON_KEY, person)
+    s?.removeItem(TOKEN_KEY)
     // The reason lives with the in-flight credentials, which may be a different
     // store — see `pendingStore`. Still cleared here: a reason outliving the
     // session it described is a lie, and that was true before the split.
@@ -464,7 +511,7 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
   const clearPendingSignIn = (): void => {
     const s = pending()
     if (!s) return
-    for (const k of [VERIFIER_KEY, STATE_KEY, RETURN_KEY]) s.removeItem(k)
+    for (const k of [VERIFIER_KEY, STATE_KEY, RETURN_KEY, AS_KEY]) s.removeItem(k)
   }
 
   const stashShellReason = (reason: ShellReason): void => {
@@ -545,12 +592,12 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       the session this renewal spent is replaced or cleared.
     */
     const stillOurs = () => storedToken()?.refreshToken === current.refreshToken
-
-    if (!response.ok) {
-      if (!stillOurs()) return theirs()
+    const refused = (): Renewal => {
       clearSession()
       return { outcome: 'refused' }
     }
+
+    if (!response.ok) return stillOurs() ? refused() : theirs()
 
     let body: TokenResponse
     try {
@@ -559,10 +606,7 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       return { outcome: 'unreachable' }
     }
     if (!stillOurs()) return theirs()
-    if (!body.access_token) {
-      clearSession()
-      return { outcome: 'refused' }
-    }
+    if (!body.access_token) return refused()
 
     const next = tokenFrom(body, body.pubkey ?? current.pubkey)
     s.setItem(TOKEN_KEY, JSON.stringify(next))
@@ -624,8 +668,7 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
   const refreshAccessToken = (): Promise<StoredToken | null> =>
     renew().then((r) => (r.outcome === 'renewed' ? r.token : null))
 
-
-  return {
+  const client: EstivaIdClient = {
     redirectUri: config.redirectUri,
     codeChallenge,
     storedToken,
@@ -670,7 +713,7 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
      * treating whatever comes back as trustworthy. What comes back is only ever
      * compared.
      */
-    async beginSignIn(returnTo: string, { silent = false }: { silent?: boolean } = {}): Promise<void> {
+    async beginSignIn(returnTo: string, { silent = false, as }: { silent?: boolean; as?: string } = {}): Promise<void> {
       const s = pending()
       if (!s) throw new Error('sign-in requires a browser')
 
@@ -679,6 +722,8 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       s.setItem(VERIFIER_KEY, verifier)
       s.setItem(STATE_KEY, state)
       s.setItem(RETURN_KEY, returnTo)
+      if (as) s.setItem(AS_KEY, as)
+      else for (const k of [AS_KEY, RETURNING_KEY]) s.removeItem(k)
 
       /*
         The guard is marked HERE, synchronously with the writes above, and not
@@ -741,12 +786,14 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       const expectedState = s.getItem(STATE_KEY)
       const verifier = s.getItem(VERIFIER_KEY)
       const returnTo = s.getItem(RETURN_KEY) || '/'
+      const as = s.getItem(AS_KEY)
 
       // Clear first: these are single-use, and a failed attempt must not leave a
       // verifier lying around for a second code to be redeemed against.
       s.removeItem(STATE_KEY)
       s.removeItem(VERIFIER_KEY)
       s.removeItem(RETURN_KEY)
+      s.removeItem(AS_KEY)
 
       if (!code) throw new SignInError('Estiva ID sent no authorization code back.')
       if (!verifier || !expectedState) {
@@ -780,11 +827,47 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       const body = (await response.json()) as TokenResponse
       if (!body.access_token || !body.pubkey) throw new SignInError('Estiva ID returned no token.')
 
+      // Asked before the trip too, but somebody else may have signed in during it.
+      if (as && as !== body.pubkey) throw new SignedInAsSomeoneElse(returnTo)
+      s.removeItem(RETURNING_KEY)
+
       const token = tokenFrom(body, body.pubkey)
       sessionStore.setItem(TOKEN_KEY, JSON.stringify(token))
+      sessionStore.removeItem(PERSON_KEY)
       // The attempt worked, so the next boot is entitled to a fresh silent one.
       clearGuard(s)
       return { token, returnTo }
+    },
+
+    comeBack(returnTo: () => string): ComeBack {
+      // The token first: when the signer, not a renewal, said the sign-in ended, it is still stored.
+      const openFor = () => storedToken()?.pubkey ?? session()?.getItem(PERSON_KEY) ?? null
+      const whose = openFor()
+      const signedOut = signOutNote()
+      /*
+        Whom THIS screen was open for. Another tab of the app may store somebody else's sign-in meanwhile, and a sign-out
+        may be known only by its note, before this tab has cleared for it (a hidden tab's timers are slow).
+      */
+      const person = () => (openFor() === whose && signOutNote() === signedOut ? whose : null)
+      return {
+        person,
+        allowed() {
+          const s = pending()
+          if (!s || s.getItem(RETURNING_KEY)) return false
+          return now() - Number(s.getItem(RETURNED_KEY) ?? 0) >= RETURN_AGAIN_MS
+        },
+        clear() {
+          pending()?.removeItem(RETURNING_KEY)
+          pending()?.removeItem(RETURNED_KEY)
+        },
+        async enter() {
+          const as = person()
+          if (!as) return
+          pending()?.setItem(RETURNED_KEY, String(now()))
+          pending()?.setItem(RETURNING_KEY, '1')
+          await client.beginSignIn(returnTo(), { silent: true, as })
+        },
+      }
     },
 
     refreshAccessToken,
@@ -947,9 +1030,11 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
      */
     beginSignOut(): void {
       clearSession()
+      session()?.removeItem(PERSON_KEY)
       // Going to /logout makes any half-started sign-in moot, and this is the
       // one caller that genuinely means both.
       clearPendingSignIn()
+      for (const k of [RETURNING_KEY, RETURNED_KEY]) pending()?.removeItem(k)
       stashShellReason('no_session')
       const url = new URL('/logout', config.base)
       url.searchParams.set('client_id', config.clientId)
@@ -957,4 +1042,5 @@ export function createEstivaId(config: EstivaIdConfig): EstivaIdClient {
       go(url.toString())
     },
   }
+  return client
 }

@@ -26,6 +26,8 @@ import {
   type DeviceSignerTransport,
   type FrameHost,
 } from './device-signer.js'
+import type { ComeBack } from './client.js'
+import { watchForReturn } from './come-back.js'
 import { deviceFirst, type DeviceFirst, type Nip44Fetch } from './device-first.js'
 import { online } from './page-wake.js'
 import { SignerNoAnswer } from './signer.js'
@@ -105,11 +107,14 @@ export interface DeviceKeys {
   /** Signed out from the app: the key is expected to be gone, so a later lock is no loss. Only on that click. */
   forgetKeyAnswered(): void
   /**
-   * On the app's sign-in screen: load the signer once, so on Safari, where the
-   * key sits in the app's own frame storage, a sign-out of Estiva ID also wipes
-   * it there (its first check hears the sign-in ended). Returns the cleanup.
+   * On the app's sign-in screen. Returns the cleanup.
+   *
+   * - The app goes back by itself once the person it was open for is signed in again here ({@link watchForReturn}),
+   *   when `back` says who that was (`EstivaIdClient.comeBack`).
+   * - On Safari, where the key sits in the app's own frame storage, loading the signer also wipes it there after a
+   *   sign-out of Estiva ID: its first check hears the sign-in ended.
    */
-  checkWhileSignedOut(): () => void
+  checkWhileSignedOut(back?: ComeBack): () => void
 }
 
 /** Coarse enough to say nothing about the person, fine enough to tell a restart from Safari's 7-day limit. */
@@ -308,7 +313,18 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
         // No storage.
       }
     },
-    checkWhileSignedOut() {
+    checkWhileSignedOut(back) {
+      if (options.signerAnswersHere() && back?.person()) {
+        return watchForReturn({
+          back,
+          openSigner: (onSignedIn) =>
+            deviceSigner({
+              transport: options.transport ? options.transport() : frameTransport(origin, options.frames),
+              onLocked: () => {}, // Nothing this signer is asked needs the key.
+              onSignedIn,
+            }),
+        })
+      }
       // Elsewhere the key sits in Estiva ID's own storage, which its sign-out wipes itself: no extra load.
       if (!options.signerAnswersHere() || !keyOpensInFrame()) return () => {}
       const frame = options.frames.createFrame()

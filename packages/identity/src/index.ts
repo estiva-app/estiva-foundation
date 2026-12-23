@@ -82,7 +82,9 @@ export {
   type RenewalHandlers,
   type RenewalSchedule,
   type Renewal,
+  type ComeBack,
   SignInError,
+  SignedInAsSomeoneElse,
   createEstivaId,
 } from './client.js'
 
