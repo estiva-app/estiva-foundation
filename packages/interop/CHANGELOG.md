@@ -6,6 +6,15 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.148.1 — 2026-12-23
+
+**`readYourTopics` leaves out a deleted topic**, as `readTopics` always did (PEE-125). A topic the list read does not
+answer is deleted (§6.5), but the lean read read it again by its changes and handed it back marked `deleted`, which
+neither Ship nor Leaf looks at: their sidebars listed initiatives that were gone, up to three of the five in one account.
+It is now left out, one request fewer when you have a deleted one. A restored topic comes back.
+
+Manifests: nothing changes.
+
 ## 0.148.0 — 2026-12-23
 
 **A manifest counts only while its signer is an app the workspace added** (SPEC §2.1). The relay refuses a stranger's

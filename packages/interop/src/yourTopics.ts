@@ -3,7 +3,7 @@
  * what a sidebar draws (ALO-17), where {@link readTopics} reads every topic the
  * viewer can open, the viewer's whole part in each and their text.
  *
- * The same answer as {@link readTopics}, the filter every app applies (in it,
+ * The same answer as {@link readTopics} (a deleted topic in neither), the filter every app applies (in it,
  * not archived, its own or with a parent, not muted, not a space) and
  * {@link readTopicActivity} over what is left, for fewer requests and bytes:
  *
@@ -21,9 +21,7 @@
  * 5. their parents, a level a request by the list read, to see whether one is
  *    archived, while their activity is read.
  *
- * Without the list read (the relay does not advertise it), round 2 reads each
- * topic's changes plain, as {@link readTopics} does. A topic the list read
- * does not answer (deleted) is read plain, as a parent is.
+ * A topic the list read does not answer is deleted (§6.5), and left out.
  */
 import { mutedFilter, parseMutedBlob, MUTED_D_TAG } from '@estiva-app/conversation'
 import { FILE_KINDS, type SignedEvent } from '@estiva-app/protocol'
@@ -58,16 +56,13 @@ import {
 import { activityTopics, byActivity, readTopicActivity, type TimesFn } from './activity.js'
 
 const KIND_TOPIC = 30840
-const KIND_CHANGE = 1851
 const KIND_APP_DATA = 30078
-/** As {@link resolveForeignRoots} reads a file's changes when it reads them plain. */
-const PLAIN_CHANGES_LIMIT = 500
 
 /** {@link readYourTopics}' answer. */
 export interface YourTopicsRead {
   me: string
   /**
-   * The viewer's topics: in it (`following.in`), not archived (its own, or
+   * The viewer's topics: in it (`following.in`), not deleted, not archived (its own, or
    * with a parent), not muted, and not a space unless `spaces` was asked.
    * Newest activity first ({@link byActivity} over `at`). Each as
    * {@link readTopics} reads it, its `object` without its text when read by
@@ -131,11 +126,9 @@ export async function readYourTopics(
     // mute list is not waited for: muting leaves out a topic below, and decides nothing here.
   const maybe = projectTopics([...roots.values()], false).flatMap((object) => (inIt(object) ? [object.address!] : []))
   const listed = maybe.length > 0 ? await newestChanges(query, maybe) : []
+  // One the list read did not answer is deleted, and left out, as readTopics leaves it out (PEE-125).
   const answered = new Set(topicRoots(listed).keys())
   const objects = projectTopics([...maybe.filter((address) => answered.has(address)).map((address) => roots.get(address)!), ...listed], true)
-  // A topic the list read did not answer (deleted) is read plain, as a parent is.
-  const unanswered = maybe.filter((address) => !answered.has(address))
-  if (unanswered.length > 0) objects.push(...projectTopics([...unanswered.map((address) => roots.get(address)!), ...(await query(unanswered.map(plainChangesFilter)))], false))
   const muted = await mutedOpened
   const mine = (object: ForeignObject) => {
     const topic = inIt(object)
@@ -180,11 +173,6 @@ export async function readYourTopics(
   const newest = byActivity(activity.at)
   open.sort((a, b) => newest(a.address, b.address))
   return { me, topics: open, at: new Map(open.map((topic) => [topic.address, activity.at.get(topic.address) ?? 0])), muted }
-}
-
-/** A topic's changes as {@link resolveForeignRoots} reads them plain: the newest 500 naming it by `a`. */
-function plainChangesFilter(address: string): Record<string, unknown> {
-  return { kinds: [KIND_CHANGE], '#a': [address], limit: PLAIN_CHANGES_LIMIT }
 }
 
 /** The viewer's muted keys from a read of their mute list: none without one, `undefined` when it does not open. */
