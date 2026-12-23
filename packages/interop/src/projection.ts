@@ -22,7 +22,19 @@ import {
   imetaTag,
   parseBlockDocument,
 } from '@estiva-app/protocol'
-import { actionFormOf, readableActions } from './actionForms.js'
+import {
+  actionAppliesTo,
+  actionFormOf,
+  actionKeyOf,
+  actionShapeOf,
+  appliesToANamedType,
+  isAppField,
+  readableActions,
+  targetsNamedBy,
+  unknownValueOf,
+  type ActionTarget,
+  type UnknownValue,
+} from './actionForms.js'
 import { formsIn } from './forms.js'
 import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile, type FolderRef } from './folders.js'
 /*
@@ -820,7 +832,10 @@ export interface ManifestAction {
   description?: string
   /** See {@link ActionEffect}. */
   effect?: ActionEffect
-  /** Kind(s) this applies to, as strings. */
+  /**
+   * What this applies to (SPEC §7.3): the name the listing opens the file by, a kind's number (`"30851"`) or a named
+   * type's own name (`"acme.customer"`), or `"39000"`, a team. Exact. See {@link actionAppliesTo}, the one test of it.
+   */
   appliesTo: string | string[]
   emits: {
     kind: number
@@ -1041,6 +1056,19 @@ export interface ResolvedAction {
   declaredBy?: { address: string; appName?: string }
 }
 
+/**
+ * A field the file's app says can be changed, and this library cannot change (SPEC §7.3): a kind of value it does not
+ * know, or choices the listing does not carry. Beside the actions and never one of them, so an app that draws a text
+ * box for whatever it does not recognise has nothing to draw one for. `current` is what the field holds, as written.
+ * `label` is the action's caption ("Change stage"), not the field's name: a slot that draws the field has its own.
+ */
+export interface ShownOnlyField {
+  field: string
+  label: string
+  current?: string
+  reason: UnknownValue
+}
+
 /** How the owning app asks one of its kinds to be drawn (RFC 0.4 §13.3). */
 interface Projection {
   widget: string | string[]
@@ -1127,20 +1155,26 @@ interface Manifest {
 export const ASPECTS = ['conversation', 'document', 'highlight'] as const
 export type Aspect = (typeof ASPECTS)[number]
 
-/** Actions declared for this kind, resolved against the vocabularies. */
+/** Actions declared for this file or team, resolved against the vocabularies. */
 function resolveActions(
   manifest: Manifest,
-  kind: number,
+  target: ActionTarget,
   folded: Record<string, { value: string }>,
+  /** Filled with the fields the app says can be changed and this library cannot ({@link ShownOnlyField}). */
+  shownOnly?: ShownOnlyField[],
 ): ResolvedAction[] {
-  const applies = (action: ManifestAction) =>
-    (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind))
-
+  const { kind } = target
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
-    if (!applies(action)) continue
+    if (!actionAppliesTo(action, target)) continue
+    // Of two with one id only the first is built (§7.3), so pressing the second would write the first's change.
+    if (manifest.actions!.find((one) => one.id === action.id) !== action) continue
     // Offered only in a form this library reads, which is what `buildActionEvent` builds.
-    if (!actionFormOf(action, kind, manifest)) continue
+    if (!actionFormOf(action, kind, manifest)) {
+      const reason = shownOnly && actionShapeOf(action, kind, manifest) === 'change' ? unknownValueOf(action.input, manifest.vocabularies) : undefined
+      if (reason) shownOnly!.push({ field: action.emits.field!, label: action.label, current: folded[action.emits.field!]?.value, reason })
+      continue
+    }
     // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
@@ -1186,7 +1220,8 @@ function resolveActions(
         ...(action.description ? { description: action.description } : {}),
         ...(action.effect ? { effect: action.effect } : {}),
         control: 'form',
-        fields: Object.entries(properties).map(([name, spec]) => ({
+        // One this library does not know the value of is not needed, or the creation would not be here: it is left out.
+        fields: Object.entries(properties).filter(([, spec]) => !unknownValueOf(spec, manifest.vocabularies)).map(([name, spec]) => ({
           name,
           type: spec.type ?? 'string',
           required: required.has(name),
@@ -1374,8 +1409,6 @@ function withKnownEffect(action: ManifestAction): ManifestAction {
   const { effect: _dropped, ...rest } = action
   return rest
 }
-
-const asArray = (value: string | string[]) => (Array.isArray(value) ? value : [value])
 
 /**
  * Which manifest wins when several claim the same kind.
@@ -1903,8 +1936,18 @@ export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 
 /** The fields a highlight's first record may carry (TYPES.md `osnova.highlight`). */
 const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word', 'sources']
-/** Any other named type's first values (SPEC §6.1): its title and summary. */
-const NAMED_TYPE_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'summary']
+/** Any other shared type's first values (TYPES.md, such as `osnova.artifact`): its title and summary. */
+const SHARED_TYPE_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'summary']
+
+/**
+ * Whether a `30852`'s first record may give `field` its first value. An app's own type starts with whatever its app
+ * gave it (SPEC §6.1, §6.2), except its text, which is always a change, and the fields the protocol keeps for itself.
+ */
+function isFirstValueOf(root: SignedEvent, field: string | undefined): field is string {
+  if (isHighlight(root)) return HIGHLIGHT_FIRST_VALUES.includes(field)
+  if (tagValue(root, 'k')?.startsWith('osnova.')) return SHARED_TYPE_FIRST_VALUES.includes(field)
+  return isAppField(field) && field !== 'description' && field !== ARCHIVED_FIELD && field !== DELETED_FIELD
+}
 
 /** A highlight marked from a file: its `sources` (a first value, grown by changes) holds a passage (SPEC §6.1). */
 const markedFromAFile = (folded: Record<string, { value: string }>) => !!folded.sources?.value && folded.sources.value !== '[]'
@@ -1929,7 +1972,7 @@ const HIGHLIGHT_STATUS_ACTION: ManifestAction = {
     'Accept a signal, turn it down, or set it back to waiting. Anyone who may write in its team may answer, ' +
     'the person named as its decider included.',
   effect: 'writes',
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: 'status' },
   input: { type: 'string', enum: 'highlightAnswers' },
 }
@@ -1941,7 +1984,7 @@ const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
     'Say who decided a Decision, by public key. That person becomes a member of it ' +
     'and hears its conversation, as an assignee does on an issue.',
   effect: 'writes',
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: 'decider' },
   input: { type: 'pubkey' },
 }
@@ -1986,7 +2029,7 @@ const HIGHLIGHT_MANIFEST: Manifest = {
         'Say something about this signal. The comment lands in the team the signal is filed in, ' +
         'and is what every reader of it sees under it.',
       effect: 'writes',
-      appliesTo: [String(KIND_NAMED_FILE)],
+      appliesTo: [HIGHLIGHT_TYPE],
       emits: { kind: KIND_COMMENT, scope: 'address' },
       input: { type: 'string' },
     },
@@ -2127,7 +2170,11 @@ function plainReading(namedType?: string): ResolvedManifest {
   const projection: Projection = { widget: 'card', ...(noun ? { noun } : {}), slots: { title: { fold: 'title' } } }
   return {
     ...base,
-    manifest: { ...PLAIN_FILE_MANIFEST, projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE)]: projection } },
+    manifest: {
+      ...PLAIN_FILE_MANIFEST,
+      projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE)]: projection },
+      actions: PLAIN_FILE_MANIFEST.actions!.map((action) => ({ ...action, appliesTo: [namedType] })),
+    },
     namedType,
   }
 }
@@ -2804,8 +2851,10 @@ async function resolveManifestUncached(
  * rows. The owner is filtered out later ({@link borrowedFrom}), because who the
  * owner is depends on the object's author and this list does not.
  */
-async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
-  return throughCache(cache, `creators:${kind}`, async () => {
+async function creatorsOn(target: ActionTarget, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
+  const key = actionKeyOf(target)
+  if (key === undefined) return []
+  return throughCache(cache, `creators:${key}`, async () => {
     const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     const creators: ResolvedManifest[] = []
     const claimed = new Set<number>()
@@ -2815,8 +2864,8 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
       const makes = (manifest.actions ?? []).filter(
         (action) =>
           isCreationAction(action) &&
-          asArray(action.appliesTo).includes(String(kind)) &&
-          actionFormOf(action, kind, manifest) === 'creation' &&
+          actionAppliesTo(action, target) &&
+          actionFormOf(action, target.kind, manifest) === 'creation' &&
           !!manifest.projections?.[String(action.emits.kind)] &&
           !claimed.has(action.emits.kind),
       )
@@ -2845,9 +2894,13 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
  * the next resolve asks again. {@link resolveActingManifest} does not use
  * this: a write that cannot find its manifest should say so, not act with none.
  */
-function creatorsOrNone(kind: number, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
-  return creatorsOn(kind, query, cache).catch(() => [])
+function creatorsOrNone(target: ActionTarget, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
+  return creatorsOn(target, query, cache).catch(() => [])
 }
+
+/** What a file opened by its address is acted on as: a `30852` opened with no type is read as a signal, and as its own type once it is not one. */
+const targetOpened = (kind: number, namedType: string | undefined): ActionTarget =>
+  kind === KIND_NAMED_FILE ? { kind, namedType: namedType ?? HIGHLIGHT_TYPE } : { kind }
 
 /**
  * {@link creatorsOn}, less the owner and less anything the owner makes itself.
@@ -2864,14 +2917,14 @@ function creatorsOrNone(kind: number, query: QueryFn, cache?: ProjectionCache): 
  * The Folder's owner is the specification's too ({@link FOLDER_MANIFEST}), and
  * declares no actions, so these are offered once.
  */
-function borrowedFrom(kind: number, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedManifest[] {
+function borrowedFrom(target: ActionTarget, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedManifest[] {
   // A file no app here opens carries no app's actions, another's included (SPEC §7.3).
   if (owner.unclaimed) return []
-  const builtIn = kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : []
+  const builtIn = target.kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : []
   const builtInMakes = new Set(builtIn.flatMap((creator) => (creator.manifest.actions ?? []).map((a) => a.emits.kind)))
   const ownerMakes = new Set(
     (owner.manifest.actions ?? [])
-      .filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind)))
+      .filter((action) => isCreationAction(action) && actionAppliesTo(action, target))
       .map((action) => action.emits.kind),
   )
   return [
@@ -2887,9 +2940,9 @@ function borrowedFrom(kind: number, owner: ResolvedManifest, creators: readonly 
 }
 
 /** Every borrowed creation, resolved as the owner's actions are, with its declaring app named. */
-function borrowedActions(kind: number, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedAction[] {
-  return borrowedFrom(kind, owner, creators).flatMap((creator) =>
-    resolveActions(creator.manifest, kind, {}).map((action) => ({
+function borrowedActions(target: ActionTarget, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedAction[] {
+  return borrowedFrom(target, owner, creators).flatMap((creator) =>
+    resolveActions(creator.manifest, target, {}).map((action) => ({
       ...action,
       declaredBy: { address: creator.address, ...(creator.manifest.name ? { appName: creator.manifest.name } : {}) },
     })),
@@ -2906,21 +2959,28 @@ function borrowedActions(kind: number, owner: ResolvedManifest, creators: readon
  * null if not. So a caller cannot act on a Folder with an arbitrary manifest by
  * naming its address; it can only act with one this module found declaring a
  * creation there. The manifest returned holds only those creations.
+ *
+ * `namedType` is a `30852`'s type ({@link ForeignObject.namedType}), read with the pointer: the file's address and type
+ * as it is now, never an old address beside a new type (SPEC §6.15). It picks the app, and {@link buildActionEvent}
+ * takes the same type. Left out, the answer is the shared reading a signal has, and all it can build is a comment, which
+ * is written the same on every file.
  */
 export async function resolveActingManifest(
   pointer: AddressPointer,
   declaredBy: string | undefined,
   query: QueryFn,
   cache?: ProjectionCache,
+  namedType?: string,
 ): Promise<ResolvedManifest | null> {
   // A Folder's built-in needs no sweep, so a refused one must not cost it
   // (INT-12). Asked before the owner, whose address is the same section and
   // whose manifest only draws: every Folder action is the creator's.
   if (pointer.kind === KIND_CHANNEL_METADATA && declaredBy === FOLDER_ACTIONS_ADDRESS) return FOLDER_CREATOR
-  const owner = await resolveReading(pointer, query, cache)
+  const owner = await resolveReading(pointer, query, cache, namedType)
   if (!owner || !declaredBy || declaredBy === owner.address) return owner
-  const creators = await creatorsOn(pointer.kind, query, cache)
-  return borrowedFrom(pointer.kind, owner, creators).find((creator) => creator.address === declaredBy) ?? null
+  const target: ActionTarget = { kind: pointer.kind, namedType }
+  const creators = await creatorsOn(target, query, cache)
+  return borrowedFrom(target, owner, creators).find((creator) => creator.address === declaredBy) ?? null
 }
 
 /** Replay change events into current field values. Last write wins per field. */
@@ -3319,12 +3379,12 @@ function foldSaid(
   // for a highlight, the one named type drawn (THEJ-1).
   // Only title and word: `about`, `decider` and `status` are always changes
   // (TYPES.md), so a first record cannot name a decider it never tags.
-  // Another named type's are its title and summary (TYPES.md, e.g. `osnova.artifact`): its text is always a change.
+  // An app's own type says any of its fields there, a stage or a person among them, each with its stage (§6.2).
   if (root?.kind === KIND_NAMED_FILE) {
-    const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES
     for (const t of root.tags) {
-      if (t[0] !== 'set' || !firstValues.includes(t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
-      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id }
+      if (t[0] !== 'set' || !isFirstValueOf(root, t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
+      const stage = t[2] !== '' ? stageTagOf(root, t[1]) : undefined
+      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id, ...(stage ? { stage } : {}) }
     }
   }
   return fields
@@ -3663,8 +3723,11 @@ export const MIN_ACTION_DESCRIPTION = 40
  * independent declarations and fixing them one round-trip at a time is a poor
  * trade for a producer. At most one is reported per declaration: a description
  * that restates its label is told that, not also that it is short.
+ *
+ * `vocabularies` is the manifest's own, so a list of choices it does not carry
+ * is named; {@link manifestActionProblems} passes it. Left out, that is not checked.
  */
-export function actionProblems(declared: unknown): string[] {
+export function actionProblems(declared: unknown, vocabularies?: Manifest['vocabularies']): string[] {
   if (typeof declared !== 'object' || declared === null || Array.isArray(declared)) {
     return ['an action must be an object declaring at least id, label and description.']
   }
@@ -3750,12 +3813,38 @@ export function actionProblems(declared: unknown): string[] {
   } else if (emits?.listed === true && !creates && emits.kind !== KIND_DELETION) {
     problems.push(`${name} declares listed on an action that neither creates nor deletes, so no team command follows it.`)
   }
-  const kinds = [(action as { appliesTo?: unknown }).appliesTo ?? []].flat().map(String)
-  const formless = emits ? kinds.filter((kind) => !actionFormOf(declared, Number(kind), {})) : []
+  const targets = targetsNamedBy(action as { appliesTo?: unknown })
+  for (const { name: named, problem } of targets) {
+    if (problem) problems.push(`${name} applies to "${named}", which ${problem}.`)
+  }
+  const shapes = targets.map(({ name: named, target }) => ({ named, shape: actionShapeOf(declared, target.kind, { vocabularies }) }))
+  const formless = emits ? shapes.filter(({ shape }) => !shape) : []
   if (formless.length) {
     problems.push(
-      `${name} is none of the forms an action takes on ${formless.join(', ')}: a change to a file's field, a comment, a new file, or a file's delete. No consumer offers it.`,
+      `${name} is none of the forms an action takes on ${formless.map(({ named }) => named).join(', ')}: a change to a file's field, a comment, a new file, or a file's delete. No consumer offers it.`,
     )
+  }
+  /*
+    A value no consumer knows is one it shows and never offers (SPEC §7.3), so
+    the app's own people see a field they cannot change and nothing says why.
+  */
+  const required = (action as { input?: { required?: unknown } }).input?.required
+  const values: [string, unknown, string][] = shapes.some(({ shape }) => shape === 'creation')
+    ? Object.entries(properties ?? {}).map(([property, spec]) => [
+        `"${property}"`,
+        spec,
+        Array.isArray(required) && required.includes(property) ? 'and it is required, so no consumer offers the action' : 'so a consumer leaves it out',
+      ])
+    : shapes.some(({ shape }) => shape === 'change' || shape === 'comment')
+      ? [['its input', input, 'so no consumer offers the action']]
+      : []
+  for (const [where, spec, outcome] of values) {
+    const reason = unknownValueOf(spec, vocabularies ?? {})
+    if (reason === 'kind-of-value') {
+      problems.push(`${name} declares ${where} as ${JSON.stringify((spec as { type?: unknown }).type)}, and the kinds of value are "string" and "pubkey", ${outcome}.`)
+    } else if (reason === 'choices' && vocabularies !== undefined) {
+      problems.push(`${name} takes ${where} from ${JSON.stringify((spec as { enum?: unknown }).enum)}, a vocabulary the manifest does not carry, ${outcome}.`)
+    }
   }
   const formats: [string, unknown, boolean][] = [
     // A scalar format means something on a change only: a comment's body is
@@ -3780,6 +3869,37 @@ export function actionProblems(declared: unknown): string[] {
   }
 
   return problems
+}
+
+/**
+ * {@link actionProblems} for every action of a manifest, and what only the whole manifest shows: a list of choices it
+ * does not carry, an id two actions share, and a name in `appliesTo` the manifest does not open. An action is picked by
+ * its id alone (SPEC §7.3), so of two with one id, on two types of one app included, only the first is ever offered. And
+ * only a creation is offered on a file another app opens, so a change to a type spelt wrong is offered nowhere.
+ */
+export function manifestActionProblems(manifest: {
+  actions?: unknown
+  vocabularies?: Manifest['vocabularies']
+  projections?: Record<string, unknown>
+}): string[] {
+  const actions: unknown[] = Array.isArray(manifest.actions) ? manifest.actions : []
+  const ids = actions.map((action) => (action as { id?: unknown } | null)?.id).filter((id) => typeof id === 'string')
+  const shared = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))]
+  return [
+    ...actions.flatMap((action) => actionProblems(action, manifest.vocabularies ?? {})),
+    ...actions.flatMap((action) =>
+      targetsNamedBy((action ?? {}) as { appliesTo?: unknown })
+        .filter(({ name, target, problem }) => {
+          const shape = problem ? undefined : actionShapeOf(action, target.kind, manifest)
+          return shape && shape !== 'creation' && !Object.hasOwn(manifest.projections ?? {}, name)
+        })
+        .map(({ name }) => `${JSON.stringify((action as { id?: unknown }).id)} applies to "${name}", which this manifest does not open. Only a new file is offered on another app's files, so no consumer offers it there.`),
+    ),
+    ...actions
+      .filter((action) => targetsNamedBy((action ?? {}) as { appliesTo?: unknown }).length === 0)
+      .map((action) => `${JSON.stringify((action as { id?: unknown } | null)?.id)} has no appliesTo, so it is offered on no file. Name what it is for, as in your projections.`),
+    ...shared.map((id) => `${JSON.stringify(id)} is the id of more than one action, and an action is picked by its id alone. Give each its own.`),
+  ]
 }
 
 export function pickWidget<T extends string>(
@@ -4351,6 +4471,8 @@ export interface ForeignObject {
   openUrl?: string
   /** What the owning app says we may do to this object. */
   actions: ResolvedAction[]
+  /** The fields it says can be changed that this library can only show ({@link ShownOnlyField}). Absent when there are none. */
+  shownOnly?: ShownOnlyField[]
   /**
    * Names and faces for every pubkey this object shows (FEE-1).
    *
@@ -4591,6 +4713,7 @@ function buildObject(args: {
     }
   }
   const deleted = folded[DELETED_FIELD]
+  const offered = bare ? { actions: [] } : actionsOfFile(manifest, projection, root, folded)
   // What every object carries; the rest is set below only where it applies, one
   // by one and not spread in: a workspace's read builds a thousand of these.
   const object: ForeignObject = {
@@ -4609,7 +4732,7 @@ function buildObject(args: {
     parentRef: parentRefOf(manifest, pointer.kind, root, folded, shape.parent),
     folder: writeFolderOf(root),
     scopedTo: tagValue(root, 'h'),
-    actions: bare ? [] : actionsOfFile(manifest, projection, root, folded),
+    actions: offered.actions,
     viaRecommendation: args.viaRecommendation,
     changedAt,
     changedBy,
@@ -4620,6 +4743,7 @@ function buildObject(args: {
     // detail, and the widget's job is to draw a link, not to know the spec.
     object.openUrl = args.webTemplate?.replace('<bech32>', naddr)
   }
+  if (offered.shownOnly) object.shownOnly = offered.shownOnly
   const namedType = namedTypeOf(root)
   if (namedType) object.namedType = namedType
   if (isHighlight(root)) {
@@ -4659,8 +4783,9 @@ function actionsOfFile(
   projection: Projection,
   root: SignedEvent,
   folded: Record<string, { value: string; format?: ContentFormat }>,
-): ResolvedAction[] {
-  const held: Record<string, string> = {}
+): Pick<ForeignObject, 'actions' | 'shownOnly'> {
+  // No prototype: a field is named by the listing, and one called `constructor` holds nothing.
+  const held: Record<string, string> = Object.create(null)
   // The built-in subtitle too, or a summary seeded at creation shows on the
   // card while `summarize` offers a blank to edit (SPEC §6.12).
   for (const spec of Object.values(withDefaultSubtitle(projection.slots, root.kind)).flat()) {
@@ -4671,9 +4796,15 @@ function actionsOfFile(
     const raw = field ? rawSlotValue(spec, root, folded, false)?.value : undefined
     if (field && raw !== undefined) held[field] = raw
   }
-  return resolveActions(manifest, root.kind, folded).map((action) =>
+  const shown: ShownOnlyField[] = []
+  const actions = resolveActions(manifest, { kind: root.kind, namedType: namedTypeOf(root) }, folded, shown).map((action) =>
     action.current === undefined && action.field ? { ...action, current: held[action.field] } : action,
   )
+  // One the app also offers in a way this library knows can be changed after all.
+  const shownOnly = shown
+    .filter(({ field }) => !actions.some((action) => action.field === field))
+    .map((one) => ({ ...one, current: one.current ?? held[one.field] }))
+  return { actions, ...(shownOnly.length ? { shownOnly } : {}) }
 }
 
 /**
@@ -4796,6 +4927,7 @@ export async function resolveForeignObject(
   if (!resolved) return null
   const plan = planObject(naddr, pointer, resolved, depth, forms)
   if (!plan) return null
+  const target = targetOpened(pointer.kind, options.namedType)
 
   // Beside the object's own read, not after it: the sweep is cached, and cold
   // it would otherwise add a round trip to every resolve that pays for it.
@@ -4805,7 +4937,7 @@ export async function resolveForeignObject(
   const [read, opened, creators, files] = await Promise.all([
     query(plan.filters),
     openedEvents([plan], query, !options.withoutText),
-    creatorsOrNone(pointer.kind, query, cache),
+    creatorsOrNone(target, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA
       ? folderFilesOf(pointer.identifier, query, lookupPeople, cache)
       : undefined,
@@ -4838,7 +4970,7 @@ export async function resolveForeignObject(
     (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
     withAbout([assembled.object], query),
   ])
-  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(target, resolved, creators)), files)
   // Opened without its text: what it says was not read, as the pooled read marks it (APP-11).
   return options.withoutText && plan.opened ? textUnread([object])[0]! : object
 }
@@ -4960,7 +5092,7 @@ export async function resolveForeignObjects(
   const [read, opened, creatorLists, fileLists] = await Promise.all([
     queryChunked(filters, query),
     openedEvents(plans.map(({ plan }) => plan), query, !options.withoutText),
-    Promise.all(kinds.map((kind) => creatorsOrNone(kind, query, cache))),
+    Promise.all(kinds.map((kind) => creatorsOrNone(targetOpened(kind, options.namedType), query, cache))),
     Promise.all(folders.map((folder) => folderFilesOf(folder, query, lookupPeople, cache))),
   ])
   const events = eachOnce([...read, ...opened])
@@ -5033,7 +5165,7 @@ export async function resolveForeignObjects(
     const object = withFiles(
       withBorrowed(
         withPeople(built, own),
-        borrowedActions(plan.pointer.kind, plan.resolved, creatorsByKind.get(plan.pointer.kind) ?? []),
+        borrowedActions(targetOpened(plan.pointer.kind, options.namedType), plan.resolved, creatorsByKind.get(plan.pointer.kind) ?? []),
       ),
       plan.pointer.kind === KIND_CHANNEL_METADATA ? filesByFolder.get(plan.pointer.identifier) : undefined,
     )
@@ -6951,7 +7083,7 @@ async function childOwnersOf(
   cache?: ProjectionCache,
 ): Promise<Set<string>> {
   const { childFilter, resolved } = plan
-  if (!childFilter || resolveActions(resolved.manifest, childFilter.kind, {}).length === 0) return new Set()
+  if (!childFilter || resolveActions(resolved.manifest, { kind: childFilter.kind }, {}).length === 0) return new Set()
   const movedIn = new Set(movedInAddressesOf(answered, childFilter, resolved.manifest.records))
   const authors = new Set([
     ...childRootsOf(answered, childFilter).map((e) => e.pubkey),
@@ -7159,7 +7291,7 @@ function buildChildObject(args: {
     // See the note above: nothing can be declared to act on a regular event, and an event read by its id
     // (`nevent`) may be an older version of its file, its changes unread, so it is offered none either.
     // A child drawn through an app that does not own its kind gets none: they are not its owner's (`childOwnersOf`).
-    actions: addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : [],
+    ...(addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : { actions: [] }),
     viaRecommendation,
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
@@ -7438,7 +7570,7 @@ function containmentFor(
 
   for (const action of manifest.actions ?? []) {
     if (action.emits.toAddressOf !== 'self') continue
-    if (!asArray(action.appliesTo).includes(String(containerKind))) continue
+    if (!actionAppliesTo(action, { kind: containerKind })) continue
     return { childKind: action.emits.kind, linkTag: action.emits.setTag ?? 'a' }
   }
   return null
@@ -7938,7 +8070,8 @@ function buildCreationEvent(args: {
     return `"${declared.label}" takes a form: ${Object.keys(properties).join(', ')}.`
   }
 
-  const allowed = Object.keys(properties)
+  // The form's fields, as `resolveActions` offers them: one whose value this library does not know is never written.
+  const allowed = Object.keys(properties).filter((name) => !unknownValueOf(properties[name], args.vocabularies))
   for (const name of Object.keys(value)) {
     if (!allowed.includes(name)) {
       return `"${name}" is not a field of "${declared.label}" — it takes ${allowed.join(', ')}.`
@@ -8065,8 +8198,9 @@ export interface ActionEventArgs {
   address: string
   /**
    * The type of a named-type file (`kind:30852`), the `k` of its first
-   * record: a change to one says it in `K` (§6.2), and its address does not
-   * carry it. Not needed for the four base kinds.
+   * record: it says which of the app's actions are this file's (§7.3), a change
+   * says it in `K` (§6.2), and the address does not carry it. Only a comment is
+   * built without it. Not needed for the four base kinds.
    */
   type?: string
   /** Author of the object — needed for NIP-22's `P`/`p` tags. */
@@ -8252,9 +8386,14 @@ function buildOneActionEvent(args: ActionEventArgs): UnsignedActionEvent | strin
   const declared = manifest.actions?.find((a) => a.id === actionId)
   if (!declared) return `This app does not offer "${actionId}".`
 
-  const appliesTo = Array.isArray(declared.appliesTo) ? declared.appliesTo : [declared.appliesTo]
-  if (!appliesTo.includes(String(kind))) {
-    return `"${declared.label}" does not apply to a kind ${kind}.`
+  if (kind === KIND_NAMED_FILE && args.type === undefined) {
+    // A file whose type the caller did not pass: nothing says this action is for it. A comment is written the same on
+    // every file and names no type, so it needs none.
+    if (!appliesToANamedType(declared) || actionShapeOf(declared, kind, manifest) !== 'comment') {
+      return `"${declared.label}" was not saved: this file's type is not known.`
+    }
+  } else if (!actionAppliesTo(declared, { kind, namedType: args.type })) {
+    return kind === KIND_NAMED_FILE ? `"${declared.label}" is not an action for ${args.type}.` : `"${declared.label}" does not apply to a kind ${kind}.`
   }
   if (!actionFormOf(declared, kind, manifest)) return `"${declared.label}" can’t be done from here.`
 

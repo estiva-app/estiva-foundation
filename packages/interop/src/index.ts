@@ -88,6 +88,7 @@ export {
   pickWidget,
   widgetChainProblem,
   actionProblems,
+  manifestActionProblems,
   folderOf,
   MIN_ACTION_DESCRIPTION,
   CLOSED_WIDGETS,
@@ -121,6 +122,7 @@ export {
   type FolderRecord,
   type ResolvedSlot,
   type ResolvedAction,
+  type ShownOnlyField,
   type ResolvedOption,
   type ActionFormField,
   type ProseFormat,
@@ -129,6 +131,8 @@ export {
   ACTION_EFFECTS,
   type UnsignedActionEvent,
 } from './projection.js'
+/** Which files an action is for (SPEC §7.3): the one test, for an app that reads a manifest itself. */
+export { actionAppliesTo, type ActionTarget, type UnknownValue } from './actionForms.js'
 
 /**
  * SPEC §6.7's nesting, drawn from one Folder listing: roots, children,

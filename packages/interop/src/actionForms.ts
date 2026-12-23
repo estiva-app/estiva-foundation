@@ -14,7 +14,7 @@
  *
  * Decided in the order the builder branches in, so what is checked is what is built.
  */
-import { FILE_KINDS } from '@estiva-app/protocol'
+import { BASE_TYPE_OF_KIND, FILE_KINDS } from '@estiva-app/protocol'
 import type { ManifestAction } from './projection.js'
 
 const KIND_DELETION = 5
@@ -55,7 +55,7 @@ const PROTOCOL_TAGS: ReadonlySet<string> = new Set([
 const objectOf = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 
-/** A list of options under its own name, each with a value and a label to show; or none under that name. */
+/** A list of options under its own name, each with a value and a label to show; or none under that name ({@link unknownValueOf}). */
 function vocabularyIsReadable(name: unknown, vocabularies: unknown): boolean {
   if (name === undefined) return true
   if (typeof name !== 'string') return false
@@ -90,7 +90,7 @@ function writesFileChanges(records: unknown): boolean {
  * A field an app may name: not `form`, which says what type a file is (SPEC §6.15), and none with a `:`, which is how
  * the protocol names a field of its own, one per person, file or milestone (§6.14, §11.8, TYPES.md).
  */
-const isAppField = (field: unknown): field is string => typeof field === 'string' && field !== '' && field !== 'form' && !field.includes(':')
+export const isAppField = (field: unknown): field is string => typeof field === 'string' && field !== '' && field !== 'form' && !field.includes(':')
 
 /** A person is picked from the people, never from options a listing names (SPEC §7.3, `type: "pubkey"`). */
 const personHasNoOptions = (input: Record<string, unknown>): boolean => input.type !== 'pubkey' || input.enum === undefined
@@ -126,8 +126,84 @@ function startsAConversation(emits: Record<string, unknown>, properties: Record<
   )
 }
 
-/** Which of the forms an action takes on a `kind`, or undefined when it takes none. */
+/** What an action is used on: a file as it is now (SPEC §6.15), its kind and, for a `30852`, its type, or a team. */
+export interface ActionTarget {
+  kind: number
+  /** A `30852`'s type, the `k` of its first record. */
+  namedType?: string
+}
+
+/** Names of the four base types, whose files are named by their kind number and never by these. */
+const BASE_TYPES: readonly string[] = Object.values(BASE_TYPE_OF_KIND)
+
+const isKindNumber = (key: string): boolean => /^\d+$/.test(key)
+
+/**
+ * The name an action's `appliesTo` says a file or a team by (SPEC §7.3): the one its app's listing opens it by, so a
+ * type's name for a `30852` and the kind's number for anything else. Undefined for a `30852` whose type is not known.
+ */
+export function actionKeyOf({ kind, namedType }: ActionTarget): string | undefined {
+  if (kind !== KIND_NAMED_FILE) return String(kind)
+  return namedType && !isKindNumber(namedType) && !BASE_TYPES.includes(namedType) ? namedType : undefined
+}
+
+const namedBy = (action: { appliesTo?: unknown }): unknown[] => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo])
+
+/**
+ * Whether an action is one for this file or team (SPEC §7.3): its `appliesTo` holds exactly the name above. The one
+ * test, for whoever reads a manifest: `"30852"` is every named type at once, and matches none of them.
+ */
+export function actionAppliesTo(action: { appliesTo?: unknown }, target: ActionTarget): boolean {
+  const key = actionKeyOf(target)
+  return key !== undefined && namedBy(action).includes(key)
+}
+
+/** Whether an action is one for some named type, which one its caller does not know. */
+export const appliesToANamedType = (action: { appliesTo?: unknown }): boolean =>
+  namedBy(action).some((key) => typeof key === 'string' && actionKeyOf({ kind: KIND_NAMED_FILE, namedType: key }) !== undefined)
+
+/** What is wrong with each name in an action's `appliesTo` that no file is ever named by, and the kind each other one is. */
+export function targetsNamedBy(action: { appliesTo?: unknown }): { target: ActionTarget; name: string; problem?: string }[] {
+  return namedBy({ appliesTo: action.appliesTo ?? [] }).map((one) => {
+    const name = String(one)
+    if (name === String(KIND_NAMED_FILE)) {
+      return { name, target: { kind: KIND_NAMED_FILE }, problem: 'matches no file: every named type shares that kind. Name the type, such as "acme.invoice"' }
+    }
+    if (isKindNumber(name)) return { name, target: { kind: Number(name) } }
+    const base = Object.entries(BASE_TYPE_OF_KIND).find(([, type]) => type === name)
+    if (base) return { name, target: { kind: Number(base[0]) }, problem: `matches no file. Write "${base[0]}", the number for that type` }
+    return { name, target: { kind: KIND_NAMED_FILE, namedType: name } }
+  })
+}
+
+/**
+ * Why this library cannot offer a value (SPEC §7.3): it does not know its kind (`type: "date"`), or its choices are in a
+ * vocabulary the manifest does not carry. Such a value is shown and never written: a text box for it would let a person
+ * put words where the app keeps something else.
+ */
+export type UnknownValue = 'kind-of-value' | 'choices'
+
+export function unknownValueOf(declared: unknown, vocabularies: unknown): UnknownValue | undefined {
+  const spec = objectOf(declared)
+  if (spec?.type !== undefined && spec.type !== 'string' && spec.type !== 'pubkey') return 'kind-of-value'
+  const all = objectOf(vocabularies)
+  return typeof spec?.enum === 'string' && !(all && Object.hasOwn(all, spec.enum)) ? 'choices' : undefined
+}
+
+/**
+ * Which of the forms an action takes on a `kind`, or undefined when it takes none: its shape is one of the forms, and
+ * this library knows every value it needs. A creation still stands when only a property it does not need is unknown.
+ */
 export function actionFormOf(declared: unknown, kind: number, context: FormContext): ActionForm | undefined {
+  const shape = actionShapeOf(declared, kind, context)
+  if (!shape || shape === 'deletion') return shape
+  const input = objectOf(objectOf(declared)?.input)
+  const needed = shape === 'creation' ? ((input?.required ?? []) as string[]).map((name) => objectOf(input?.properties)?.[name]) : [input]
+  return needed.some((value) => unknownValueOf(value, context.vocabularies)) ? undefined : shape
+}
+
+/** {@link actionFormOf} before asking whether its values are known: what a `type` or an `enum` this library cannot read is on. */
+export function actionShapeOf(declared: unknown, kind: number, context: FormContext): ActionForm | undefined {
   const action = objectOf(declared)
   const emits = objectOf(action?.emits)
   if (!action || !emits || typeof action.id !== 'string' || typeof action.label !== 'string') return undefined
