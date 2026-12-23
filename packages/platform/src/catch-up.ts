@@ -21,14 +21,17 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-list-catches-up-with-nip-77-too.md
  */
 import type { ReconcileOutcome, SignedEvent } from '@estiva-app/protocol'
-import type { EventSnapshot, SnapshotFilter } from './event-snapshot.js'
+import { askClock, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 import { isRateLimited, MIN_BACKOFF_MS, retryHintMs } from './refresh.js'
 
 /** What a catch-up needs of the relay. Peek's `LiveRelay` and its read path provide it. */
+/** A comparison's outcome; `askedAt` ({@link askClock}) when an earlier one answers for this, said by who reuses it. */
+export type TimedOutcome = ReconcileOutcome & { askedAt?: number }
+
 export interface CatchUpRelay {
   /** Whether the relay speaks NIP-77: `77` in its NIP-11 `supported_nips` ({@link relaySpeaksNip77}). */
   speaksNip77(): boolean | Promise<boolean>
-  reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<ReconcileOutcome>
+  reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome>
   /** A plain read to its end (EOSE): the fallback, and how missing ids are fetched. */
   query(filters: SnapshotFilter[]): Promise<SignedEvent[]>
 }
@@ -118,7 +121,7 @@ function withoutLimit(filter: SnapshotFilter): SnapshotFilter {
   return rest
 }
 
-type Reconciled = { need: string[]; have: string[] } | null
+type Reconciled = { need: string[]; have: string[]; askedAt?: number } | null
 
 /**
  * Reconcile `filter` against what the copy holds in it. A relay that calls it
@@ -147,7 +150,7 @@ async function reconcileSplitting(
     spent += retryMs
     outcome = await compare()
   }
-  if (outcome.ok) return { need: outcome.need, have: outcome.have }
+  if (outcome.ok) return { need: outcome.need, have: outcome.have, askedAt: outcome.askedAt }
   if (outcome.reason !== 'blocked' || splits <= 0) return null
   const from = typeof filter.since === 'number' ? filter.since : 0
   // Past the newest held event too: one dated ahead of this clock must stay in the newer half's set.
@@ -214,6 +217,7 @@ export async function catchUp(
       // with its file (THE-9). A relay that refuses it, or calls it too big, is asked plainly.
       const list = asked.fields !== undefined
       const heldOf = (filter: SnapshotFilter) => snapshot.held(list ? filter : withoutLimit(filter))
+      const askedAt = askClock()
       const all = speaks ? heldOf(asked) : null
       if (!all || all.length < smallestHeld) {
         askAgain.push(asked)
@@ -237,14 +241,16 @@ export async function catchUp(
         return
       }
       const fetched = await fetchByIds(relay, diff.need, fetchOptions)
-      snapshot.caughtUp(asked, reconciled, fetched, diff.have)
+      snapshot.caughtUp(asked, reconciled, fetched, diff.have, held, diff.askedAt ?? askedAt)
       result.fetched += fetched.length
       result.dropped += diff.have.length
       // Only what the relay just compared counts: an older event the copy still holds below the window was never
       // checked, and may be deleted or out of reach now (THE-6 /land).
       const windowed = limit !== undefined && reconciled.since !== asked.since
       const since = windowed ? (reconciled.since as number) : -Infinity
-      const current = (heldOf(asked) ?? [])
+      // A list's answer is this comparison's own: the copy may have heard otherwise of a file meanwhile, and not know.
+      const gone = new Set(list ? diff.have : [])
+      const current = (list ? [...held.filter((event) => !gone.has(event.id)), ...fetched] : (heldOf(asked) ?? []))
         .filter((event) => event.created_at >= since)
         .sort(byRelayOrder)
       // Gone events left the window short and the copy cannot say what was older: ask instead.
@@ -258,8 +264,9 @@ export async function catchUp(
   )
 
   if (askAgain.length) {
+    const asked = askClock()
     const answer = await relay.query(askAgain)
-    snapshot.absorb(askAgain, answer)
+    snapshot.absorb(askAgain, answer, { asked, arrived: askClock() })
     result.asked = askAgain.length
     for (const event of answer) out.set(event.id, event)
   }

@@ -12,6 +12,7 @@ import {
   answerFromCopy,
   createEventSnapshot,
   indexedDbSnapshotStorage,
+  snapshotListKey,
   snapshotScope,
   type EventSnapshot,
   type SnapshotTimers,
@@ -210,7 +211,7 @@ describe('a set of files read by their ids alone, every form each may have had',
     const reload = await pageLoad()
     // The catch-up finds three more first records under the id; the list now holds as many as the read's limit.
     const { limit: _limit, ...reconciled } = ONE
-    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [])
+    reload.caughtUp(ONE, reconciled, [SAME, event(30842, [['d', 'note']]), event(30851, [['d', 'note']])], [], reload.held(ONE)!, performance.now())
     assert.equal(answerFromCopy(reload, [ONE]), null)
   })
 
@@ -428,6 +429,106 @@ describe('the copy kept in blocks (0.19)', () => {
 
     const read = await indexedDbSnapshotStorage(device).load(SCOPE)
     assert.deepEqual(read.record?.events.map((s) => s.event.id), [ROADMAP.id])
+  })
+
+  it('a page whose files the copy let go says none was had and that data was let go, also after the next reload', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, maxListedFiles: 1, noteHeldAtOpen: true })
+    const one = (d: string) => ({ kinds: [30850], authors: [ME], '#d': [d], limit: 1, fields: 'newest' })
+    const first = open()
+    await first.ready
+    first.absorb([one('plan')], [PLAN])
+    await first.flush()
+    const kept = open()
+    const otherTab = open()
+    await Promise.all([kept.ready, otherTab.ready])
+    kept.noteAsked([one('plan')])
+    assert.deepEqual(kept.heldAtOpen(), { had: 'all', letGo: false })
+    kept.absorb([one('roadmap')], [ROADMAP])
+    await kept.flush()
+    // A tab open since before saves an event of its own: it does not unsay what this one let go.
+    otherTab.absorb([TEAMS], [TEAM])
+    await otherTab.flush()
+
+    for (let reload = 0; reload < 2; reload++) {
+      const again = open()
+      await again.ready
+      again.noteAsked([one('plan')])
+      assert.deepEqual(again.heldAtOpen(), { had: 'none', letGo: true })
+      again.absorb([one('roadmap')], [ROADMAP, RENAMED])
+      await again.flush()
+    }
+  })
+
+  it('a list whose events were trimmed is not one the copy had, until it is answered again', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, maxEvents: 3, noteHeldAtOpen: true })
+    const plans = { kinds: [30850], fields: 'newest' }
+    const had = async (asked: Record<string, unknown>) => {
+      const copy = open()
+      await copy.ready
+      copy.noteAsked([asked])
+      return copy.heldAtOpen()
+    }
+    const first = open()
+    await first.ready
+    first.absorb([plans], [PLAN, RENAMED])
+    await first.flush()
+    assert.deepEqual(await had(plans), { had: 'all', letGo: false })
+
+    const otherTab = open()
+    await otherTab.ready
+    first.absorb([TEAMS], [TEAM, event(39000, [['d', 'team-2']])])
+    first.noteAsked([plans])
+    assert.deepEqual(first.heldAtOpen(), { had: 'none', letGo: true }, 'trimmed on this page, then asked')
+    await first.flush()
+    assert.deepEqual(await had(plans), { had: 'none', letGo: true })
+    // A tab open since before saves its lists, with the trimmed one as it knew it.
+    otherTab.absorb([{ kinds: [30851], fields: 'newest' }], [])
+    await otherTab.flush()
+    assert.deepEqual(await had(plans), { had: 'none', letGo: true })
+    first.absorb([plans], [PLAN])
+    await first.flush()
+    assert.deepEqual(await had(plans), { had: 'all', letGo: true })
+  })
+
+  it('a list whose events were all trimmed long ago is still not one the copy had', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, maxEvents: 10, noteHeldAtOpen: true })
+    const plans = { kinds: [30850], fields: 'newest' }
+    const first = open()
+    await first.ready
+    first.absorb([plans], [PLAN, RENAMED])
+    first.absorb([{ kinds: [9] }], Array.from({ length: 5_500 }, (_, i) => event(9, [['h', String(i)]])))
+    await first.flush()
+    first.absorb([{ kinds: [1] }], Array.from({ length: 5_500 }, (_, i) => event(1, [['h', String(i)]])))
+    await first.flush()
+    const again = open()
+    await again.ready
+    again.noteAsked([plans])
+    assert.deepEqual(again.heldAtOpen(), { had: 'none', letGo: true })
+  })
+
+  it('a copy from before it said so has let data go when it is full, and files do not count as lists', async () => {
+    const letGo = async (keys: number, maxLists: number) => {
+      const lists = Object.fromEntries(Array.from({ length: keys }, (_, i) => [snapshotListKey({ kinds: [30850], authors: [ME], '#d': [`f${i}`], fields: 'newest' })!, []]))
+      const storage = { load: async () => ({ epoch: 0, record: { version: 1, events: [], filters: [], lists } }), save: async () => {}, clear: async () => {} }
+      const copy = createEventSnapshot({ storage, scope: SCOPE, version: 1, timers: still, maxLists, noteHeldAtOpen: true })
+      await copy.ready
+      return copy.heldAtOpen()?.letGo
+    }
+    assert.equal(await letGo(3, 3), true)
+    assert.equal(await letGo(4, 3), false, 'written by 0.32, one key a file')
+    assert.equal(await letGo(2, 3), false)
+  })
+
+  it('a question a wider answer covers is one the copy had', async () => {
+    const open = () => createEventSnapshot({ storage: indexedDbSnapshotStorage(device), scope: SCOPE, version: 1, timers: still, noteHeldAtOpen: true })
+    const first = open()
+    await first.ready
+    first.absorb([{ kinds: [39000], '#d': ['team-1', 'team-2'] }], [TEAM])
+    await first.flush()
+    const again = open()
+    await again.ready
+    again.noteAsked([{ kinds: [39000], '#d': ['team-1'] }])
+    assert.equal(again.heldAtOpen()?.had, 'all')
   })
 
   it('negative control: a save after a sign-out writes nothing', async () => {

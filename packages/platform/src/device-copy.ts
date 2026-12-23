@@ -21,10 +21,13 @@ import type { SignedEvent } from '@estiva-app/protocol'
 import type { CaughtUpAt, CaughtUpStorage } from './caught-up-at.js'
 import { answerFromCopy, byRelayOrder } from './copy-catch-up.js'
 import {
+  askClock,
   createEventSnapshot,
+  type CopyHad,
   snapshotRecordFromRows,
   snapshotScope,
   type EventSnapshot,
+  type HeardAt,
   type SnapshotStorage,
   type StoredSnapshotBlock,
   type StoredSnapshotMeta,
@@ -84,6 +87,8 @@ export interface DeviceCopyOptions {
   mark?(step: DeviceCopyStep): void
   /** Runs `run` when the tab is idle: `requestIdleCallback` by default. Answers are kept there, never in front of a click. */
   whenIdle?(run: () => void): void
+  /** Note what each page load asks for, for {@link DeviceCopy.heldAtOpen}. Off by default. */
+  noteHeldAtOpen?: boolean
   /** A clock for the idle slot's length: `performance.now` by default. */
   now?(): number
   timers?: DeviceCopyTimers
@@ -116,6 +121,8 @@ export interface DeviceCopy {
    * nothing kept on a guess.
    */
   keptAtOpen(): boolean | undefined
+  /** For the page-open timing, with `noteHeldAtOpen`: {@link EventSnapshot.heldAtOpen}, `undefined` when not known. */
+  heldAtOpen(): { had?: CopyHad; letGo: boolean } | undefined
   /**
    * The copy, once read, for a reopen's catch-up: `null` on an open that found it empty (a first open, or the first
    * after a sign-out), for a copy not this person's, and for one not read within the wait. With `firstOpen`, the open
@@ -126,10 +133,13 @@ export interface DeviceCopy {
   isOpen(snapshot: EventSnapshot): boolean
   /** What the copy holds for these filters, or `null` when it has never seen the relay answer them, or nobody is signed in. */
   read(filters: Record<string, unknown>[]): Promise<SignedEvent[] | null>
-  /** Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. */
-  keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
+  /**
+   * Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. Called as
+   * the answer arrives, with when it was asked ({@link askClock}): one asked before another may arrive after it.
+   */
+  keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt?: number): void
   /** A list read paged to its end: the copy then answers it whole. Kept after the pages it is made of. */
-  keepWholeList(filter: Record<string, unknown>, events: SignedEvent[]): void
+  keepWholeList(filter: Record<string, unknown>, events: SignedEvent[], askedAt?: number): void
   /** The person's own plaintext of a ciphertext the copy holds: a ciphertext always decrypts to the same text. */
   plaintextOf(ciphertext: string): string | undefined
   keepPlaintext(ciphertext: string, plaintext: string): void
@@ -208,10 +218,15 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     return Promise.race([promise, new Promise<undefined>((resolve) => timers.setTimeout(() => resolve(undefined), ms))])
   }
 
+  const heardSince = (askedAt: number | undefined): HeardAt => {
+    const arrived = askClock()
+    return { asked: askedAt ?? arrived, arrived }
+  }
+
   /** Relay answers waiting to be kept: taken in when the tab is idle, never in front of a click. */
-  const toKeep: { snapshot: EventSnapshot; filters: Record<string, unknown>[]; events: SignedEvent[]; noted: number }[] = []
+  const toKeep: { snapshot: EventSnapshot; filters: Record<string, unknown>[]; events: SignedEvent[]; noted: number; heard: HeardAt }[] = []
   /** Whole lists waiting to be kept, each after the pages it is made of. */
-  const toKeepWhole: { snapshot: EventSnapshot; filter: Record<string, unknown>; events: SignedEvent[] }[] = []
+  const toKeepWhole: { snapshot: EventSnapshot; filter: Record<string, unknown>; events: SignedEvent[]; heard: HeardAt }[] = []
   let keeping = false
 
   function keepWhenIdle(): void {
@@ -222,12 +237,12 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
       const started = now()
       // About one frame's work per idle slot, in the order the answers came.
       while (toKeep.length && now() - started < 12) {
-        const { snapshot, filters, events } = toKeep.shift()!
-        if (snapshot === current?.snapshot && !leaving) snapshot.absorb(filters, events)
+        const { snapshot, filters, events, heard } = toKeep.shift()!
+        if (snapshot === current?.snapshot && !leaving) snapshot.absorb(filters, events, heard)
       }
       while (!toKeep.length && toKeepWhole.length && now() - started < 12) {
-        const { snapshot, filter, events } = toKeepWhole.shift()!
-        if (snapshot === current?.snapshot && !leaving) snapshot.keepWholeList(filter, events)
+        const { snapshot, filter, events, heard } = toKeepWhole.shift()!
+        if (snapshot === current?.snapshot && !leaving) snapshot.keepWholeList(filter, events, heard)
       }
       if (toKeep.length || toKeepWhole.length) keepWhenIdle()
     })
@@ -329,7 +344,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
         },
         clear: () => base.clear(),
       }
-      const snapshot = createEventSnapshot({ storage: held, scope, version })
+      const snapshot = createEventSnapshot({ storage: held, scope, version, noteHeldAtOpen: options.noteHeldAtOpen })
       current = { scope, snapshot }
       keptBeforeOpen = undefined
       options.mark?.('open')
@@ -358,6 +373,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     leaving: () => leaving,
     wasKept: () => keptBeforeOpen === true && !leaving,
     keptAtOpen: () => (leaving ? undefined : keptBeforeOpen),
+    heldAtOpen: () => (leaving ? undefined : current?.snapshot.heldAtOpen()),
 
     async toCatchUp(relayUrl, pubkey, { firstOpen = false } = {}) {
       const snapshot = current?.snapshot
@@ -373,20 +389,25 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     async read(filters) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return null
+      snapshot.noteAsked(filters)
       await settled(snapshot.ready, readyWaitMs)
       return current?.snapshot === snapshot && !leaving ? answerWithOpens(snapshot, filters) : null
     },
 
-    keep(filters, events) {
+    keep(filters, events, askedAt) {
       if (!current || leaving) return
-      toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted() })
+      current.snapshot.noteAsked(filters)
+      toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted(), heard: heardSince(askedAt) })
       keepWhenIdle()
     },
 
-    keepWholeList(filter, events) {
+    keepWholeList(filter, events, askedAt) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return
-      toKeepWhole.push({ snapshot, filter, events })
+      // Its pages were asked with a `limit`, which no copy holds: the list itself is what the page asked.
+      const { limit: _limit, until: _until, ...whole } = filter
+      snapshot.noteAsked([whole])
+      toKeepWhole.push({ snapshot, filter, events, heard: heardSince(askedAt) })
       keepWhenIdle()
     },
 

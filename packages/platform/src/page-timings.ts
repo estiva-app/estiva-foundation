@@ -30,6 +30,7 @@
  * so a tab opening pages all day never crowds out a crash report.
  */
 import type { FetchLike } from './error-reports.js'
+import type { CopyHad } from './event-snapshot.js'
 import { installOpenTally, type RelayLane, type TallyMarks } from './open-tally.js'
 
 /** How a page was opened: a page load that was not a reload, a reload, or a navigation inside the app. */
@@ -76,6 +77,13 @@ export interface PageTimingBody {
   relayAsks?: number
   /** Page loads in an app that keeps a copy: whether it held anything before the open. */
   kept?: boolean
+  /**
+   * Page loads in an app that keeps a copy: how much of what the page asked for it had, and whether it has let data go
+   * to make room since it was started empty.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-page-load-timing-also-says-how-much-of-the-page-the-saved-copy-had-and-whether-the-copy-ever-let-data-go.md
+   */
+  copyHad?: CopyHad
+  copyLetGo?: boolean
   /**
    * The open's slowest relay request: how long it waited inside the open, what kind of request it was, whether the
    * live connection was not open yet when it was asked, and the kinds of event it asked for.
@@ -189,6 +197,8 @@ export interface PageTimerOptions {
   tally?: {
     /** Page loads: whether the copy on the device held anything before the open. */
     kept?: () => boolean | undefined
+    /** Page loads: `DeviceCopy.heldAtOpen`. */
+    held?: () => { had?: CopyHad; letGo: boolean } | undefined
   }
   /** At most this many timings per tab in an hour. Default 120. */
   maxPerHour?: number
@@ -298,6 +308,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
     }
     let spent: ReturnType<NonNullable<typeof tally>['finish']>
     let kept: boolean | undefined
+    let copy: { had?: CopyHad; letGo: boolean } | undefined
     try {
       if (tally) {
         const marks: TallyMarks = {}
@@ -309,6 +320,7 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
           if (codeAt !== undefined && typeof copied === 'number' && copied > codeAt) marks.copy = [codeAt, copied]
           const k = options.tally?.kept?.()
           if (typeof k === 'boolean') kept = k
+          copy = options.tally?.held?.()
         }
         spent = tally.finish(at, marks)
       }
@@ -350,6 +362,8 @@ export function createPageTimer(options: PageTimerOptions): PageTimer {
         }
       }
       if (kept !== undefined) body.kept = kept
+      if (copy?.had) body.copyHad = copy.had
+      if (copy) body.copyLetGo = copy.letGo
       const go = (told: boolean) => {
         if (!held.delete(go)) return
         // Freezes the page cannot know yet, or of a page before this one (sign-in), are left out: never "none".

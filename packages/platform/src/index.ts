@@ -85,6 +85,7 @@ export {
   type CatchUpOptions,
   type CatchUpRelay,
   type CatchUpResult,
+  type TimedOutcome,
 } from './catch-up.js'
 export {
   LIST_SMALLEST_HELD,
@@ -142,10 +143,12 @@ export {
 } from './socket-reader.js'
 export {
   SNAPSHOT_MAX_EVENTS,
+  SNAPSHOT_MAX_LISTED_FILES,
   SNAPSHOT_MAX_LISTS,
   SNAPSHOT_RELAY_MAX_LIMIT,
   SNAPSHOT_SAVE_AFTER_MS,
   SNAPSHOT_SEEN_REFRESH_MS,
+  askClock,
   createEventSnapshot,
   indexedDbSnapshotStorage,
   matchesSnapshotFilter,
@@ -159,6 +162,8 @@ export {
   type StoredSnapshotMeta,
   type EventSnapshot,
   type EventSnapshotOptions,
+  type CopyHad,
+  type HeardAt,
   type IdbFactoryLike,
   type SnapshotChange,
   type SnapshotFilter,

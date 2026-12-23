@@ -1,5 +1,35 @@
 # @estiva-app/platform
 
+## 0.33.0 — 2026-12-23
+
+- A page load's timing can say how much of what the page asked for the copy had when it was opened (`copyHad`: `all`,
+  `some` or `none`), and whether the copy has let data go to make room since it was started empty (`copyLetGo`).
+  So a page that lost its saved data is told apart from a first visit and from a slow relay (LEAFO-11).
+- To send them, an app makes its copy with `noteHeldAtOpen: true` and gives its timer
+  `tally: { held: copy.heldAtOpen }`. What counts is what the page reads from the copy or keeps in it; a catch-up's
+  own questions are not counted yet. Nothing changes for an app that does neither.
+
+## 0.32.0 — 2026-12-23
+
+The copy on the device remembers a list that names its files by `#d` file by file: each file's share of the last answer
+that named it, in whatever set it was asked (Leaf opens instantly, LEAFO-11). It remembered each set before. The sets
+change as the files do, so old ones piled up: 307 of the limit of 500 after 40 screens in Leaf. Past the limit the copy
+let go of lists an earlier page still needed, without a word.
+
+- A page opened first is still answered from the copy after a day of others.
+- A rename or a deletion learnt in one set shows in every other set that names the file.
+- `SNAPSHOT_MAX_LISTS` (500) now counts only lists that name no file. `SNAPSHOT_MAX_LISTED_FILES` (10,000, option
+  `maxListedFiles`) bounds the files, the least recently answered forgotten first.
+- An answer is remembered with when it was asked and when it arrived. One older than what the copy already heard of a
+  file changes nothing; when two overlapped and only one lists the file, it is asked again. So an answer taken
+  in late cannot bring back a deleted file.
+- A catch-up settles a list from the events the relay compared (`caughtUp` takes them, and when it asked).
+- A file whose first record has left the copy is asked for, never answered as "no such file".
+- A copy stored by an earlier version is split as it is read; no app needs a new `version`.
+
+An app passes the time through: `ListReadRelay.onAnswer` and `onWhole` now say when the question was asked
+(`askedAt`, by `askClock`), and `DeviceCopy.keep` and `keepWholeList` take it. Left out, an answer counts as asked when it arrived.
+
 ## 0.31.1 — 2026-12-23
 
 A file opened from the copy (`answersOpens`) comes with every change of it the copy holds, not only those in the last
