@@ -217,7 +217,8 @@ says can be changed and this library cannot change, each with its `field`,
 `label`, `current` value and `reason`: `'kind-of-value'`, a `type` it does not
 know such as `"date"`, or `'choices'`, a vocabulary the manifest does not carry.
 Draw the value with no control. It is never among `actions`, so there is nothing
-to draw a text box for.
+to draw a text box for. `label` is the action's caption, such as "Change stage", so
+where one of the object's slots or `meta` draws the same field, use that label.
 
 **Check the string.** `buildActionEvent` returns `UnsignedActionEvent | string`,
 and the string is why it refused — an undeclared field, a required one left
@@ -332,8 +333,8 @@ itself asks `actionAppliesTo(action, { kind, namedType })`, the test this librar
 uses. Each `id` is used once in a manifest, across all its types.
 
 `manifestActionProblems(manifest)` names every action no app will offer and why: a
-form or a kind of value it does not know, a name that matches no file, a
-vocabulary that is missing, an `id` used twice. Run it before you publish.
+form or a kind of value it does not know, a name that matches no file or that your
+`projections` do not open, a vocabulary that is missing, an `id` used twice. Run it before you publish.
 `actionProblems` is the same for one action.
 
 ### Actions that delete

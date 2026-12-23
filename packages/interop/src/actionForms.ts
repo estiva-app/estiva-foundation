@@ -167,11 +167,11 @@ export function targetsNamedBy(action: { appliesTo?: unknown }): { target: Actio
   return namedBy({ appliesTo: action.appliesTo ?? [] }).map((one) => {
     const name = String(one)
     if (name === String(KIND_NAMED_FILE)) {
-      return { name, target: { kind: KIND_NAMED_FILE }, problem: 'is the kind every named type shares, so it matches no file. Name the type, such as "acme.invoice"' }
+      return { name, target: { kind: KIND_NAMED_FILE }, problem: 'matches no file: every named type shares that kind. Name the type, such as "acme.invoice"' }
     }
     if (isKindNumber(name)) return { name, target: { kind: Number(name) } }
     const base = Object.entries(BASE_TYPE_OF_KIND).find(([, type]) => type === name)
-    if (base) return { name, target: { kind: Number(base[0]) }, problem: `is a base type, which is named by its kind. Write "${base[0]}"` }
+    if (base) return { name, target: { kind: Number(base[0]) }, problem: `matches no file. Write "${base[0]}", the number for that type` }
     return { name, target: { kind: KIND_NAMED_FILE, namedType: name } }
   })
 }

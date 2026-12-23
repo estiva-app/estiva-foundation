@@ -1060,6 +1060,7 @@ export interface ResolvedAction {
  * A field the file's app says can be changed, and this library cannot change (SPEC §7.3): a kind of value it does not
  * know, or choices the listing does not carry. Beside the actions and never one of them, so an app that draws a text
  * box for whatever it does not recognise has nothing to draw one for. `current` is what the field holds, as written.
+ * `label` is the action's caption ("Change stage"), not the field's name: a slot that draws the field has its own.
  */
 export interface ShownOnlyField {
   field: string
@@ -3812,7 +3813,7 @@ export function actionProblems(declared: unknown, vocabularies?: Manifest['vocab
   }
   const targets = targetsNamedBy(action as { appliesTo?: unknown })
   for (const { name: named, problem } of targets) {
-    if (problem) problems.push(`${name} applies to "${named}", which ${problem}. No consumer offers it there.`)
+    if (problem) problems.push(`${name} applies to "${named}", which ${problem}.`)
   }
   const shapes = targets.map(({ name: named, target }) => ({ named, shape: actionShapeOf(declared, target.kind, { vocabularies }) }))
   const formless = emits ? shapes.filter(({ shape }) => !shape) : []
@@ -3870,15 +3871,31 @@ export function actionProblems(declared: unknown, vocabularies?: Manifest['vocab
 
 /**
  * {@link actionProblems} for every action of a manifest, and what only the whole manifest shows: a list of choices it
- * does not carry, and an id two actions share. An action is picked by its id alone (SPEC §7.3), so of two with one id,
- * on two types of one app included, only the first is ever built.
+ * does not carry, an id two actions share, and a name in `appliesTo` the manifest does not open. An action is picked by
+ * its id alone (SPEC §7.3), so of two with one id, on two types of one app included, only the first is ever built. And
+ * only a creation is offered on a file another app opens, so a change to a type spelt wrong is offered nowhere.
  */
-export function manifestActionProblems(manifest: { actions?: unknown; vocabularies?: Manifest['vocabularies'] }): string[] {
+export function manifestActionProblems(manifest: {
+  actions?: unknown
+  vocabularies?: Manifest['vocabularies']
+  projections?: Record<string, unknown>
+}): string[] {
   const actions: unknown[] = Array.isArray(manifest.actions) ? manifest.actions : []
   const ids = actions.map((action) => (action as { id?: unknown } | null)?.id).filter((id) => typeof id === 'string')
   const shared = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))]
   return [
     ...actions.flatMap((action) => actionProblems(action, manifest.vocabularies ?? {})),
+    ...actions.flatMap((action) =>
+      targetsNamedBy((action ?? {}) as { appliesTo?: unknown })
+        .filter(({ name, target, problem }) => {
+          const shape = problem ? undefined : actionShapeOf(action, target.kind, manifest)
+          return shape && shape !== 'creation' && !Object.hasOwn(manifest.projections ?? {}, name)
+        })
+        .map(({ name }) => `${JSON.stringify((action as { id?: unknown }).id)} applies to "${name}", which this manifest does not open. Only a new file is offered on another app's files, so no consumer offers it there.`),
+    ),
+    ...actions
+      .filter((action) => targetsNamedBy((action ?? {}) as { appliesTo?: unknown }).length === 0)
+      .map((action) => `${JSON.stringify((action as { id?: unknown } | null)?.id)} has no appliesTo, so it is offered on no file. Name what it is for, as in your projections.`),
     ...shared.map((id) => `${JSON.stringify(id)} is the id of more than one action, and an action is picked by its id alone. Give each its own.`),
   ]
 }
@@ -8373,7 +8390,7 @@ function buildOneActionEvent(args: ActionEventArgs): UnsignedActionEvent | strin
       return `"${declared.label}" was not saved: this file's type is not known.`
     }
   } else if (!actionAppliesTo(declared, { kind, namedType: args.type })) {
-    return `"${declared.label}" does not apply to a ${kind === KIND_NAMED_FILE ? args.type : `kind ${kind}`}.`
+    return kind === KIND_NAMED_FILE ? `"${declared.label}" is not an action for ${args.type}.` : `"${declared.label}" does not apply to a kind ${kind}.`
   }
   if (!actionFormOf(declared, kind, manifest)) return `"${declared.label}" can’t be done from here.`
 

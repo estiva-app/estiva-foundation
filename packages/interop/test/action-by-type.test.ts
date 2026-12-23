@@ -232,8 +232,13 @@ describe('what an app is told before it publishes', () => {
   const check = interop.manifestActionProblems ?? ((manifest: { actions: unknown[] }) => manifest.actions.flatMap((action) => interop.actionProblems(action)))
   const problemsOf = (actions: unknown[]) => check(crmContent(actions) as never)
 
-  it('nothing, when each action names its type', () => {
-    assert.deepEqual(problemsOf([STAGE, OWNER, PHASE]), [])
+  it('nothing, when each action names its type, or makes a new file on another app’s', () => {
+    const onIssues = {
+      id: 'add-customer-page', label: 'New customer page', appliesTo: '30851', effect: 'writes', emits: { kind: 30842, setTag: 'a', toAddressOf: 'self' },
+      description: 'Make a page about a customer from an issue, for anybody in its team.',
+      input: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] },
+    }
+    assert.deepEqual(problemsOf([STAGE, OWNER, PHASE, onIssues]), [])
   })
 
   it('each name that matches no file, each value no app can offer, and an id used twice', () => {
@@ -244,6 +249,8 @@ describe('what an app is told before it publishes', () => {
     }
     one({ ...STAGE, appliesTo: '30852' }, /"30852".*Name the type/)
     one({ ...STAGE, appliesTo: 'osnova.issue' }, /Write "30851"/)
+    one({ ...STAGE, appliesTo: undefined }, /no appliesTo/)
+    one({ ...STAGE, appliesTo: 'acme.custmer' }, /"acme.custmer".*does not open/)
     one({ ...STAGE, input: { type: 'date' } }, /"date"/)
     one({ ...STAGE, input: { type: 'string', enum: 'tiers' } }, /"tiers".*does not carry/)
     const twice = problemsOf([STAGE, { ...PHASE, id: 'set-stage' }])

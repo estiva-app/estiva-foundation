@@ -24,7 +24,7 @@ offered on nothing.
   that passes none can still comment, as before.
 - **New**: `ForeignObject.shownOnly`, the fields an app says can be changed and this library can only show;
   `resolveActingManifest`'s fifth argument, the file's type; `actionAppliesTo`, the one test of `appliesTo`;
-  `manifestActionProblems`, which checks a whole manifest, a repeated `id` included.
+  `manifestActionProblems`, which checks a whole manifest, a repeated `id` and a misspelt type included.
 - **`actionProblems`** no longer calls a type's name wrong, and names a value no consumer offers.
 
 Manifests: one that names kinds other than `30852` and uses `"string"`, `"pubkey"` and its own vocabularies means what it
