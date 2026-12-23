@@ -73,6 +73,12 @@ export interface YourTopicsRead {
   at: Map<string, number>
   /** The viewer's muted keys, from their mute list; empty with none; `undefined` when it would not decrypt (then nothing is left out as muted). */
   muted: ReadonlySet<string> | undefined
+  /**
+   * Every topic a team marks as one of its own (a space), by address, whether or not the viewer is in it: the team
+   * lists read for the viewer's own topics say it of all of them. What tells a team's topic from an initiative
+   * wherever a link names one (PEE-127).
+   */
+  spaces: ReadonlySet<string>
 }
 
 /**
@@ -106,7 +112,7 @@ export async function readYourTopics(
   first.send()
   const roots = topicRoots(await rootsRead)
   const addresses = [...roots.keys()]
-  if (addresses.length === 0) return { me, topics: [], at: new Map(), muted: await mutedOpened }
+  if (addresses.length === 0) return { me, topics: [], at: new Map(), muted: await mutedOpened, spaces: new Set() }
 
   // 2. How the viewer is in each, and which are spaces.
   const second = gathered(query)
@@ -139,7 +145,7 @@ export async function readYourTopics(
     const topic = mine(object)
     if (topic && !isArchived(topic.object)) candidates.push(topic)
   }
-  if (candidates.length === 0) return { me, topics: [], at: new Map(), muted }
+  if (candidates.length === 0) return { me, topics: [], at: new Map(), muted, spaces }
 
   // 4. Their listed ids, what the list read skipped, and their parents' manifests.
   const asked = candidates.map((topic) => topic.address)
@@ -172,7 +178,7 @@ export async function readYourTopics(
   const open = topics.filter((topic) => !isArchived(topic.object))
   const newest = byActivity(activity.at)
   open.sort((a, b) => newest(a.address, b.address))
-  return { me, topics: open, at: new Map(open.map((topic) => [topic.address, activity.at.get(topic.address) ?? 0])), muted }
+  return { me, topics: open, at: new Map(open.map((topic) => [topic.address, activity.at.get(topic.address) ?? 0])), muted, spaces }
 }
 
 /** The viewer's muted keys from a read of their mute list: none without one, `undefined` when it does not open. */

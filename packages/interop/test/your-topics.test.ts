@@ -234,6 +234,19 @@ describe('readYourTopics', () => {
     assert.deepEqual(lean.at, long.at)
   })
 
+  it('says every topic a team marks as its own, one you are not in too, and with none of yours (PEE-127)', async () => {
+    // Hotel is somebody else's: never among yours, but a link to it still draws as a team's topic.
+    const marks = signed({ pubkey: RELAY, created_at: T0 + 1, kind: 30890, tags: [['d', TEAM], ['a', addressOf(foxtrot), '', 'space'], ['a', addressOf(hotel), '', 'space'], ['a', addressOf(alpha)]], content: '' })
+    const events = [...world, marks]
+    const lean = await readYourTopics(relay(events).query, ME, { decrypt, nowSeconds: NOW, times: relay(events).times })
+    assert.ok(!lean.topics.some((t) => t.address === addressOf(hotel)))
+    assert.deepEqual([...(lean.spaces ?? [])].sort(), [addressOf(foxtrot), addressOf(hotel)].sort())
+    const nobodys = [hotel, marks]
+    const none = await readYourTopics(relay(nobodys).query, ME, { decrypt, nowSeconds: NOW, times: relay(nobodys).times })
+    assert.deepEqual(none.topics, [])
+    assert.deepEqual([...(none.spaces ?? [])], [addressOf(hotel)])
+  })
+
   it('leaves out a topic archived with its project, and keeps one under an open project', async () => {
     const lean = await readYourTopics(relay([...world]).query, ME, { decrypt, nowSeconds: NOW, times: relay([...world]).times })
     assert.ok(!lean.topics.some((t) => t.address === addressOf(delta)))
