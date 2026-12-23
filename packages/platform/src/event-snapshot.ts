@@ -745,8 +745,9 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * What is remembered of a file or a list once this answer is heard, `before` being what is now: `undefined` for not
    * known, so it is asked again. A newer answer replaces it. One given before that was even asked changes nothing. When
    * the two overlapped, nobody knows which the relay gave last. If both list the same files, both answers' changes are
-   * kept: a reader takes each field's newest, and the next comparison drops the rest. If they do not, it is not known:
-   * taking either could draw a file deleted, or out of this person's reach, between the two (review-security).
+   * kept: a reader takes each field's newest, and the next answer that overlaps nothing drops a change no longer there.
+   * If they do not, it is not known: taking either could draw a file deleted, or out of this person's reach, between
+   * the two. Nor when the copy has dropped a record of either: which files it listed cannot be told (review-security).
    */
   function settled(key: string, before: Set<string> | undefined, ids: Set<string>, heard: HeardAt): Set<string> | undefined {
     const last = said.get(key)
@@ -755,7 +756,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       return ids
     }
     if (heard.arrived <= last.asked) return before
-    const agree = !last.unsure && before !== undefined && (sameIds(before, ids) || sameIds(filesIn(before), filesIn(ids)))
+    const agree = !last.unsure && before !== undefined && [...before, ...ids].every((id) => events.has(id)) && sameIds(filesIn(before), filesIn(ids))
     said.set(key, { asked: Math.max(last.asked, heard.asked), arrived: Math.max(last.arrived, heard.arrived), unsure: !agree })
     return agree ? new Set([...before, ...ids]) : undefined
   }

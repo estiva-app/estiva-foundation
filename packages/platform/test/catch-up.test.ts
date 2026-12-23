@@ -789,6 +789,26 @@ test('a file edited while two lists naming it are read stays in both, with its n
   }
 })
 
+test('a file out of reach since stays gone when two reads of its team overlapped, and an older answer comes after', async (t) => {
+  clockOf(t)
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 3)
+  const snap = await copy()
+  const lost = roots[0]!
+  const list = pooled(roots)
+  const before = await r.relay.query([list])
+  const older = { asked: askClock(), arrived: askClock() }
+  const [first, second] = [askClock(), askClock()]
+  snap.absorb([list], before, { asked: first, arrived: askClock() })
+
+  // A read of the records themselves no longer has it, so the copy drops it before the second list read is taken in.
+  const records = { kinds: [lost.kind], ids: roots.map((root) => root.id) }
+  snap.absorb([records], roots.slice(1))
+  snap.absorb([list], before.filter((e) => e.id !== lost.id), { asked: second, arrived: askClock() })
+  snap.absorb([list], before, older)
+  assert.ok(!(snap.held(list) ?? []).some((e) => e.id === lost.id))
+})
+
 test('a comparison used again counts as asked when it was first asked, not as newer than an answer since', async (t) => {
   clockOf(t)
   const r = fakeRelay({ teams: new Set(['t1']) })
