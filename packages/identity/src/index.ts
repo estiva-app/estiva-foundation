@@ -134,3 +134,9 @@ export {
   signedOutOfEstivaId,
   statusForReason,
 } from './device-first.js'
+export {
+  type SignedOutPageOptions,
+  SIGNED_OUT_PAGE_LIMIT_MS,
+  SIGNED_OUT_PAGE_MARKER,
+  runSignedOutPage,
+} from './signed-out-page.js'

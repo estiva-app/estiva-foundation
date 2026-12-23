@@ -167,3 +167,19 @@ export function createDraftStore(storage: DraftStorage | undefined, now: () => n
     clear: remove,
   }
 }
+
+/**
+ * Forget every draft this browser keeps, whoever typed it: what a sign-out calls, in the app it was pressed in and on
+ * every other app's signed-out page. Never throws.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/signing-out-clears-what-every-app-keeps-on-that-computer-what-you-read-and-what-you-typed.md
+ */
+export function forgetAllDrafts(storage: (Pick<DraftStorage, 'removeItem'> & { readonly length: number; key(index: number): string | null }) | null | undefined): void {
+  if (!storage) return
+  try {
+    const all = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+    for (const key of all) if (key?.startsWith(PREFIX)) storage.removeItem(key)
+  } catch {
+    // Storage refused: there is nothing here a person could read either.
+  }
+}
