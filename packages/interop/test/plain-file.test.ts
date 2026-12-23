@@ -93,6 +93,11 @@ describe('a file whose app the workspace removed', () => {
     assert.deepEqual(said(await open(PAGE, query)), ['Gate notes', 'document', true, false, ['comment']])
   })
 
+  test('has the title it was last given, whatever its type', async () => {
+    const query = workspace([], [PROJECT, ISSUE, PAGE, INVOICE].map((address) => change(address, 'title', 'Winter launch')))
+    for (const address of [PROJECT, ISSUE, PAGE, INVOICE]) assert.equal((await open(address, query))?.slots.title?.value, 'Winter launch', address)
+  })
+
   test('reads as its app says while the app is on the list', async () => {
     const query = workspace([SHIP, LEAF])
     assert.deepEqual(said(await open(ISSUE, query)), ['Fix the gate', 'issue', undefined, true, ['rename']])
@@ -237,6 +242,12 @@ describe('a link to a removed app’s file', () => {
       const spelled = other.replace('ship.example', host)
       assert.equal((await reader(spelled)).knownIn([['a', `30851:${LEAF}:${id(8)}`]])(spelled), undefined, host)
     }
+  })
+
+  test('names nothing until the link’s own answer is back', () => {
+    const other = `https://ship.example/issue/x-${id(8)}`
+    const links = linkReader({ query: workspace([SHIP]), retries: 0 })
+    assert.equal(links.knownIn([['a', `30851:${LEAF}:${id(8)}`]])(other), undefined)
   })
 
   test('names nothing when no tag, or more than one, is the file, or it links one message', () => {
