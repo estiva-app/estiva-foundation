@@ -23,6 +23,7 @@ import { answerFromCopy, byRelayOrder } from './copy-catch-up.js'
 import {
   askClock,
   createEventSnapshot,
+  type CopyHad,
   snapshotRecordFromRows,
   snapshotScope,
   type EventSnapshot,
@@ -86,6 +87,8 @@ export interface DeviceCopyOptions {
   mark?(step: DeviceCopyStep): void
   /** Runs `run` when the tab is idle: `requestIdleCallback` by default. Answers are kept there, never in front of a click. */
   whenIdle?(run: () => void): void
+  /** Note what each page load asks for, for {@link DeviceCopy.heldAtOpen}. Off by default. */
+  noteHeldAtOpen?: boolean
   /** A clock for the idle slot's length: `performance.now` by default. */
   now?(): number
   timers?: DeviceCopyTimers
@@ -118,6 +121,8 @@ export interface DeviceCopy {
    * nothing kept on a guess.
    */
   keptAtOpen(): boolean | undefined
+  /** For the page-open timing, with `noteHeldAtOpen`: {@link EventSnapshot.heldAtOpen}, `undefined` when not known. */
+  heldAtOpen(): { had?: CopyHad; letGo: boolean } | undefined
   /**
    * The copy, once read, for a reopen's catch-up: `null` on an open that found it empty (a first open, or the first
    * after a sign-out), for a copy not this person's, and for one not read within the wait. With `firstOpen`, the open
@@ -339,7 +344,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
         },
         clear: () => base.clear(),
       }
-      const snapshot = createEventSnapshot({ storage: held, scope, version })
+      const snapshot = createEventSnapshot({ storage: held, scope, version, noteHeldAtOpen: options.noteHeldAtOpen })
       current = { scope, snapshot }
       keptBeforeOpen = undefined
       options.mark?.('open')
@@ -368,6 +373,7 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     leaving: () => leaving,
     wasKept: () => keptBeforeOpen === true && !leaving,
     keptAtOpen: () => (leaving ? undefined : keptBeforeOpen),
+    heldAtOpen: () => (leaving ? undefined : current?.snapshot.heldAtOpen()),
 
     async toCatchUp(relayUrl, pubkey, { firstOpen = false } = {}) {
       const snapshot = current?.snapshot
@@ -383,12 +389,14 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     async read(filters) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return null
+      snapshot.noteAsked(filters)
       await settled(snapshot.ready, readyWaitMs)
       return current?.snapshot === snapshot && !leaving ? answerWithOpens(snapshot, filters) : null
     },
 
     keep(filters, events, askedAt) {
       if (!current || leaving) return
+      current.snapshot.noteAsked(filters)
       toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted(), heard: heardSince(askedAt) })
       keepWhenIdle()
     },
@@ -396,6 +404,9 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     keepWholeList(filter, events, askedAt) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return
+      // Its pages were asked with a `limit`, which no copy holds: the list itself is what the page asked.
+      const { limit: _limit, until: _until, ...whole } = filter
+      snapshot.noteAsked([whole])
       toKeepWhole.push({ snapshot, filter, events, heard: heardSince(askedAt) })
       keepWhenIdle()
     },

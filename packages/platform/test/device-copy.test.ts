@@ -60,7 +60,7 @@ let forgotten: { signOut: boolean }[] = []
 let pageRead: DeviceCopyPageRead | undefined
 let marks: string[] = []
 
-function app(options: { answersOpens?: boolean } = {}) {
+function app(options: { answersOpens?: boolean; noteHeldAtOpen?: boolean } = {}) {
   const caughtUpAt = createCaughtUpAt({ storageKey: 'app.caughtUpAt', storage: () => pageStorage })
   return createDeviceCopy({
     storage: () => memorySnapshotStorage(),
@@ -70,6 +70,7 @@ function app(options: { answersOpens?: boolean } = {}) {
     caughtUpAt,
     forget: (why) => void forgotten.push(why),
     answersOpens: options.answersOpens,
+    noteHeldAtOpen: options.noteHeldAtOpen,
     pageRead: () => pageRead,
     dropPageRead: () => void (pageRead = undefined),
     mark: (step) => void marks.push(step),
@@ -225,6 +226,61 @@ test('opened signed out after a sign-out that may not have finished, the storage
   copy.wipeIfSignedOut()
   await settle()
   assert.equal(storage.records.size, 0)
+})
+
+test('the page-open timing is told how much of the page the copy had: none on a first visit, all on a reopen, some when a file is new', async () => {
+  const copy = app({ noteHeldAtOpen: true })
+  const storage = memorySnapshotStorage()
+  copy.resetForTest(storage)
+  copy.open(RELAY, ME)
+  await settle()
+  const [plan, roadmap] = ['plan', 'roadmap'].map((d, i) => ({ ...issue, id: String(i + 2).repeat(64), kind: 30850, tags: [['d', d]] }))
+  const files = (...names: string[]) => ({ kinds: [30850], authors: [ME], '#d': names, limit: names.length, fields: 'newest' })
+  copy.keep([filter], [issue])
+  copy.keep([files('plan')], [plan!])
+  idle()
+  // Asked again within the visit: learnt since the page opened, so still not what the copy had.
+  copy.keep([files('plan')], [plan!])
+  assert.deepEqual(copy.heldAtOpen(), { had: 'none', letGo: false })
+
+  const reopen = async () => {
+    copy.resetForTest(storage)
+    await settle()
+    copy.open(RELAY, ME)
+    await settle()
+  }
+  await reopen()
+  await copy.read([filter])
+  copy.keep([files('plan')], [plan!])
+  assert.deepEqual(copy.heldAtOpen(), { had: 'all', letGo: false })
+  copy.keep([files('roadmap')], [roadmap!])
+  assert.deepEqual(copy.heldAtOpen(), { had: 'all', letGo: false }, 'what is asked once the page was ready is not its own')
+  await reopen()
+  copy.keep([files('plan', 'pricing')], [plan!])
+  assert.deepEqual(copy.heldAtOpen(), { had: 'some', letGo: false })
+  void copy.clear()
+  assert.equal(copy.heldAtOpen(), undefined)
+})
+
+test('a listing read page by page counts as what the copy had only when the copy kept it', async () => {
+  const copy = app({ noteHeldAtOpen: true })
+  const storage = memorySnapshotStorage()
+  const all = { kinds: [30850], fields: 'newest' }
+  const plan = { ...issue, id: '2'.repeat(64), kind: 30850, tags: [['d', 'plan']] }
+  const read = () => {
+    copy.keep([{ ...all, limit: 1000 }], [plan])
+    copy.keepWholeList({ ...all, limit: 1000 }, [plan])
+  }
+  copy.resetForTest(storage)
+  for (const had of ['none', 'all']) {
+    copy.open(RELAY, ME)
+    await settle()
+    read()
+    assert.equal(copy.heldAtOpen()?.had, had)
+    idle()
+    copy.resetForTest(storage)
+    await settle()
+  }
 })
 
 test('the page-open timing is told nothing was kept on a first open, something on the reopen, and nothing once a sign-out began', async () => {
