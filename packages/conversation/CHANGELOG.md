@@ -10,7 +10,8 @@ about a conversation.
 
 **SPEC: none of §6 or §9 (LEAFO-12).** `forgetAllDrafts(storage)` forgets every
 draft this browser keeps. A sign-out calls it, in the app it was pressed in and
-on every other app's signed-out page. How an event is read or written is
+on every other app's signed-out page. `draftsBelongTo(storage, pubkey)`, called
+once somebody is signed in, forgets the drafts of anybody else. How an event is read or written is
 unchanged.
 
 ## 0.65.0 — 2026-12-16

@@ -334,7 +334,9 @@ export {
 export {
   createDraftStore,
   draftKeys,
+  draftsBelongTo,
   forgetAllDrafts,
+  type DraftSweepStorage,
   NO_DRAFTS,
   DRAFT_MAX_AGE_MS,
   DRAFT_MAX_CHARS,

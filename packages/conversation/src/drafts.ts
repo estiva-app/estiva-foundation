@@ -174,12 +174,36 @@ export function createDraftStore(storage: DraftStorage | undefined, now: () => n
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/signing-out-clears-what-every-app-keeps-on-that-computer-what-you-read-and-what-you-typed.md
  */
-export function forgetAllDrafts(storage: (Pick<DraftStorage, 'removeItem'> & { readonly length: number; key(index: number): string | null }) | null | undefined): void {
+export function forgetAllDrafts(storage: DraftSweepStorage | null | undefined): void {
   if (!storage) return
   try {
     const all = Array.from({ length: storage.length }, (_, i) => storage.key(i))
     for (const key of all) if (key?.startsWith(PREFIX)) storage.removeItem(key)
+    storage.removeItem(PERSON_KEY)
   } catch {
     // Storage refused: there is nothing here a person could read either.
+  }
+}
+
+/** What a sweep of the drafts needs of the browser's storage. `window.localStorage` is one. */
+export type DraftSweepStorage = DraftStorage & { readonly length: number; key(index: number): string | null }
+
+/** Whose drafts this browser keeps. */
+const PERSON_KEY = 'estiva.draft-person.v1'
+
+/**
+ * Somebody is signed in to this app: the drafts here are theirs from now on, and anybody else's go first. An app calls
+ * it before it draws. It covers a sign-out this app was not told of (it was down, or the browser was offline), while a
+ * sign-in that only ran out leaves the person's own words where they were. Never throws.
+ */
+export function draftsBelongTo(storage: DraftSweepStorage | null | undefined, pubkey: string): void {
+  if (!storage) return
+  try {
+    const last = storage.getItem(PERSON_KEY)
+    if (last === pubkey) return
+    if (last !== null) forgetAllDrafts(storage)
+    storage.setItem(PERSON_KEY, pubkey)
+  } catch {
+    // Storage refused: no draft can be read either.
   }
 }
