@@ -474,8 +474,16 @@ describe('the copy kept in blocks (0.19)', () => {
     await first.flush()
     assert.deepEqual(await had(plans), { had: 'all', letGo: false })
 
+    const otherTab = open()
+    await otherTab.ready
     first.absorb([TEAMS], [TEAM, event(39000, [['d', 'team-2']])])
+    first.noteAsked([plans])
+    assert.deepEqual(first.heldAtOpen(), { had: 'none', letGo: true }, 'trimmed on this page, then asked')
     await first.flush()
+    assert.deepEqual(await had(plans), { had: 'none', letGo: true })
+    // A tab open since before saves its lists, with the trimmed one as it knew it.
+    otherTab.absorb([{ kinds: [30851], fields: 'newest' }], [])
+    await otherTab.flush()
     assert.deepEqual(await had(plans), { had: 'none', letGo: true })
     first.absorb([plans], [PLAN])
     await first.flush()
