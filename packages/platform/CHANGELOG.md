@@ -1,5 +1,13 @@
 # @estiva-app/platform
 
+## 0.35.0 — 2026-12-23
+
+- `TimesCopy.held(relayUrl, pubkey, filters)` gives the kept times rows as they are and asks the relay nothing, `null`
+  when any of the filters was never kept. For a list ordered by when its files changed, drawn before the relay answers
+  (Leaf's Home, LEAFO-5).
+- `createCopyRelay(read, missed, times)` answers `queryTimes` from those rows when an app hands them over, and drops the
+  pass when they cannot answer. An app that passes no `times` reads as before.
+
 ## 0.34.0 — 2026-12-23
 
 - `copyHad` counts a question from when it is asked, not from its answer: a page still waiting for the relay, or refused,

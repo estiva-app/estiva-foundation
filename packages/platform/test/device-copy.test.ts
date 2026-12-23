@@ -450,6 +450,19 @@ test('the copy as a relay answers what it holds, and refuses the rest whole, not
   await assert.rejects(relay.publish(issue as never))
 })
 
+test('the copy as a relay answers a times read from the rows the app keeps, and refuses one it does not hold', async () => {
+  const row = { a: `30851:${ME}:i1`, created_at: 1, h: null, changes: [] }
+  const asked = { fields: 'times', kinds: [30851], '#d': ['i1'] }
+  const missed: Record<string, unknown>[][] = []
+  const relay = createCopyRelay(async () => null, missed, (filters) => (filters[0] === asked ? [row] : null))
+  assert.deepEqual(await relay.queryTimes([asked]), [row])
+  const other = { ...asked, '#d': ['i2'] }
+  await assert.rejects(relay.queryTimes([other]), NotInCopy)
+  assert.deepEqual(missed, [[other]])
+  // An app that keeps no times rows hears nothing, as before.
+  assert.deepEqual(await createCopyRelay(async () => null).queryTimes([asked]), [])
+})
+
 test('an app’s relay keeps every answer it is given and every list it paged to its end, never part of a list', async () => {
   const copy = app()
   copy.resetForTest(memorySnapshotStorage())

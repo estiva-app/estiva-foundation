@@ -65,6 +65,11 @@ export interface TimesCopy {
    * new, the rest asked in full and kept. Throws only where the whole read throws.
    */
   read(relayUrl: string, pubkey: string, filters: Record<string, unknown>[], reads: TimesReads): Promise<FileTimes[]>
+  /**
+   * The rows kept for `filters` as they are, asking the relay nothing: for a screen drawn from the copy before the relay
+   * has answered (LEAFO-5). `null` when any of them was never kept. It may be as old as the last visit.
+   */
+  held(relayUrl: string, pubkey: string, filters: Record<string, unknown>[]): FileTimes[] | null
   /** Sign-out, or another person's copy: the rows name the files and teams this person reads. A sign-out keeps nothing after. */
   clear(options?: { signOut?: boolean }): void
   /**
@@ -197,6 +202,17 @@ export function createTimesCopy(options: TimesCopyOptions): TimesCopy {
       save()
       const seen = new Set<string>()
       return out.filter((row) => !seen.has(row.a) && (seen.add(row.a), true))
+    },
+
+    held(relayUrl, pubkey, filters) {
+      const store = load()
+      const rows = new Map<string, FileTimes>()
+      for (const filter of filters) {
+        const held = judged(filter) ? store[keyOf(relayUrl, pubkey, filter)] : undefined
+        if (!held) return null
+        for (const row of held.rows) if (!rows.has(row.a)) rows.set(row.a, row)
+      }
+      return [...rows.values()]
     },
 
     clear({ signOut = false } = {}) {

@@ -128,6 +128,41 @@ beforeEach(() => {
   reload()
 })
 
+describe('the rows kept, for a screen drawn before the relay answers (LEAFO-5)', () => {
+  it("hands back the last visit's rows after a reload, without what changed since", async () => {
+    const issue = file(30851, 'i1', T0 - 500)
+    change(address(issue), ['title'], T0 - 400)
+    const kept = await copy.read(RELAY, ME, [UNDER], reads())
+    change(address(issue), ['title'], T0 + 100)
+    reload()
+    assert.deepEqual(copy.held(RELAY, ME, [UNDER]), kept)
+    assert.notDeepEqual(shape(relayTimes([UNDER])), shape(kept))
+  })
+
+  it('says it cannot answer when one of the questions was never kept, rather than giving the part it has', async () => {
+    file(30851, 'i1', T0 - 500)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    assert.equal(copy.held(RELAY, ME, [UNDER, { ...UNDER, kinds: [30850] }]), null)
+  })
+
+  it('answers nobody else, and nobody at all after a sign-out', async () => {
+    file(30851, 'i1', T0 - 500)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    assert.equal(copy.held(RELAY, 'b'.repeat(64), [UNDER]), null)
+    copy.clear({ signOut: true })
+    assert.equal(copy.held(RELAY, ME, [UNDER]), null)
+    reload()
+    assert.equal(copy.held(RELAY, ME, [UNDER]), null)
+  })
+
+  it('gives a file that two questions name once', async () => {
+    file(30851, 'i1', T0 - 500)
+    const byName = { fields: 'times', kinds: [30851], '#d': ['i1'] }
+    await copy.read(RELAY, ME, [UNDER, byName], reads())
+    assert.equal(copy.held(RELAY, ME, [UNDER, byName])?.length, 1)
+  })
+})
+
 describe('the times read on a reopen (THE-21)', () => {
   it('answers a question asked before without asking the times read again, the same as the relay would answer it now', async () => {
     const issue = file(30851, 'i1', T0 - 500)
