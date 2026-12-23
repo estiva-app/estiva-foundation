@@ -22,8 +22,8 @@ creation is offered on such a file. A file that describes another type (`of`) is
 - **Unchanged**: `resolveManifest` is `null` when no added app describes the type. A list of apps not heard, and a
   refused read, are still not an answer and not remembered.
 - **New**: `resolveReading` (how a file is drawn: its app's manifest, or plainly), `PLAIN_FILE_MANIFEST_ADDRESS`,
-  `LinkReader.knownIn(tags)` and `linkNamedByTags` (a link on a host no added app declares names the file its message
-  recorded).
+  `LinkReader.knownIn(tags)` and `linkNamedByTags` (a link no added app's shapes read, by its host or its type word, names
+  the file its message recorded).
 
 Manifests: a published one means what it meant. A type with none, or only a removed app's, is no longer a file a reader
 drops.

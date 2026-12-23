@@ -223,9 +223,20 @@ describe('a link to a removed app’s file', () => {
     assert.equal(links.knownIn([['h', TEAM]])(url), undefined, 'a description records nothing: a plain address')
   })
 
-  test('is not read from the tags on a host an added app declares, where another’s file could be put under it', async () => {
+  test('names it on another app’s host too, where only the type word is the removed app’s', async () => {
+    const swapped = `https://ship.example/document/gate-notes-${id(3)}`
+    const links = await reader(swapped)
+    assert.equal(links.known(swapped), undefined, 'no added app declares the word')
+    assert.equal(links.knownIn(tags)(swapped), PAGE)
+  })
+
+  test('is not read from the tags where an added app’s shape reads it, and another’s file could be put under it', async () => {
     const other = `https://ship.example/issue/x-${id(8)}`
     assert.equal((await reader(other)).knownIn([['a', `30851:${LEAF}:${id(8)}`]])(other), undefined)
+    for (const host of ['ship.example:443', 'ship%2Eexample']) {
+      const spelled = other.replace('ship.example', host)
+      assert.equal((await reader(spelled)).knownIn([['a', `30851:${LEAF}:${id(8)}`]])(spelled), undefined, host)
+    }
   })
 
   test('names nothing when no tag, or more than one, is the file, or it links one message', () => {

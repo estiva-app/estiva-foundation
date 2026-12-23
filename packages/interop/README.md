@@ -589,8 +589,8 @@ placeholder in the query is the identity, and the path's is then the container
 gets `{ identifier, by, kind }` or null — a URL nothing claims is a link and
 stays one. In a message or comment the sender recorded what each link named, so
 draw its links with `links.knownIn(event.tags)` rather than `links.known`: a link
-to a removed app's file, whose host nobody declares any more, still names its
-file. Open that file in your own app, never at the written host.
+to a removed app's file, whose host or type word nobody declares any more, still
+names its file. Open that file in your own app, never at the written host.
 
 To write a file's link, read the words once from every manifest you hold, then
 build links in render:

@@ -31,6 +31,8 @@ import { askManifests, type QueryFn } from './projection.js'
 /** What one link names: an address or a message's event id, and the block when it links to one. */
 export interface LinkAnswer {
   value: string | null
+  /** No added app's shapes read the link: its host or its type word is nobody's, as a removed app's are. */
+  unread?: true
   block?: PartPointer
 }
 
@@ -69,9 +71,9 @@ export interface LinkReader {
   /** What a link names, from what has come back: undefined until it has, and for nothing. A `LinkResolver`. */
   known: LinkResolver
   /**
-   * {@link known} for the links of one message or comment, given its own tags: a link on a host no added app declares
-   * names the file its sender recorded beside it ({@link linkNamedByTags}), so a removed app's file keeps its chip
-   * (SPEC §7.7). On a declared host the answer is the reader's alone.
+   * {@link known} for the links of one message or comment, given its own tags: a link no added app's shapes read, its
+   * host or its type word a removed app's, names the file its sender recorded beside it ({@link linkNamedByTags}), so
+   * that file keeps its chip (SPEC §7.7). For a link an app's shapes do read, the answer is the reader's alone.
    */
   knownIn(tags: readonly (readonly string[])[]): LinkResolver
   /** The file and block a link to one block names, from what has come back. */
@@ -153,7 +155,15 @@ function openedAt(url: string, origins: ReadonlySet<string>): { address: string 
   return { address }
 }
 
-const HOST_AND_PATH = /^(https:\/\/[^/?#@]+)(\/[^?#]*)/i
+const ORIGIN_AND_PATH = /^(https:\/\/[^/?#@]+)(\/[^?#]*)/i
+/** Whether a host is written the one way a browser writes it: `ship.example:443` or `ship%2Eexample` is not. */
+function plainlyWritten(origin: string): boolean {
+  try {
+    return new URL(origin).origin === origin.toLowerCase()
+  } catch {
+    return false
+  }
+}
 /** A path every app writes for a file: `<type>/<slug>-<id>`, its slug left out or not (§7.7). */
 const FILE_PATH = /^\/[a-z0-9.-]+\/(?:[^/]*-)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/
 
@@ -163,9 +173,11 @@ const FILE_PATH = /^\/[a-z0-9.-]+\/(?:[^/]*-)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]
  * of the tags is that file, or two are. The host is not looked at, and must never be opened from this answer.
  */
 export function linkNamedByTags(url: string, tags: readonly (readonly string[])[]): string | undefined {
-  const path = HOST_AND_PATH.exec(url.trim())?.[2]
+  const [, origin, path] = ORIGIN_AND_PATH.exec(url.trim()) ?? []
+  // Another spelling of an added app's host would pass for a host of nobody's, and take the sender's word for its file.
+  if (!origin || !path || !plainlyWritten(origin)) return undefined
   // A link to one message names the message, recorded as a `q`, never the file it is under.
-  if (!path || /[?&]thread=/.test(url)) return undefined
+  if (/[?&]thread=/.test(url)) return undefined
   const files = new Set(
     tags.flatMap(([name, value]) => {
       const [kind, pubkey, id] = name === 'a' && value ? value.split(':') : []
@@ -240,7 +252,7 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
       return { value: authors.size === 1 && authors.has(pubkey!) ? opened.address : null }
     }
     const hit = matchObjectUrl(url, shapes)
-    if (!hit) return { value: null }
+    if (!hit) return { value: null, unread: true }
     if (hit.by === 'id') return { value: EVENT_ID.test(hit.identifier) ? hit.identifier.toLowerCase() : null }
     // A path on another app's host can read as several kinds (§7.7, LTX-6): ask under each addressable one.
     const kinds = (hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind]))?.filter((kind) => kind >= 30000 && kind < 40000)
@@ -297,10 +309,8 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     },
     known: knownValue,
     knownIn: (tags) => (url) => {
-      const value = knownValue(url)
-      if (value !== undefined || !known.has(url)) return value
-      const host = HOST_AND_PATH.exec(url.trim())?.[1]?.toLowerCase()
-      return host && !origins.has(host) ? linkNamedByTags(url, tags) : undefined
+      const answer = known.get(url)
+      return answer?.unread ? linkNamedByTags(url, tags) : (answer?.value ?? undefined)
     },
     knownBlock,
     answered: (url) => known.has(url),
