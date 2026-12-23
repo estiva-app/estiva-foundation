@@ -112,6 +112,8 @@ describe('what a type’s own app offers on its files', () => {
     assert.deepEqual(idsOf(together[addressOf(FILE)]!), ['set-stage', 'set-owner'])
     const accepted = await press(query, SIGNAL, 'osnova.highlight', 'set-highlight-status', 'accepted')
     assert.ok(typeof accepted !== 'string', String(accepted))
+    assert.equal(accepted.kind, 1851)
+    for (const tag of [['K', 'osnova.highlight'], ['field', 'status'], ['value', 'accepted']]) assert.ok(accepted.tags.some((t) => t.join() === tag.join()), String(tag))
   })
 
   it('an action naming the kind every type shares, or another spelling of the type, is offered on no file', async () => {
@@ -121,6 +123,14 @@ describe('what a type’s own app offers on its files', () => {
       assert.deepEqual(idsOf(await open(query, SIGNAL)), ['comment', 'set-highlight-status', 'set-decider'], name)
       assert.equal(typeof (await press(query, FILE, 'acme.customer', 'set-stage', 'won')), 'string', name)
     }
+  })
+
+  it('of two actions with one id only the first is offered, so no control writes another one’s change', async () => {
+    const remove = { ...change('x', 'Delete', 'acme.customer', 'deleted', { type: 'string' }), effect: 'destructive', emits: { kind: 5 } }
+    const query = world([remove, { ...STAGE, id: 'x' }, { ...PHASE, id: 'x' }])
+    assert.deepEqual((await open(query, FILE)).actions.map((a) => a.label), ['Delete'])
+    assert.deepEqual(idsOf(await open(query, DEAL)), [])
+    assert.equal(typeof (await press(query, DEAL, 'acme.deal', 'x', 'signed')), 'string')
   })
 
   it('a caller that does not know the type can comment, and change nothing', async () => {
@@ -203,6 +213,11 @@ describe('a value this library does not know', () => {
     for (const [id, value] of [['set-met', '2026-12-24'], ['set-tier', 'gold']] as const) {
       assert.equal(typeof (await press(query, FILE, 'acme.customer', id, value)), 'string', id)
     }
+  })
+
+  it('holds text or nothing, whatever the app calls the field', async () => {
+    const odd = ['__proto__', 'constructor'].map((field) => change(`set-${field}`, 'Odd', 'acme.customer', field, { type: 'date' }))
+    assert.deepEqual((await open(world(odd), FILE)).shownOnly?.map((one) => typeof one.current), ['undefined', 'undefined'])
   })
 
   it('is on the customer only, and a file with none of them has no such list', async () => {

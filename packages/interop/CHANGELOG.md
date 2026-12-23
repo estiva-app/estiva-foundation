@@ -22,6 +22,9 @@ offered on nothing.
   at "Lead" showed no stage. A shared type (`osnova.*`) reads what it read.
 - **Changed**: `buildActionEvent(s)` on a `30852` needs `type`, the file's own, for everything but a comment. A caller
   that passes none can still comment, as before.
+- **Changed**: the built-in actions on a signal, and on a file no added app opens, name the file's type and no longer
+  `"30852"`. An app that compares `appliesTo` with a kind itself finds none of them: ask `actionAppliesTo` instead.
+- **Changed**: of two actions with one `id`, only the first is offered, as only the first was ever built.
 - **New**: `ForeignObject.shownOnly`, the fields an app says can be changed and this library can only show;
   `resolveActingManifest`'s fifth argument, the file's type; `actionAppliesTo`, the one test of `appliesTo`;
   `manifestActionProblems`, which checks a whole manifest, a repeated `id` and a misspelt type included.

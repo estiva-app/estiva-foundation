@@ -1167,6 +1167,8 @@ function resolveActions(
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
     if (!actionAppliesTo(action, target)) continue
+    // Of two with one id only the first is built (§7.3), so pressing the second would write the first's change.
+    if (manifest.actions!.find((one) => one.id === action.id) !== action) continue
     // Offered only in a form this library reads, which is what `buildActionEvent` builds.
     if (!actionFormOf(action, kind, manifest)) {
       const reason = shownOnly && actionShapeOf(action, kind, manifest) === 'change' ? unknownValueOf(action.input, manifest.vocabularies) : undefined
@@ -3872,7 +3874,7 @@ export function actionProblems(declared: unknown, vocabularies?: Manifest['vocab
 /**
  * {@link actionProblems} for every action of a manifest, and what only the whole manifest shows: a list of choices it
  * does not carry, an id two actions share, and a name in `appliesTo` the manifest does not open. An action is picked by
- * its id alone (SPEC §7.3), so of two with one id, on two types of one app included, only the first is ever built. And
+ * its id alone (SPEC §7.3), so of two with one id, on two types of one app included, only the first is ever offered. And
  * only a creation is offered on a file another app opens, so a change to a type spelt wrong is offered nowhere.
  */
 export function manifestActionProblems(manifest: {
@@ -4782,7 +4784,8 @@ function actionsOfFile(
   root: SignedEvent,
   folded: Record<string, { value: string; format?: ContentFormat }>,
 ): Pick<ForeignObject, 'actions' | 'shownOnly'> {
-  const held: Record<string, string> = {}
+  // No prototype: a field is named by the listing, and one called `constructor` holds nothing.
+  const held: Record<string, string> = Object.create(null)
   // The built-in subtitle too, or a summary seeded at creation shows on the
   // card while `summarize` offers a blank to edit (SPEC §6.12).
   for (const spec of Object.values(withDefaultSubtitle(projection.slots, root.kind)).flat()) {
