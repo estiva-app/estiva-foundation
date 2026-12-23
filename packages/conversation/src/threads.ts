@@ -14,14 +14,19 @@
  *   because its parent is not a root.
  */
 import type { SignedEvent } from '@estiva-app/protocol'
-import { KIND_COMMENT } from './kinds.js'
+import { isEventId, KIND_COMMENT } from './kinds.js'
 import { byOrder } from './order.js'
 
 type Tagged = Pick<SignedEvent, 'kind' | 'tags'>
 
-/** The `e` tags that can thread: a NIP-10 `mention`-marked one quotes an event and answers nothing. */
+/**
+ * The `e` tags that can thread: a NIP-10 `mention`-marked one quotes an event
+ * and answers nothing, and one whose value is not 64 hex names no event. The
+ * relay skips such an `e` on a `kind:9` and stores the message as a top-level
+ * one, so readers meet it; on a `kind:1111` it refuses the comment.
+ */
 const es = (event: Pick<SignedEvent, 'tags'>) =>
-  event.tags.filter((t) => t[0] === 'e' && typeof t[1] === 'string' && t[1] !== '' && t[3] !== 'mention')
+  event.tags.filter((t) => t[0] === 'e' && isEventId(t[1]) && t[3] !== 'mention')
 
 /**
  * The event this one answers, or null when it is a root.
@@ -34,6 +39,10 @@ const es = (event: Pick<SignedEvent, 'tags'>) =>
  * - `kind:9` (and any other kind): the thread — the `root`-marked `e`, else
  *   the `reply`-marked one, else the first unmarked `e` when there is only one,
  *   else the first of several (NIP-10's positional form).
+ *
+ * The id is answered in lowercase, as events carry their own: the relay takes
+ * one in capitals for the same event. A `kind:1111`'s `e` and `E` are still
+ * compared as written, as the relay compares them (§6.4).
  */
 export function parentOf(event: Tagged): string | null {
   const tags = es(event)
@@ -42,10 +51,10 @@ export function parentOf(event: Tagged): string | null {
     const address = event.tags.find((t) => t[0] === 'A')?.[1]
     if (address && event.tags.some((t) => t[0] === 'a' && t[1] === address)) return null
     const root = event.tags.find((t) => t[0] === 'E')?.[1]
-    return tags.find((t) => t[1] !== root)?.[1] ?? null
+    return tags.find((t) => t[1] !== root)?.[1].toLowerCase() ?? null
   }
   const marked = (marker: string) => tags.find((t) => t[3] === marker)?.[1]
-  return marked('root') ?? marked('reply') ?? tags[0][1]
+  return (marked('root') ?? marked('reply') ?? tags[0][1]).toLowerCase()
 }
 
 /** A conversation's events, threaded. */

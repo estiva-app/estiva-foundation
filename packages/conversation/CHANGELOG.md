@@ -6,6 +6,17 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.68.0 — 2026-12-23
+
+**SPEC: §6.4, *Replies* (SAPOCW-5).** An `e` that is not 64 hex names no
+parent, so `parentOf` skips it, as the relay does: a message whose parent is
+not an event id draws as its own message. Before, a parent named `constructor`
+or `toString`, which the relay stores on a `kind:9`, made `groupThreads` and
+`foldThreads` throw, and no conversation read with it was drawn. `parentOf`
+also answers the id in lowercase: a reply naming its parent in capitals, which
+the relay accepts, made a second thread with the same id, and an app keying
+threads by id lost the replies of the first.
+
 ## 0.67.0 — 2026-12-23
 
 **SPEC: none of §6 or §9 (PEE-126).** The files half of `[` is written once.
