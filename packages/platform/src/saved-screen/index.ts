@@ -16,8 +16,9 @@ export interface SavedScreenOptions {
   /** `leaf`, `ship`, `peek`: what the app's keys start with. */
   app: string
   /**
-   * Whether what is on screen now is one of the app's screens worth keeping, never its sign-in page or a page on its way
-   * elsewhere.
+   * Whether what is on screen now is one of the app's screens as a person should find it again: loaded, and theirs to
+   * see. Never a sign-in page, a page on its way elsewhere, or one that says it did not load: this cannot tell those
+   * apart, and one kept would take the place of the good one. A mark the app puts on a loaded page says it best.
    */
   isScreen: () => boolean
 }
@@ -29,7 +30,9 @@ export interface SavedScreen {
   reveal(): void
   /** Keep each screen as it is seen, for the next tab. Started once somebody is signed in; returns the way to stop. */
   keep(): () => void
-  /** Every saved screen goes: with the copy, always. */
+  /** What was kept of this address goes: the page there is deleted, or no longer this person's to see. */
+  drop(): void
+  /** Every saved screen goes: with the copy, always, and when this person loses access to something any of them shows. */
   clear(): void
 }
 
@@ -294,6 +297,16 @@ export function createSavedScreen({ app, isScreen }: SavedScreenOptions): SavedS
     }
   }
 
+  function drop(): void {
+    try {
+      const key = screenKey()
+      localStorage.removeItem(names.prefix + key)
+      localStorage.setItem(names.list, JSON.stringify(keptScreens().filter((other) => other !== key)))
+    } catch {
+      // Nothing kept without storage.
+    }
+  }
+
   function clear(): void {
     try {
       for (const key of Object.keys(localStorage)) if (key.startsWith(names.prefix)) localStorage.removeItem(key)
@@ -303,5 +316,5 @@ export function createSavedScreen({ app, isScreen }: SavedScreenOptions): SavedS
     }
   }
 
-  return { watch, reveal, keep, clear }
+  return { watch, reveal, keep, drop, clear }
 }

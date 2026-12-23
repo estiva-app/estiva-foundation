@@ -227,11 +227,13 @@ replaced in place once the live screen has drawn.
 ```ts
 import { createSavedScreen } from '@estiva-app/platform/saved-screen'
 
-export const savedScreen = createSavedScreen({ app: 'my-app', isScreen: () => /^\/(topic\/|$)/.test(location.pathname) })
+// `data-loaded`: the app's own mark on a page that is read and drawn, never on "This didn't load" or a sign-in page.
+export const savedScreen = createSavedScreen({ app: 'my-app', isScreen: () => document.querySelector('[data-loaded]') !== null })
 savedScreen.watch() // first thing the app does
 savedScreen.keep() // once somebody is signed in
 savedScreen.clear() // in createDeviceCopy's `forget`, and at sign-out
 savedScreen.reveal() // before drawing a sign-in page
+savedScreen.drop() // the page at this address is deleted, or no longer theirs to see
 ```
 
 The build writes `savedScreenScript('my-app')` into `index.html` right after `<div id="root">`. The app's keys must be

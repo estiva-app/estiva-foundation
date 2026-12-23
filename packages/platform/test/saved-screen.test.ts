@@ -42,7 +42,7 @@ async function pass(ms: number) {
   }
 }
 
-const saved = createSavedScreen({ app: 'leaf', isScreen: () => document.querySelector('[data-signin]') === null })
+const saved = createSavedScreen({ app: 'leaf', isScreen: () => document.querySelector('[data-signin],[data-failed]') === null })
 const keptAt = (path = PATH) => localStorage.getItem(`leaf-screen-picture:${path}`)
 const cover = () => document.getElementById('leaf-picture')
 const root = () => document.getElementById('root')!
@@ -173,6 +173,23 @@ describe('a screen as it was last seen', () => {
     localStorage.setItem('leaf-device-copy-owner', 'signed-out')
     await seen('Plan for January')
     assert.equal(keptAt(), null)
+  })
+
+  it('opens on the good page last seen after one that did not load, not on the failure', async () => {
+    await seen('Plan for January')
+    await seen('<p data-failed>This did not load. Try again</p>')
+    assert.match(reopen()?.textContent ?? '', /Plan for January/)
+  })
+
+  it('lets go of the one page its reader lost, and keeps the others', async () => {
+    await seen('Plan for January')
+    history.replaceState(null, '', '/issues')
+    await seen('Issues')
+    history.replaceState(null, '', PATH)
+    saved.drop()
+    assert.equal(reopen(), null)
+    history.replaceState(null, '', '/issues')
+    assert.match(reopen()?.textContent ?? '', /Issues/)
   })
 
   it('keeps a screen whose only placeholders sit in a closed section, where nobody sees them', async () => {
