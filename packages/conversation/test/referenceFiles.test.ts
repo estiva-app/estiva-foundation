@@ -135,6 +135,13 @@ describe('every topic you can open', () => {
     assert.deepEqual(titles('bug'), [])
   })
 
+  it('is offered no more when access ended while the list was closed, before it opens again', async () => {
+    const { titles, openOnce, app } = list({ rows: [topic('bugs', 'Bugs')] })
+    await openOnce()
+    app.land(undefined)
+    assert.deepEqual(titles('bug'), [])
+  })
+
   it('is never offered to the next person when its rows land after the first one left', async () => {
     const { titles, files } = list({ rows: [topic('bugs', 'Bugs')] })
     files.subscribe(() => {})

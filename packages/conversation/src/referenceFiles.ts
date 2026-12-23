@@ -104,17 +104,17 @@ export function referenceFiles<R extends object>({ search, topics, spaces, ownKi
       notify()
       return
     }
-    topics.rows(read).then(
-      (rows) => {
+    topics
+      .rows(read)
+      .then((rows) => {
         if (builtFrom !== read) return
         topicRows = rows
         notify()
-      },
-      () => {
+      })
+      .catch(() => {
         // Built again the next time the list opens.
         if (builtFrom === read) builtFrom = undefined
-      },
-    )
+      })
   }
 
   const askForTopics = () => {
@@ -138,7 +138,8 @@ export function referenceFiles<R extends object>({ search, topics, spaces, ownKi
     },
     openFile: () => open,
     ranked(query, { messages = [], only, exclude = [] } = {}) {
-      const files = [...tiers.folder, ...tiers.recent, ...search.hits(query), ...topicRows]
+      // Asked on every draw: access may have ended while the list was closed, when nothing here is told.
+      const files = [...tiers.folder, ...tiers.recent, ...search.hits(query), ...(topicsNow() ? topicRows : [])]
       const ranked = rankReferences({
         messages,
         files: only ? files.filter(only) : files,
