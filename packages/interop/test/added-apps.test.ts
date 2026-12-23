@@ -9,9 +9,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { encodeNaddr, type SignedEvent } from '@estiva-app/protocol'
 import {
-  ADDED_APPS_FILTER,
   createProjectionCache,
-  fromAddedApps,
   linkReader,
   readAllManifests,
   resolveActingManifest,
@@ -19,6 +17,8 @@ import {
   resolveForeignObject,
   resolveManifest,
 } from '../dist/index.js'
+// Read off the module, so this file loads on a version without it and the other tests still say what that version does.
+import * as interop from '../dist/index.js'
 import { seedManifests } from '../dist/projection.js'
 import { appList } from './appList.ts'
 
@@ -126,13 +126,13 @@ describe('a manifest counts only while its signer is an app the workspace added'
   test('a key on the list as anything but an app is a stranger', async () => {
     for (const role of ['member', 'admin', 'owner']) {
       const list = { ...appList([REAL]), tags: [['member', REAL, 'app', 'service'], ['member', STRANGER, role, 'service']] }
-      assert.deepEqual(fromAddedApps([real, strange, list])?.map((e) => e.pubkey), [REAL], role)
+      assert.deepEqual(interop.fromAddedApps([real, strange, list])?.map((e) => e.pubkey), [REAL], role)
     }
   })
 
   test('the newest list decides, whatever order they come in', () => {
     const [before, after] = [appList([REAL, STRANGER], 1), appList([REAL], 2)]
-    for (const events of [[real, strange, before, after], [after, before, real, strange]]) assert.deepEqual(fromAddedApps(events)?.map((e) => e.pubkey), [REAL])
+    for (const events of [[real, strange, before, after], [after, before, real, strange]]) assert.deepEqual(interop.fromAddedApps(events)?.map((e) => e.pubkey), [REAL])
   })
 
   test('a recommendation names a manifest and nothing else, even one an added app’s key signed', async () => {
@@ -181,5 +181,5 @@ test('the list is asked in the same request as the manifests, never in one of it
   await resolveFolderContents(TEAM, query, async () => ({}), cache)
   const manifests = asked.filter((filters) => filters.some((f) => (f.kinds as number[])?.includes(31990)))
   assert.equal(manifests.length, 1, 'one session, one read')
-  assert.deepEqual(manifests[0], [{ kinds: [31990], limit: 100 }, ADDED_APPS_FILTER])
+  assert.deepEqual(manifests[0], [{ kinds: [31990], limit: 100 }, { kinds: [13534], limit: 1 }])
 })
