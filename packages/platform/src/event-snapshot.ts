@@ -149,19 +149,28 @@ export interface EventSnapshotOptions {
   timers?: SnapshotTimers
 }
 
+/** When an answer was asked and when it arrived, by `Date.now()`: the relay gave it somewhere between the two. */
+export interface HeardAt {
+  asked: number
+  arrived: number
+}
+
 export interface EventSnapshot {
   /** Settles once the stored copy has been read, or found unusable. Never rejects. */
   ready: Promise<void>
   /** The events the copy holds for these filters, as the relay would order them; `null` when it cannot answer. */
   answer(filters: SnapshotFilter[]): SignedEvent[] | null
-  /** Take in the relay's answer to these filters: add what it sent, drop what it no longer has. */
-  absorb(filters: SnapshotFilter[], events: SignedEvent[]): void
+  /**
+   * Take in the relay's answer to these filters: add what it sent, drop what it no longer has. `heard` keeps an answer
+   * taken in late from undoing what a newer one said of a list; left out, the answer counts as asked and given now.
+   */
+  absorb(filters: SnapshotFilter[], events: SignedEvent[], heard?: HeardAt): void
   /**
    * Take in a list read (`fields`) its reader paged to the end with `until`: `events` are every page's answer
    * together, and the copy then answers the list without `limit` or `until` with them, however long it is. Its
    * pages are still taken in by `absorb` as they come; this only says they were the whole list.
    */
-  keepWholeList(filter: SnapshotFilter, events: SignedEvent[]): void
+  keepWholeList(filter: SnapshotFilter, events: SignedEvent[], heard?: HeardAt): void
   /**
    * The held events a filter matches, `limit` aside: what a catch-up tells the
    * relay the copy holds. For a list read, its last answer's events, and `limit`
@@ -175,6 +184,7 @@ export interface EventSnapshot {
    * The copy then holds, for `reconciled`, what asking it again would return.
    * `compared` are the held events the relay was shown: a list is settled from
    * them, since what the copy holds may have changed while the relay compared.
+   * `askedAt` is when the comparison was asked (`Date.now()`).
    */
   caughtUp(
     asked: SnapshotFilter,
@@ -182,6 +192,7 @@ export interface EventSnapshot {
     fetched: SignedEvent[],
     gone: string[],
     compared: readonly SignedEvent[],
+    askedAt: number,
   ): void
   /** The kept plaintext of a ciphertext this copy holds, if any. */
   plaintextOf(content: string): string | undefined
@@ -208,11 +219,6 @@ export const SNAPSHOT_MAX_LISTS = 500
  * its text too). A file is at least one event, so half the events the copy keeps leaves them room for their changes.
  */
 export const SNAPSHOT_MAX_LISTED_FILES = 10_000
-/**
- * How long before a catch-up an event may be written and still be new to the relay after it, rather than something the
- * catch-up said is gone: the time a save takes to arrive, and clocks that differ a little.
- */
-const SNAPSHOT_COMPARE_MARGIN_SECS = 60
 /** What our relay returns to a filter at most (NIP-11 `max_limit`), whatever its `limit`. */
 export const SNAPSHOT_RELAY_MAX_LIMIT = 1_000
 export const SNAPSHOT_SAVE_AFTER_MS = 1_000
@@ -448,6 +454,11 @@ function replaceableKey(event: SignedEvent): string | null {
   return null
 }
 
+const heardNow = (): HeardAt => {
+  const at = Date.now()
+  return { asked: at, arrived: at }
+}
+
 export function createEventSnapshot(options: EventSnapshotOptions): EventSnapshot {
   const { storage, scope, version } = options
   const owner = options.owner ?? scope.slice(scope.lastIndexOf('|') + 1)
@@ -490,11 +501,10 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   /** The keys of `files` whose file no answer listed, by its `d`: what an event of that file arriving puts in doubt. */
   const unlisted = new Map<string, Set<string>>()
   /**
-   * What the last catch-up of this page load said of a file, and when, by the same key. Answers reach the copy when
-   * the tab is idle, so one asked before that catch-up can come after it, in any list naming the file
-   * ({@link contradicts}).
+   * When the answer each file or list is remembered by was asked and arrived, for this page load's answers, by the
+   * same keys. Answers reach the copy when the tab is idle and in any order, and lists share their files ({@link standing}).
    */
-  const compares = new Map<string, { at: number; ids: Set<string> }>()
+  const said = new Map<string, HeardAt & { unsure?: boolean }>()
   let listsDirty = false
   const dirty = new Set<string>()
   const removed = new Set<string>()
@@ -630,9 +640,9 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
 
 
   /** Answers taken in before the stored copy was read: applied over it, never under it. */
-  const early: [SnapshotFilter[], SignedEvent[]][] = []
+  const early: [SnapshotFilter[], SignedEvent[], HeardAt][] = []
   /** Whole lists taken in before the stored copy was read, as `early`. */
-  const earlyWhole: [SnapshotFilter, SignedEvent[]][] = []
+  const earlyWhole: [SnapshotFilter, SignedEvent[], HeardAt][] = []
   let loaded = false
 
   const ready = (async () => {
@@ -652,8 +662,8 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       // Unreadable (a private window, storage refused, a corrupt record): no copy.
     }
     loaded = true
-    for (const [asked, answer] of early.splice(0)) take(asked, answer)
-    for (const [filter, answer] of earlyWhole.splice(0)) takeWholeList(filter, answer)
+    for (const answer of early.splice(0)) take(...answer)
+    for (const answer of earlyWhole.splice(0)) takeWholeList(...answer)
   })()
 
   /**
@@ -661,15 +671,15 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * no `limit` or `until`, however many first records it has. One page of the relay's whole limit may be cut, so
    * `rememberList` keeps none that long; a reader that stepped `until` back until the list ended knows it is not.
    */
-  function takeWholeList(filter: SnapshotFilter, answer: SignedEvent[]) {
+  function takeWholeList(filter: SnapshotFilter, answer: SignedEvent[], heard: HeardAt) {
     if (closed) return
     const { limit: _limit, until: _until, ...asked } = filter
     const key = snapshotListKey(asked)
     if (key === null) return
     const seenAt = now()
     for (const event of answer) hold({ event, seenAt }, true)
-    if (listedFileKey(key)) setFiles(asked, key, indexAnswer(answer))
-    else setList(key, shareOf(answer.filter(snapshotMatcher(listRoots(asked))), answer))
+    if (listedFileKey(key)) setFiles(asked, key, indexAnswer(answer), heard)
+    else setList(key, shareOf(answer.filter(snapshotMatcher(listRoots(asked))), answer), heard)
     trim()
     schedule()
   }
@@ -717,38 +727,45 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   }
 
   /** Remember a whole answer to a list that names its files by `#d`, file by file: one it did not list is known not listed. */
-  function setFiles(filter: SnapshotFilter, key: string, index: AnswerIndex) {
+  function setFiles(filter: SnapshotFilter, key: string, index: AnswerIndex, heard: HeardAt) {
     const fileKey = listedFileKey(key)!
     const isRoot = snapshotMatcher(listRoots(filter))
     for (const d of new Set((filter['#d'] as unknown[]).map(String))) {
-      const file = fileKey(d)
-      const share = fileShare((index.byName.get(d) ?? []).filter(isRoot), index)
-      if (!contradicts(file, share)) setFile(file, d, share)
-      else if (files.delete(file)) listsDirty = true
+      setFile(fileKey(d), d, fileShare((index.byName.get(d) ?? []).filter(isRoot), index), heard)
     }
     forgetOldestFiles()
   }
 
   /**
-   * Whether an answer lists something of a file that a catch-up said the relay does not, and that was written well
-   * before it. Either the answer was asked first and the file is deleted or out of reach since, or access came back.
-   * Which is not known, so the file is forgotten and the next catch-up asks (review-security).
+   * What an answer does to what is remembered of a file or a list, `before`. Newer, it replaces it; asked and given
+   * before that was even asked, it is `older` and changes nothing. When the two overlapped, nobody knows which the relay
+   * gave last: if they agree there is nothing to settle, and if they do not it is `unsure` and forgotten, so it is asked
+   * again. Taking either could draw a file deleted, or out of this person's reach, between the two (review-security).
    */
-  function contradicts(file: string, share: Set<string>): boolean {
-    const compared = compares.get(file)
-    if (!compared) return false
-    for (const id of share) {
-      if (compared.ids.has(id)) continue
-      const event = events.get(id)?.event
-      if (event && event.created_at < compared.at - SNAPSHOT_COMPARE_MARGIN_SECS) return true
+  function standing(key: string, before: Set<string> | undefined, ids: Set<string>, heard: HeardAt): 'newer' | 'older' | 'unsure' {
+    const last = said.get(key)
+    if (!last || heard.asked >= last.arrived) {
+      said.set(key, { asked: heard.asked, arrived: heard.arrived })
+      return 'newer'
     }
-    return false
+    if (heard.arrived <= last.asked) return 'older'
+    const unsure = last.unsure === true || !before || !sameIds(before, ids)
+    said.set(key, { asked: Math.max(last.asked, heard.asked), arrived: Math.max(last.arrived, heard.arrived), unsure })
+    return unsure ? 'unsure' : 'newer'
   }
 
+  const sameIds = (a: Set<string>, b: Set<string>) => a.size === b.size && [...b].every((id) => a.has(id))
+
   /** A file's share, now the most recently answered; written only when it changed. */
-  function setFile(key: string, d: string, ids: Set<string>) {
+  function setFile(key: string, d: string, ids: Set<string>, heard: HeardAt) {
     const before = files.get(key)
-    if (!before || before.size !== ids.size || [...ids].some((id) => !before.has(id))) listsDirty = true
+    const stands = standing(key, before, ids, heard)
+    if (stands === 'older') return
+    if (stands === 'unsure') {
+      if (files.delete(key)) listsDirty = true
+      return
+    }
+    if (!before || !sameIds(before, ids)) listsDirty = true
     putFile(key, d, ids)
   }
 
@@ -760,7 +777,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
   }
 
-  function take(asked: SnapshotFilter[], answer: SignedEvent[]) {
+  function take(asked: SnapshotFilter[], answer: SignedEvent[], heard: HeardAt) {
     if (closed) return
     const seenAt = now()
     for (const event of answer) hold({ event, seenAt }, true)
@@ -798,7 +815,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     }
     // Split file by file at most once an answer, however many of its questions are lists.
     let index: AnswerIndex | undefined
-    for (const filter of asked) rememberList(filter, answer, () => (index ??= indexAnswer(answer)))
+    for (const filter of asked) rememberList(filter, answer, () => (index ??= indexAnswer(answer)), heard)
     applyDeletions(answer)
     trim()
     schedule()
@@ -812,7 +829,7 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
    * that filled a limit set by one first record per kind and file, which only
    * two people's files sharing an id can fill.
    */
-  function rememberList(filter: SnapshotFilter, answer: SignedEvent[], index: () => AnswerIndex) {
+  function rememberList(filter: SnapshotFilter, answer: SignedEvent[], index: () => AnswerIndex, heard: HeardAt) {
     const key = snapshotListKey(filter)
     if (key === null) return
     const fileKey = listedFileKey(key)
@@ -823,14 +840,20 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       if (!fileKey && lists.delete(key)) listsDirty = true
       return
     }
-    if (fileKey) setFiles(filter, key, index())
-    else setList(key, shareOf(roots, answer))
+    if (fileKey) setFiles(filter, key, index(), heard)
+    else setList(key, shareOf(roots, answer), heard)
   }
 
   /** A list's ids, now the most recently answered; written only when they changed. */
-  function setList(key: string, ids: Set<string>) {
+  function setList(key: string, ids: Set<string>, heard: HeardAt) {
     const before = lists.get(key)
-    if (!before || before.size !== ids.size || [...ids].some((id) => !before.has(id))) listsDirty = true
+    const stands = standing(key, before, ids, heard)
+    if (stands === 'older') return
+    if (stands === 'unsure') {
+      if (lists.delete(key)) listsDirty = true
+      return
+    }
+    if (!before || !sameIds(before, ids)) listsDirty = true
     lists.delete(key)
     lists.set(key, ids)
     for (const oldest of lists.keys()) {
@@ -896,16 +919,25 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
   }
 
   /** A list caught up: its ids are what the relay compared, less what it no longer lists, plus what was fetched. */
-  function settleList(asked: SnapshotFilter, key: string, fetched: SignedEvent[], gone: string[], compared: readonly SignedEvent[]) {
+  function settleList(
+    asked: SnapshotFilter,
+    key: string,
+    fetched: SignedEvent[],
+    gone: string[],
+    compared: readonly SignedEvent[],
+    askedAt: number,
+  ) {
     const seenAt = now()
     for (const event of fetched) hold({ event, seenAt }, true)
+    const heard: HeardAt = { asked: askedAt, arrived: Date.now() }
     const left = new Set(gone)
+    // Never from what is remembered now: an answer taken in while the relay compared may have replaced it.
+    const listed = [...compared.filter((event) => !left.has(event.id)), ...fetched]
     const seen = new Set<string>()
     const fileKey = listedFileKey(key)
     if (fileKey) {
       const isRoot = snapshotMatcher(listRoots(asked))
-      // Never from the file's share now: another list's answer, asked before this comparison, may have replaced it.
-      const index = indexAnswer([...compared.filter((event) => !left.has(event.id)), ...fetched])
+      const index = indexAnswer(listed)
       const { byName, byAddress } = index
       // A change is its file's by the address it names, whether or not the file's first record is here with it.
       const changes = new Map<string, SignedEvent[]>()
@@ -913,19 +945,16 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
         const d = nameInAddress(address)
         changes.set(d, [...(changes.get(d) ?? []), ...naming])
       }
-      const at = Math.floor(seenAt / 1000)
       for (const d of new Set((asked['#d'] as unknown[]).map(String))) {
         const ids = fileShare((byName.get(d) ?? []).filter(isRoot), index)
         for (const change of changes.get(d) ?? []) ids.add(change.id)
-        setFile(fileKey(d), d, ids)
-        compares.set(fileKey(d), { at, ids })
+        setFile(fileKey(d), d, ids, heard)
         for (const id of ids) seen.add(id)
       }
       forgetOldestFiles()
     } else {
-      const ids = new Set([...(lists.get(key) ?? [])].filter((id) => !left.has(id)))
-      for (const event of fetched) ids.add(event.id)
-      setList(key, ids)
+      const ids = new Set(listed.map((event) => event.id))
+      setList(key, ids, heard)
       for (const id of ids) seen.add(id)
     }
     // Seen now, fetched or not, so a list a catch-up never re-sends is not the first trimmed.
@@ -1129,15 +1158,15 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       }
       return [...out.values()].sort(byRelayOrder)
     },
-    absorb(asked, answer) {
+    absorb(asked, answer, heard = heardNow()) {
       if (closed) return
-      if (!loaded) early.push([asked, answer])
-      else take(asked, answer)
+      if (!loaded) early.push([asked, answer, heard])
+      else take(asked, answer, heard)
     },
-    keepWholeList(filter, answer) {
+    keepWholeList(filter, answer, heard = heardNow()) {
       if (closed) return
-      if (!loaded) earlyWhole.push([filter, answer])
-      else takeWholeList(filter, answer)
+      if (!loaded) earlyWhole.push([filter, answer, heard])
+      else takeWholeList(filter, answer, heard)
     },
     held(filter) {
       if (filter.fields !== undefined) {
@@ -1149,13 +1178,13 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
       if (!answerable(filter)) return null
       return candidates(filter).filter(snapshotMatcher(filter))
     },
-    caughtUp(asked, reconciled, fetched, gone, compared) {
+    caughtUp(asked, reconciled, fetched, gone, compared, askedAt) {
       // A catch-up builds its held set from the copy, so it runs after `ready`; one before is ignored.
       if (!loaded || closed) return
       if (asked.fields === undefined) settle(asked, reconciled, fetched, gone)
       else {
         const key = snapshotListKey(asked)
-        if (key !== null) settleList(asked, key, fetched, gone, compared)
+        if (key !== null) settleList(asked, key, fetched, gone, compared, askedAt)
       }
     },
     plaintextOf(content) {

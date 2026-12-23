@@ -214,6 +214,7 @@ export async function catchUp(
       // with its file (THE-9). A relay that refuses it, or calls it too big, is asked plainly.
       const list = asked.fields !== undefined
       const heldOf = (filter: SnapshotFilter) => snapshot.held(list ? filter : withoutLimit(filter))
+      const askedAt = Date.now()
       const all = speaks ? heldOf(asked) : null
       if (!all || all.length < smallestHeld) {
         askAgain.push(asked)
@@ -237,14 +238,16 @@ export async function catchUp(
         return
       }
       const fetched = await fetchByIds(relay, diff.need, fetchOptions)
-      snapshot.caughtUp(asked, reconciled, fetched, diff.have, held)
+      snapshot.caughtUp(asked, reconciled, fetched, diff.have, held, askedAt)
       result.fetched += fetched.length
       result.dropped += diff.have.length
       // Only what the relay just compared counts: an older event the copy still holds below the window was never
       // checked, and may be deleted or out of reach now (THE-6 /land).
       const windowed = limit !== undefined && reconciled.since !== asked.since
       const since = windowed ? (reconciled.since as number) : -Infinity
-      const current = (heldOf(asked) ?? [])
+      // A list's answer is this comparison's own: the copy may have heard otherwise of a file meanwhile, and not know.
+      const gone = new Set(list ? diff.have : [])
+      const current = (list ? [...held.filter((event) => !gone.has(event.id)), ...fetched] : (heldOf(asked) ?? []))
         .filter((event) => event.created_at >= since)
         .sort(byRelayOrder)
       // Gone events left the window short and the copy cannot say what was older: ask instead.
@@ -258,8 +261,9 @@ export async function catchUp(
   )
 
   if (askAgain.length) {
+    const asked = Date.now()
     const answer = await relay.query(askAgain)
-    snapshot.absorb(askAgain, answer)
+    snapshot.absorb(askAgain, answer, { asked, arrived: Date.now() })
     result.asked = askAgain.length
     for (const event of answer) out.set(event.id, event)
   }

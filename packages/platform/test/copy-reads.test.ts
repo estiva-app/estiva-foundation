@@ -162,7 +162,7 @@ async function overCopy() {
   const made = reads(
     async (_copy, filters, options) => {
       const answer = await options.ask(filters)
-      options.keep(filters, answer.events)
+      options.keep(filters, answer.events, Date.now())
       if (options.quickSince) options.later?.(filters)
       return answer
     },

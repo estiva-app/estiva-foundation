@@ -25,6 +25,7 @@ import {
   snapshotRecordFromRows,
   snapshotScope,
   type EventSnapshot,
+  type HeardAt,
   type SnapshotStorage,
   type StoredSnapshotBlock,
   type StoredSnapshotMeta,
@@ -126,10 +127,13 @@ export interface DeviceCopy {
   isOpen(snapshot: EventSnapshot): boolean
   /** What the copy holds for these filters, or `null` when it has never seen the relay answer them, or nobody is signed in. */
   read(filters: Record<string, unknown>[]): Promise<SignedEvent[] | null>
-  /** Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. */
-  keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
+  /**
+   * Keep the relay's answer to one request: what it sent, and what it no longer has. When the tab is idle. Called as
+   * the answer arrives, with when it was asked (`Date.now()`): one asked before another may arrive after it.
+   */
+  keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt?: number): void
   /** A list read paged to its end: the copy then answers it whole. Kept after the pages it is made of. */
-  keepWholeList(filter: Record<string, unknown>, events: SignedEvent[]): void
+  keepWholeList(filter: Record<string, unknown>, events: SignedEvent[], askedAt?: number): void
   /** The person's own plaintext of a ciphertext the copy holds: a ciphertext always decrypts to the same text. */
   plaintextOf(ciphertext: string): string | undefined
   keepPlaintext(ciphertext: string, plaintext: string): void
@@ -208,10 +212,15 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
     return Promise.race([promise, new Promise<undefined>((resolve) => timers.setTimeout(() => resolve(undefined), ms))])
   }
 
+  const heardSince = (askedAt: number | undefined): HeardAt => {
+    const arrived = Date.now()
+    return { asked: askedAt ?? arrived, arrived }
+  }
+
   /** Relay answers waiting to be kept: taken in when the tab is idle, never in front of a click. */
-  const toKeep: { snapshot: EventSnapshot; filters: Record<string, unknown>[]; events: SignedEvent[]; noted: number }[] = []
+  const toKeep: { snapshot: EventSnapshot; filters: Record<string, unknown>[]; events: SignedEvent[]; noted: number; heard: HeardAt }[] = []
   /** Whole lists waiting to be kept, each after the pages it is made of. */
-  const toKeepWhole: { snapshot: EventSnapshot; filter: Record<string, unknown>; events: SignedEvent[] }[] = []
+  const toKeepWhole: { snapshot: EventSnapshot; filter: Record<string, unknown>; events: SignedEvent[]; heard: HeardAt }[] = []
   let keeping = false
 
   function keepWhenIdle(): void {
@@ -222,12 +231,12 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
       const started = now()
       // About one frame's work per idle slot, in the order the answers came.
       while (toKeep.length && now() - started < 12) {
-        const { snapshot, filters, events } = toKeep.shift()!
-        if (snapshot === current?.snapshot && !leaving) snapshot.absorb(filters, events)
+        const { snapshot, filters, events, heard } = toKeep.shift()!
+        if (snapshot === current?.snapshot && !leaving) snapshot.absorb(filters, events, heard)
       }
       while (!toKeep.length && toKeepWhole.length && now() - started < 12) {
-        const { snapshot, filter, events } = toKeepWhole.shift()!
-        if (snapshot === current?.snapshot && !leaving) snapshot.keepWholeList(filter, events)
+        const { snapshot, filter, events, heard } = toKeepWhole.shift()!
+        if (snapshot === current?.snapshot && !leaving) snapshot.keepWholeList(filter, events, heard)
       }
       if (toKeep.length || toKeepWhole.length) keepWhenIdle()
     })
@@ -377,16 +386,16 @@ export function createDeviceCopy(options: DeviceCopyOptions): DeviceCopy {
       return current?.snapshot === snapshot && !leaving ? answerWithOpens(snapshot, filters) : null
     },
 
-    keep(filters, events) {
+    keep(filters, events, askedAt) {
       if (!current || leaving) return
-      toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted() })
+      toKeep.push({ snapshot: current.snapshot, filters, events, noted: caughtUpAt.caughtUpNoted(), heard: heardSince(askedAt) })
       keepWhenIdle()
     },
 
-    keepWholeList(filter, events) {
+    keepWholeList(filter, events, askedAt) {
       const snapshot = current?.snapshot
       if (!snapshot || leaving) return
-      toKeepWhole.push({ snapshot, filter, events })
+      toKeepWhole.push({ snapshot, filter, events, heard: heardSince(askedAt) })
       keepWhenIdle()
     },
 

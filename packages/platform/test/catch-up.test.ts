@@ -706,30 +706,98 @@ const comparing = (relay: CatchUpRelay, during: () => void): CatchUpRelay => ({
   },
 })
 
-test('a deleted file stays gone when an answer asked before the deletion is taken in late, during a catch-up or after it', async () => {
-  for (const when of ['during', 'after'] as const) {
-    const r = fakeRelay({ teams: new Set(['t1']) })
-    const { roots } = filesIn(r, 't1', 41)
-    const snap = await copy()
-    const deleted = roots[0]!
-    const list = pooled(roots.slice(0, 21))
-    const other = pooled([deleted, ...roots.slice(21)])
-    snap.absorb([list], await r.relay.query([list]))
-    const late = await r.relay.query([other])
-    r.publish(change(deleted, 'deleted', 'true', 4_000))
-    // The copy has learnt of the deletion already, so the comparison cannot name the file as gone.
-    if (when === 'during') snap.absorb([list], await r.relay.query([list]))
-    const takeLate = () => snap.absorb([other], late)
+/** `Date.now()` by hand, one step a read, so what overlaps is what the test says overlaps. */
+const clockOf = (t: { mock: { method: typeof import('node:test').mock.method } }) => {
+  let at = 1_000_000
+  t.mock.method(Date, 'now', () => at++)
+}
 
-    const result = await catchUp(snap, [list], when === 'during' ? comparing(r.relay, takeLate) : r.relay)
-    if (when === 'after') takeLate()
-    assert.equal(result.reconciled, 1)
-    assert.ok(!result.events.some((e) => e.id === deleted.id), `${when}: not in the catch-up's answer`)
-    for (const [name, asked] of Object.entries({ list, other })) {
-      assert.ok(!snap.held(asked)!.some((e) => e.id === deleted.id), `${when}: not in ${name}`)
-    }
-    assert.deepEqual(ids((await catchUp(snap, [other], r.relay)).events), await listedNow(r, other), `${when}: the next catch-up is right`)
+for (const when of ['during', 'after'] as const) {
+  for (const late of ['given before the deletion', 'still on its way when the list was asked'] as const) {
+    test(`a deleted file stays gone when an answer ${late} is taken in ${when} a catch-up`, async (t) => {
+      clockOf(t)
+      const r = fakeRelay({ teams: new Set(['t1']) })
+      const { roots } = filesIn(r, 't1', 41)
+      const snap = await copy()
+      const deleted = roots[0]!
+      const list = pooled(roots.slice(0, 21))
+      const other = pooled([deleted, ...roots.slice(21)])
+      snap.absorb([list], await r.relay.query([list]))
+      const asked = Date.now()
+      const answer = await r.relay.query([other])
+      const arrived = Date.now()
+      r.publish(change(deleted, 'deleted', 'true', 4_000))
+      // The copy has learnt of the deletion already, so the comparison cannot name the file as gone.
+      if (when === 'during') snap.absorb([list], await r.relay.query([list]))
+      const takeLate = () => snap.absorb([other], answer, { asked, arrived: late === 'given before the deletion' ? arrived : Date.now() })
+
+      const result = await catchUp(snap, [list], when === 'during' ? comparing(r.relay, takeLate) : r.relay)
+      if (when === 'after') takeLate()
+      assert.equal(result.reconciled, 1)
+      assert.ok(!result.events.some((e) => e.id === deleted.id), "not in the catch-up's answer")
+      for (const cut of [list, other, pooled([deleted])]) assert.ok(!(snap.held(cut) ?? []).some((e) => e.id === deleted.id))
+      assert.deepEqual(ids((await catchUp(snap, [other], r.relay)).events), await listedNow(r, other), 'the next catch-up is right')
+      assert.ok(!(snap.held(list) ?? []).some((e) => e.id === deleted.id))
+    })
   }
+}
+
+test('a catch-up that ends after a newer one does not bring back a file the newer one found deleted', async (t) => {
+  clockOf(t)
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 41)
+  const snap = await copy()
+  const deleted = roots[0]!
+  const [slow, quick] = [pooled(roots.slice(0, 21)), pooled([deleted, ...roots.slice(21)])]
+  snap.absorb([slow, quick], await r.relay.query([slow, quick]))
+
+  await catchUp(
+    snap,
+    [slow],
+    { ...r.relay, reconcile: async (...asked) => {
+      const outcome = await r.relay.reconcile(...asked)
+      r.publish(change(deleted, 'deleted', 'true', 4_000))
+      await catchUp(snap, [quick], r.relay)
+      return outcome
+    } },
+  )
+  for (const cut of [slow, quick]) assert.ok(!(snap.held(cut) ?? []).some((e) => e.id === deleted.id))
+})
+
+test('a team\'s listing keeps what a comparison said when an older answer to it is taken in meanwhile', async (t) => {
+  clockOf(t)
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 20)
+  const snap = await copy()
+  const list = listOf('t1')
+  const asked = Date.now()
+  const old = await r.relay.query([list])
+  const heard = { asked, arrived: Date.now() }
+  r.publish(change(roots[0]!, 'deleted', 'true', 4_000))
+  snap.absorb([list], await r.relay.query([list]))
+
+  const result = await catchUp(snap, [list], comparing(r.relay, () => snap.absorb([list], old, heard)))
+  assert.deepEqual(ids(result.events), await listedNow(r, list))
+  assert.deepEqual(ids(snap.held(list) ?? []), await listedNow(r, list))
+})
+
+test('a file back in reach after a catch-up said it was gone is remembered from the next answer', async (t) => {
+  clockOf(t)
+  const r = fakeRelay({ teams: new Set(['t1']) })
+  const { roots } = filesIn(r, 't1', 20)
+  const snap = await copy()
+  const list = pooled(roots)
+  snap.absorb([list], await r.relay.query([list]))
+  r.publish(change(roots[0]!, 'deleted', 'true', 4_000))
+  await catchUp(snap, [list], r.relay)
+  r.publish(change(roots[0]!, 'deleted', '', 4_001))
+
+  const alone = pooled([roots[0]!])
+  const asked = Date.now()
+  const answer = await r.relay.query([alone])
+  snap.absorb([alone], answer, { asked, arrived: Date.now() })
+  assert.ok(answer.some((e) => e.id === roots[0]!.id), 'the relay lists it again')
+  assert.deepEqual(ids(snap.held(alone) ?? []), ids(answer))
 })
 
 test('a change saved after a catch-up is taken in from the next answer that has it', async () => {

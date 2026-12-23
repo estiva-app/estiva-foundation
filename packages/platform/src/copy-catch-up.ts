@@ -41,8 +41,8 @@ export interface CatchUpFromCopyOptions {
   reconcile(filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<ReconcileOutcome>
   /** The plain read: over the socket or HTTP, as `queryRelay` asks. Not kept in the copy. */
   ask(filters: Record<string, unknown>[]): Promise<Answer>
-  /** Keep a plain read's answer in the copy, as `queryRelay` does. */
-  keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
+  /** Keep a plain read's answer in the copy, as `queryRelay` does; `askedAt` is when it was asked (`Date.now()`). */
+  keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt: number): void
   /** Whether the relay speaks NIP-77; {@link CopyCatchUpSetup.speaksNip77} by default. */
   speaksNip77?(): boolean | Promise<boolean>
   smallestHeld?: number
@@ -102,8 +102,7 @@ async function stillMember(
     const compared = (async () => {
       let answer = await catchUpInFull(session, copy, rosters, options)
       if (!answer) {
-        answer = await options.ask(rosters)
-        if (answer.ok) options.keep(rosters, answer.events)
+        answer = await askAndKeep(options, rosters)
       }
       return answer
     })()
@@ -296,6 +295,14 @@ function ownedBy(filter: Record<string, unknown>, index: ReturnType<typeof byFil
   return out
 }
 
+/** A plain read, its answer kept in the copy. */
+async function askAndKeep(options: CatchUpFromCopyOptions, filters: Record<string, unknown>[]): Promise<Answer> {
+  const askedAt = Date.now()
+  const answer = await options.ask(filters)
+  if (answer.ok) options.keep(filters, answer.events, askedAt)
+  return answer
+}
+
 /** Fetches by id as the platform's catch-up does: 500 ids a filter, 10 filters a read. */
 async function fetchByIds(ask: CatchUpFromCopyOptions['ask'], ids: string[]): Promise<SignedEvent[]> {
   const filters: Record<string, unknown>[] = []
@@ -335,6 +342,7 @@ async function catchUpTogether(
   } as SnapshotFilter
   const held = new Map<string, SignedEvent>()
   for (const member of group) for (const event of member.held) held.set(event.id, event)
+  const askedAt = Date.now()
   const compare = () =>
     options.reconcile(
       union,
@@ -345,8 +353,7 @@ async function catchUpTogether(
   // the platform's catch-up does (THE-15). Asking every list in full is the read the relay just said to hold back.
   if (!outcome.ok && /quota exceeded/.test(outcome.message)) outcome = await compare()
   if (!outcome.ok) {
-    const answer = await options.ask(members)
-    if (answer.ok) options.keep(members, answer.events)
+    const answer = await askAndKeep(options, members)
     tally({ events: [], reconciled: 0, asked: members.length, fetched: 0, dropped: 0 })
     return answer
   }
@@ -365,6 +372,7 @@ async function catchUpTogether(
       ours.filter((event) => !had.has(event.id)),
       before.filter((event) => gone.has(event.id)).map((event) => event.id),
       before,
+      askedAt,
     )
   }
   tally({ events: [], reconciled: members.length, asked: 0, fetched: fetched.length, dropped: gone.size })
@@ -414,7 +422,7 @@ async function catchUpFromCopy(
       continue
     }
     // Taken in as a catch-up of the whole question would be, but for what went away, which the comparison after finds.
-    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [], [])
+    copy.caughtUp(filter as SnapshotFilter, withoutLimit(filter), fetched, [], [], Date.now())
     const held = (heldFor(copy, filter) ?? []).sort(byRelayOrder)
     out.push(...(typeof filter.limit === 'number' ? held.slice(0, filter.limit) : held))
     answered.push(filter)
@@ -423,8 +431,7 @@ async function catchUpFromCopy(
   if (rest.length) {
     let others = await catchUpInFull(session, copy, rest, full)
     if (!others) {
-      others = await options.ask(rest)
-      if (others.ok) options.keep(rest, others.events)
+      others = await askAndKeep(options, rest)
     }
     if (!others.ok) return others
     out.push(...others.events)
@@ -548,10 +555,7 @@ async function catchUpInFull(session: Session, copy: EventSnapshot, filters: Rec
   if (records.length > 200) records.splice(0, records.length - 200)
 
   const asked = plain.length
-    ? options.ask(plain).then((answer) => {
-        if (answer.ok) options.keep(plain, answer.events)
-        return answer
-      })
+    ? askAndKeep(options, plain)
     : Promise.resolve<Answer>({ ok: true, events: [] })
   const relay = {
     speaksNip77: () => true,
@@ -592,8 +596,7 @@ async function catchUpInFull(session: Session, copy: EventSnapshot, filters: Rec
         // A pack the relay would not compare was asked whole, and a whole answer may be cut where its members were
         // not: they are asked as they were put instead.
         if (result.asked > 0) {
-          const answer = await options.ask(members)
-          if (answer.ok) options.keep(members, answer.events)
+          const answer = await askAndKeep(options, members)
           return answer
         }
         // Each member's answer is its window of what the copy now holds for the pack.

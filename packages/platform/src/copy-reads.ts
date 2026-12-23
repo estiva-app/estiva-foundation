@@ -47,7 +47,7 @@ export interface CopyReadsSetup {
     toCatchUp(relayUrl: string, pubkey: string, options?: { firstOpen?: boolean }): Promise<EventSnapshot | null>
     /** Asked before anything is kept or noted: an answer that lands after a change of person is never the next one's. */
     isOpen(held: EventSnapshot): boolean
-    keep(filters: Record<string, unknown>[], events: SignedEvent[]): void
+    keep(filters: Record<string, unknown>[], events: SignedEvent[], askedAt?: number): void
   }
   catchUp: CopyCatchUp
   caughtUpAt: CaughtUpAt
@@ -141,10 +141,11 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     // A socket paused for longer than a catch-up waits would send its packs' whole unions over HTTP (THE-15).
     let after = canCompare(relayUrl, me) ? await caughtUp(relayUrl, held, filters, ask, me, () => 'ahead', true) : null
     if (!after) {
-      const at = Math.floor(Date.now() / 1000)
+      const askedAt = Date.now()
+      const at = Math.floor(askedAt / 1000)
       after = await ask(filters, 'ahead')
       if (after.ok && copy.isOpen(held)) {
-        copy.keep(filters, after.events)
+        copy.keep(filters, after.events, askedAt)
         noteAnswered(relayUrl, me, filters, at)
       }
     }
@@ -166,8 +167,8 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
       relayUrl,
       reconcile: (filter, ids) => compare(relayUrl, me, lane(), filter, ids),
       ask: (asking) => ask(asking, lane()),
-      keep: (asked, events) => {
-        if (copy.isOpen(held)) copy.keep(asked, events)
+      keep: (asked, events, at) => {
+        if (copy.isOpen(held)) copy.keep(asked, events, at)
       },
       member: me,
       // The first time this page load asks a question the copy holds: only what is newer (`undefined` after).

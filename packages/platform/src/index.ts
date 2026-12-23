@@ -160,6 +160,7 @@ export {
   type StoredSnapshotMeta,
   type EventSnapshot,
   type EventSnapshotOptions,
+  type HeardAt,
   type IdbFactoryLike,
   type SnapshotChange,
   type SnapshotFilter,
