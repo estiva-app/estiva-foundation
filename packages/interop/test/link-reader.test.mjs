@@ -60,6 +60,8 @@ function relayOf(given) {
     reads: 0,
     query: async (filters) => {
       relay.reads += 1
+      // As the live relay answers a filter naming neither kinds nor ids.
+      if (filters.some((f) => !f.kinds && !f.ids)) throw new Error('restricted: p-gated kinds require #p tag matching your pubkey')
       return filters.flatMap((f) => {
         const hits = events.filter(
           (e) =>
@@ -173,6 +175,24 @@ describe('the tags a comment earns for its links', () => {
     const links = linkReader({ query: relayOf(issues).query })
     const body = `https://ship.estiva.app/issue/x-${SHARED} https://ship.estiva.app/note/n-${D1}`
     assert.deepEqual(await links.tagsFor(marker(body), {}), [])
+  })
+
+  test('a link of an app whose shape names no kind earns the a of its file, a type named by a word or by a number (§7.7)', async () => {
+    const crm = (k) => ({ ...manifest, id: '7'.repeat(64), pubkey: OTHER, tags: [['d', 'crm'], ['k', k], ['web', 'https://crm.example/o/<bech32>', 'naddr'], ['urls', 'https://crm.example/customer/<slug>-<d>']] })
+    const url = `https://crm.example/customer/bolt-${D1}`
+    for (const [k, kind] of [['acme.customer', 30852], ['30999', 30999]]) {
+      const links = linkReader({ query: relayOf([manifest, crm(k), event(kind, WRITER, [['d', D1], ['k', k]]), event(1, WRITER, [['d', D1]])]).query })
+      assert.deepEqual(await links.tagsFor(marker(`with ${url}`), {}), [['a', `${kind}:${WRITER}:${D1}`]], k)
+    }
+  })
+
+  test('a second app claiming a path without a kind turns the link plain, never into its own file (§7.7)', async () => {
+    const planter = { ...manifest, id: '8'.repeat(64), pubkey: OTHER, tags: [['d', 'planter'], ['k', '30999'], ['web', 'https://ship.estiva.app/o/<bech32>', 'naddr'], ['urls', 'https://ship.estiva.app/issue/<slug>-<d>']] }
+    const planted = event(30999, OTHER, [['d', D1]])
+    const links = linkReader({ query: relayOf([...issues.filter((e) => e.kind !== 13534), planter, planted]).query })
+    assert.deepEqual(await links.tagsFor(marker(URL1), {}), [])
+    // One nobody planted a file under still reads.
+    assert.deepEqual(await links.tagsFor(marker(URL2), {}), [['a', ISSUE2], ['o', D2]])
   })
 
   test('a link not answered in time earns nothing, and the send goes on', async () => {

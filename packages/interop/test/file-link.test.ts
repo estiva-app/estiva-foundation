@@ -166,8 +166,17 @@ describe("whose word a file's link takes", () => {
     assert.equal(path(30850, [clash, ...PRODUCTION]), `/project/${D}`)
   })
 
-  it("keeps the word when a stranger declares it with no kind, since that shape still finds the file by its id", () => {
-    const kindless: Manifest = { pubkey: STRANGER, created_at: 1_790_000_000, content: '{}', tags: [['web', 'https://x.example/o/<bech32>', 'naddr'], ['urls', 'https://x.example/issue/<slug>-<d>']] }
+  it('is /o/<naddr> when another manifest declares the word with no kind and does not handle this one, since a link on its host would be read as its own file', () => {
+    // On its own host, and on Leaf's: a link there is read by that host's shapes alone.
+    for (const host of ['https://x.example', 'https://leaf.estiva.app']) {
+      const kindless: Manifest = { pubkey: STRANGER, created_at: 1_790_000_000, content: '{}', tags: [['k', '30999'], ['web', `${host}/o/<bech32>`, 'naddr'], ['urls', `${host}/issue/<slug>-<d>`]] }
+      assert.match(path(30851, [kindless, ...PRODUCTION])!, /^\/o\/naddr1/, host)
+      assert.equal(path(30850, [kindless, ...PRODUCTION]), `/project/${D}`, host)
+    }
+  })
+
+  it('keeps the word when a stranger that handles the kind declares it with no kind, since that shape still finds the file by its id', () => {
+    const kindless: Manifest = { pubkey: STRANGER, created_at: 1_790_000_000, content: '{}', tags: [['k', '30851'], ['web', 'https://x.example/o/<bech32>', 'naddr'], ['urls', 'https://x.example/issue/<slug>-<d>']] }
     assert.equal(path(30851, [kindless, ...PRODUCTION]), `/issue/${D}`)
   })
 

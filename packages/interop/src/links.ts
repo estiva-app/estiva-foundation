@@ -255,10 +255,10 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     if (!hit) return { value: null, unread: true }
     if (hit.by === 'id') return { value: EVENT_ID.test(hit.identifier) ? hit.identifier.toLowerCase() : null }
     // A path on another app's host can read as several kinds (§7.7, LTX-6): ask under each addressable one.
-    const kinds = (hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind]))?.filter((kind) => kind >= 30000 && kind < 40000)
-    if (kinds?.length === 0) return { value: null }
-    // A shape that names no kind asks every one; only an addressable answer counts.
-    const found = (await query([{ '#d': [hit.identifier], limit: 2, ...(kinds ? { kinds } : {}) }])).filter((event) => event.kind >= 30000 && event.kind < 40000)
+    // One that names no kind asks those its manifest handles: a read that names none is refused by the relay.
+    const kinds = (hit.kinds ?? (hit.kind === undefined ? (hit.asks ?? []) : [hit.kind])).filter((kind) => kind >= 30000 && kind < 40000)
+    if (kinds.length === 0) return { value: null }
+    const found = await query([{ '#d': [hit.identifier], limit: 2, kinds }])
     const authors = new Set(found.map((event) => `${event.kind}:${event.pubkey.toLowerCase()}`))
     if (authors.size !== 1) return { value: null }
     const address = `${[...authors][0]}:${hit.identifier}`

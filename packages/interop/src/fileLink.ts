@@ -147,7 +147,7 @@ function ownersWord(owner: LinkManifest, kind: number): string | undefined {
 
 /**
  * Whether `/<word>/<d>` reads back as this file on every declared host: as a
- * file of `kind`, or with the kinds left open, and never of another kind. The reader ignores the slug and the `d`'s value
+ * file of `kind`, or asked under `kind` among others, and never only of another kind. The reader ignores the slug and the `d`'s value
  * (any uuid reads the same), so one made-up file stands for all of them.
  */
 function readsBackEverywhere(word: string, kind: number, patterns: UrlPattern[], origins: string[]): boolean {
@@ -155,10 +155,9 @@ function readsBackEverywhere(word: string, kind: number, patterns: UrlPattern[],
   return origins.every((origin) => {
     const match = matchObjectUrl(`${origin}/${word}/${d}`, patterns)
     if (match === null || match.by !== 'd' || match.identifier !== d || match.within) return false
-    // A shape that names no kind (on its own origin) leaves the kinds open: the
-    // reader then looks the id up under every declared kind and still finds
-    // this file, so a stranger's kindless shape does not cost it its word.
-    return match.kind === kind || (match.kind === undefined && match.kinds === undefined)
+    // Where a shape names no kind, the reader asks the kinds its manifest
+    // handles (`asks`): this file is found only when its kind is among them.
+    return match.kind === kind || (match.kind === undefined && match.kinds === undefined && (match.asks?.includes(kind) ?? true))
   })
 }
 
