@@ -6,6 +6,21 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.152.0 — 2026-12-27
+
+**Every file takes comments, whether or not its app offers them** (SPEC §6.4, §7.3; ANE-2). A comment is the protocol's
+own object, written the same on every file, so an app that forgot to declare one, or left it out, no longer takes it away.
+
+- **Changed**: `ForeignObject.actions` of a file always holds one action with the id `comment`: the app's own when it
+  declares a usable one for that file, the built-in one otherwise. Teams and messages are as before. So does a file read
+  in another's list, also when the app drawing the list does not own the file. It costs no read.
+- **Changed**: `buildActionEvent(s)` with `actionId: 'comment'` builds the comment on any file, with whichever manifest
+  it is given.
+- **Changed**: an action with the id `comment` that is not a comment is no longer offered: that id is asked for by it.
+
+Manifests: what one declares means what it meant. Leaving the comment out no longer means a file takes none; nothing
+else did, and no manifest published in production on this date gave the id to another action.
+
 ## 0.151.0 — 2026-12-23
 
 **What can be done to a file of an app's own type comes from that type's own app** (SPEC §7.3; ANE-1). `appliesTo` holds

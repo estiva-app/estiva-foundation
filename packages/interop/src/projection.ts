@@ -2157,6 +2157,31 @@ const PLAIN_FILE_MANIFEST: Manifest = {
   actions: BARE_FILE_MANIFEST.actions!.filter((action) => action.id === 'comment').map((action) => ({ ...action, appliesTo: PLAIN_KINDS.map(String) })),
 }
 
+/** The id every consumer asks a file's comment by. */
+const COMMENT_ID = 'comment'
+
+/**
+ * What a comment on this file is built with when its own app's manifest declares none, or `undefined` when that one is
+ * used (it may add `alsoRead`). A comment is the protocol's own object (SPEC §6.4), so every file takes one and no app
+ * can leave it out (§7.3). For files only: a team and a message have sections of their own.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-file-takes-comments-whether-or-not-its-app-offers-them.md
+ */
+function commentOfEveryFile(manifest: Manifest, target: ActionTarget): Manifest | undefined {
+  if (!FILE_KINDS.includes(target.kind)) return undefined
+  const declared = manifest.actions?.find((action) => action.id === COMMENT_ID)
+  // With no type passed for a `30852`, a comment for any named type will do: it is written the same on every file.
+  const typeUnknown = target.kind === KIND_NAMED_FILE && target.namedType === undefined
+  const isForIt = declared && (typeUnknown ? appliesToANamedType(declared) : actionAppliesTo(declared, target))
+  // An app that keeps no records declares a comment the builder could not write (`records` says how a change is).
+  if (isForIt && manifest.records && actionFormOf(declared, target.kind, manifest) === 'comment') return undefined
+  const appliesTo = [actionKeyOf(target) ?? HIGHLIGHT_TYPE]
+  return {
+    ...PLAIN_FILE_MANIFEST,
+    actions: PLAIN_FILE_MANIFEST.actions!.map((action) => ({ ...action, appliesTo })),
+  }
+}
+
 /** The last part of a type's name, as a word: `acme.purchase-order` is a "purchase order". None for a name of another shape. */
 function wordOfType(type: string): string | undefined {
   return wordOf(/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.([a-z0-9-]+)$/.exec(type)?.[1]!.replace(/-+/g, ' '))
@@ -4797,9 +4822,15 @@ function actionsOfFile(
     if (field && raw !== undefined) held[field] = raw
   }
   const shown: ShownOnlyField[] = []
-  const actions = resolveActions(manifest, { kind: root.kind, namedType: namedTypeOf(root) }, folded, shown).map((action) =>
+  const target: ActionTarget = { kind: root.kind, namedType: namedTypeOf(root) }
+  const actions = resolveActions(manifest, target, folded, shown).map((action) =>
     action.current === undefined && action.field ? { ...action, current: held[action.field] } : action,
   )
+  const everyFiles = commentOfEveryFile(manifest, target)
+  if (everyFiles) {
+    const others = actions.filter((action) => action.id !== COMMENT_ID)
+    actions.splice(0, actions.length, ...others, ...resolveActions(everyFiles, target, {}))
+  }
   // One the app also offers in a way this library knows can be changed after all.
   const shownOnly = shown
     .filter(({ field }) => !actions.some((action) => action.field === field))
@@ -7290,8 +7321,9 @@ function buildChildObject(args: {
     openUrl: (naddr ?? nevent) ? webTemplate?.replace('<bech32>', (naddr ?? nevent) as string) : undefined,
     // See the note above: nothing can be declared to act on a regular event, and an event read by its id
     // (`nevent`) may be an older version of its file, its changes unread, so it is offered none either.
-    // A child drawn through an app that does not own its kind gets none: they are not its owner's (`childOwnersOf`).
-    ...(addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : { actions: [] }),
+    // A child drawn through an app that does not own its kind gets none of that app's: they are not its owner's
+    // (`childOwnersOf`). It keeps the comment, which is no app's.
+    ...(addressable && !nevent ? actionsOfFile(ownsKind ? manifest : { ...manifest, actions: [] }, projection, root, folded) : { actions: [] }),
     viaRecommendation,
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
@@ -8349,6 +8381,8 @@ export function buildActionEvents(
 ): UnsignedActionEvent[] | string {
   const first = buildOneActionEvent(args)
   if (typeof first === 'string') return first
+  // A comment is one event, and its manifest may not declare it ({@link commentOfEveryFile}).
+  if (first.kind === KIND_COMMENT) return [first]
   const declared = args.manifest.actions!.find((a) => a.id === args.actionId)!
   // A delete that marks the file takes it off no team's list, so a restore brings back exactly what was there.
   if (declared.emits.listed !== true || marksDeleted(declared, args)) return [first]
@@ -8381,7 +8415,8 @@ export function buildActionEvents(
 }
 
 function buildOneActionEvent(args: ActionEventArgs): UnsignedActionEvent | string {
-  const { manifest, kind, address, folder, actionId, value, replyTo } = args
+  const { kind, address, folder, actionId, value, replyTo } = args
+  const manifest = (actionId === COMMENT_ID && commentOfEveryFile(args.manifest, { kind, namedType: args.type })) || args.manifest
   const records = manifest.records
   const declared = manifest.actions?.find((a) => a.id === actionId)
   if (!declared) return `This app does not offer "${actionId}".`

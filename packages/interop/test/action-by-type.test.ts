@@ -85,6 +85,7 @@ describe('what a type’s own app offers on its files', () => {
     assert.deepEqual(customer.actions.map(({ id, control, options }) => [id, control, options?.map((o) => o.label)]), [
       ['set-stage', 'select', ['Lead', 'Won']],
       ['set-owner', 'pubkey', undefined],
+      ['comment', 'text', undefined],
     ])
     const staged = await press(query, FILE, 'acme.customer', 'set-stage', 'won')
     assert.ok(typeof staged !== 'string', String(staged))
@@ -99,7 +100,7 @@ describe('what a type’s own app offers on its files', () => {
 
   it('a deal offers only a deal’s, and a customer’s action is refused on it', async () => {
     const query = world([STAGE, OWNER, PHASE])
-    assert.deepEqual(idsOf(await open(query, DEAL)), ['set-phase'])
+    assert.deepEqual(idsOf(await open(query, DEAL)), ['set-phase', 'comment'])
     assert.equal(typeof (await press(query, DEAL, 'acme.deal', 'set-stage', 'won')), 'string')
   })
 
@@ -109,7 +110,7 @@ describe('what a type’s own app offers on its files', () => {
     assert.deepEqual(idsOf(await open(query, SIGNAL)), own)
     const together = await resolveForeignObjects([addressOf(SIGNAL), addressOf(FILE)], query, async () => ({}))
     assert.deepEqual(idsOf(together[addressOf(SIGNAL)]!), own)
-    assert.deepEqual(idsOf(together[addressOf(FILE)]!), ['set-stage', 'set-owner'])
+    assert.deepEqual(idsOf(together[addressOf(FILE)]!), ['set-stage', 'set-owner', 'comment'])
     const accepted = await press(query, SIGNAL, 'osnova.highlight', 'set-highlight-status', 'accepted')
     assert.ok(typeof accepted !== 'string', String(accepted))
     assert.equal(accepted.kind, 1851)
@@ -119,7 +120,7 @@ describe('what a type’s own app offers on its files', () => {
   it('an action naming the kind every type shares, or another spelling of the type, is offered on no file', async () => {
     for (const name of ['30852', 'Acme.Customer', 'acme.customer ', 'acme', 'osnova.issue']) {
       const query = world([{ ...STAGE, appliesTo: name }, OWNER])
-      assert.deepEqual(idsOf(await open(query, FILE)), ['set-owner'], name)
+      assert.deepEqual(idsOf(await open(query, FILE)), ['set-owner', 'comment'], name)
       assert.deepEqual(idsOf(await open(query, SIGNAL)), ['comment', 'set-highlight-status', 'set-decider'], name)
       assert.equal(typeof (await press(query, FILE, 'acme.customer', 'set-stage', 'won')), 'string', name)
     }
@@ -128,8 +129,8 @@ describe('what a type’s own app offers on its files', () => {
   it('of two actions with one id only the first is offered, so no control writes another one’s change', async () => {
     const remove = { ...change('x', 'Delete', 'acme.customer', 'deleted', { type: 'string' }), effect: 'destructive', emits: { kind: 5 } }
     const query = world([remove, { ...STAGE, id: 'x' }, { ...PHASE, id: 'x' }])
-    assert.deepEqual((await open(query, FILE)).actions.map((a) => a.label), ['Delete'])
-    assert.deepEqual(idsOf(await open(query, DEAL)), [])
+    assert.deepEqual((await open(query, FILE)).actions.map((a) => a.label), ['Delete', 'Comment'])
+    assert.deepEqual(idsOf(await open(query, DEAL)), ['comment'])
     assert.equal(typeof (await press(query, DEAL, 'acme.deal', 'x', 'signed')), 'string')
   })
 
@@ -166,11 +167,11 @@ describe('what a type’s own app offers on its files', () => {
     })
     const query = world([STAGE], [], [theirs])
     const customer = await open(query, FILE)
-    assert.deepEqual(idsOf(customer), ['set-stage', 'add-task'])
-    assert.deepEqual(idsOf(await open(query, DEAL)), [])
+    assert.deepEqual(idsOf(customer), ['set-stage', 'comment', 'add-task'])
+    assert.deepEqual(idsOf(await open(query, DEAL)), ['comment'])
     assert.deepEqual(idsOf(await open(query, SIGNAL)), ['comment', 'set-highlight-status', 'set-decider'])
     const pointer = { kind: 30852, pubkey: AUTHOR, identifier: FILE, relays: [] }
-    const declaredBy = customer.actions[1]!.declaredBy!.address
+    const declaredBy = customer.actions[2]!.declaredBy!.address
     const acting = await resolveActingManifest(pointer, declaredBy, query, undefined, 'acme.customer')
     assert.deepEqual(acting?.manifest.actions?.map((a) => a.id), ['add-task'])
     assert.equal(await resolveActingManifest(pointer, declaredBy, query, undefined, 'acme.deal'), null)
@@ -189,11 +190,11 @@ describe('what a file was made with', () => {
     const made = await open(world([STAGE, OWNER], first), FILE)
     assert.deepEqual([made.slots.status?.value, made.slots.status?.stage], ['Lead', 'open'])
     assert.equal(made.meta[0]?.value, PERSON)
-    assert.deepEqual(made.actions.map((a) => a.current), ['lead', PERSON])
+    assert.deepEqual(made.actions.map((a) => a.current), ['lead', PERSON, undefined])
 
     const moved = event({ kind: 1851, tags: [['a', addressOf(FILE)], ['O', FILE], ['K', 'acme.customer'], ['h', TEAM], ['field', 'stage'], ['value', 'won']] })
     const later = await open(world([STAGE, OWNER], first, [moved]), FILE)
-    assert.deepEqual(later.actions.map((a) => a.current), ['won', PERSON])
+    assert.deepEqual(later.actions.map((a) => a.current), ['won', PERSON, undefined])
   })
 
   it('never makes a file deleted, or gives it a text no one wrote as a change', async () => {
@@ -211,7 +212,7 @@ describe('a value this library does not know', () => {
   it('is shown with what it holds, and has no control and no way to be written', async () => {
     const query = world([STAGE, MET, TIER], [['set', 'met', '2026-12-01']])
     const customer = await open(query, FILE)
-    assert.deepEqual(idsOf(customer), ['set-stage'])
+    assert.deepEqual(idsOf(customer), ['set-stage', 'comment'])
     assert.deepEqual(customer.shownOnly, [
       { field: 'met', label: 'First met', current: '2026-12-01', reason: 'kind-of-value' },
       { field: 'tier', label: 'Tier', current: undefined, reason: 'choices' },
@@ -239,11 +240,11 @@ describe('a value this library does not know', () => {
       input: { type: 'object', properties: { title: { type: 'string' }, due: { type: 'date' }, tier: { type: 'string', enum: 'tiers' } }, required },
     })
     const optional = world([add(['title'])])
-    assert.deepEqual((await open(optional, FILE)).actions[0]?.fields?.map((f) => f.name), ['title'])
+    assert.deepEqual((await open(optional, FILE)).actions.find((a) => a.id === 'add-doc')?.fields?.map((f) => f.name), ['title'])
     assert.ok(typeof (await press(optional, FILE, 'acme.customer', 'add-doc', { title: 'Notes' })) !== 'string')
     assert.equal(typeof (await press(optional, FILE, 'acme.customer', 'add-doc', { title: 'Notes', due: 'soon' })), 'string')
     const needed = world([add(['title', 'due']), STAGE])
-    assert.deepEqual(idsOf(await open(needed, FILE)), ['set-stage'])
+    assert.deepEqual(idsOf(await open(needed, FILE)), ['set-stage', 'comment'])
     assert.equal(typeof (await press(needed, FILE, 'acme.customer', 'add-doc', { title: 'Notes', due: 'soon' })), 'string')
   })
 })

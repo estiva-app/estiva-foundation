@@ -1318,7 +1318,7 @@ describe('resolveForeignObject — the list slot', () => {
     const events = [describing, project('p1'), issue('t1', 'Billing')]
     const child = (await resolveForeignObject(`${PROJECT_KIND}:${AUTHOR}:p1`, relay(events)))!.children![0]
     const alone = await resolveForeignObject(`${ISSUE_KIND}:${AUTHOR}:t1`, relay(events))
-    assert.deepEqual(child.actions.map((a) => a.field), ['description'])
+    assert.deepEqual(child.actions.map((a) => a.id), ['describe-issue', 'comment'])
     assert.deepEqual(child.actions, alone!.actions)
     // Read by its event id, the issue may be an older version whose changes were not read: it offers nothing.
     const byId = await resolveForeignEvent(alone!.eventId, relay(events))
@@ -1366,10 +1366,10 @@ describe('resolveForeignObject — the list slot', () => {
     const events = [ship, outside, board, listed]
     const child = (await resolveForeignObject(`${OUTSIDE_KIND}:${AUTHOR}:b1`, relay(events)))!.children![0]
     assert.equal(child.slots.title.value, 'Billing')
-    assert.deepEqual(child.actions, [])
+    assert.deepEqual(child.actions.map((a) => a.id), ['comment'], 'the comment is no app’s')
     // The same through the batch read Leaf’s tree uses.
     const batch = await resolveForeignObjects([`${OUTSIDE_KIND}:${AUTHOR}:b1`], relay(events))
-    assert.deepEqual(batch[`${OUTSIDE_KIND}:${AUTHOR}:b1`]!.children![0].actions, [])
+    assert.deepEqual(batch[`${OUTSIDE_KIND}:${AUTHOR}:b1`]!.children![0].actions.map((a) => a.id), ['comment'])
   })
 })
 

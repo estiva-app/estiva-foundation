@@ -318,7 +318,7 @@ event, and the actions beside it are unaffected.
 | Form | Declares |
 | --- | --- |
 | a change to a file | `emits.kind` `1851` and a `field`, under `records` in the protocol's own tags (`a`, `field`, `value`). A field has no `:` and is not `form`: those are the protocol's own |
-| a comment | `emits.kind` `1111`, `scope: "address"`, a plain text input with no `enum` |
+| a comment | `emits.kind` `1111`, `scope: "address"`, a plain text input with no `enum`. Every file has one, declared or not (0.152.0), under the id `comment` |
 | a new file | `emits.kind` `30840`, `30842`, `30850` or `30851`, `setTag` `a` or none. A property's name is two or more letters, digits, `.`, `-` or `_`, starts with a letter, and is not a tag the protocol gives a meaning (one with `target: "content"` writes no tag, so it may be) |
 | a file's delete | the `deleted` field, or an older listing's `emits.kind` `5` |
 
