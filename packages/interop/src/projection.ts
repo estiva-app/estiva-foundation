@@ -302,14 +302,14 @@ const LINK_TAG_NAMES = new Set(['a', 'o', 'q', 'part'])
  * alternative is Peek hardcoding one app's history, which is exactly what the
  * note on `KIND_COMMENT` above says not to do.
  *
- * Absent `alsoRead` this returns a single kind, so a manifest written before
- * the field existed behaves exactly as it did.
+ * A `kind:1111` is always read, first: it is what every consumer writes on every
+ * file, whatever its app declares ({@link commentOfEveryFile}, 0.152.0). An app
+ * that gave the id `comment` to a change or a new file declares no comment kind.
  */
 export function commentKindsOf(manifest: Manifest): number[] {
-  const declared = manifest.actions?.find((action) => action.id === 'comment')
-  const current = declared?.emits?.kind ?? KIND_COMMENT
-  const superseded = declared?.emits?.alsoRead ?? []
-  return [...new Set([current, ...superseded])]
+  const declared = manifest.actions?.find((action) => action.id === COMMENT_ID)
+  const emits = declared && !declared.emits?.field && !isCreationAction(declared) ? declared.emits : undefined
+  return [...new Set([KIND_COMMENT, ...(emits?.kind === undefined ? [] : [emits.kind]), ...(emits?.alsoRead ?? [])])]
 }
 
 /**
@@ -2889,6 +2889,8 @@ async function creatorsOn(target: ActionTarget, query: QueryFn, cache?: Projecti
       const makes = (manifest.actions ?? []).filter(
         (action) =>
           isCreationAction(action) &&
+          // On a file that id is the comment's, so pressing this one would build a comment ({@link commentOfEveryFile}).
+          !(action.id === COMMENT_ID && FILE_KINDS.includes(target.kind)) &&
           actionAppliesTo(action, target) &&
           actionFormOf(action, target.kind, manifest) === 'creation' &&
           !!manifest.projections?.[String(action.emits.kind)] &&
@@ -8325,6 +8327,8 @@ export interface ActionEventArgs {
  * not show, and report success. {@link buildActionEvents} builds those.
  */
 export function buildActionEvent(args: ActionEventArgs): UnsignedActionEvent | string {
+  // A comment is built whatever the app gave that id to ({@link commentOfEveryFile}).
+  if (args.actionId === COMMENT_ID && commentOfEveryFile(args.manifest, { kind: args.kind, namedType: args.type })) return buildOneActionEvent(args)
   const declared = args.manifest.actions?.find((a) => a.id === args.actionId)
   // One that is no action is answered there, with a sentence, before anything reads what it emits.
   if (!declared || !actionFormOf(declared, args.kind, args.manifest) || marksDeleted(declared, args)) return buildOneActionEvent(args)

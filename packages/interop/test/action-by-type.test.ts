@@ -158,10 +158,12 @@ describe('what a type’s own app offers on its files', () => {
       content: JSON.stringify({
         name: 'Board',
         records: crmContent([]).records,
-        projections: { 30851: { widget: 'card', slots: { title: { tag: 'title' } } } },
+        projections: { 30851: { widget: 'card', slots: { title: { tag: 'title' } } }, 30842: { widget: 'card', slots: { title: { tag: 'title' } } } },
         actions: [
           { id: 'add-task', label: 'New task', appliesTo: 'acme.customer', emits: { kind: 30851, setTag: 'a', toAddressOf: 'self' }, input: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } },
           change('rename', 'Rename', 'acme.customer', 'title', { type: 'string' }),
+          // That id is the comment's on every file, so a new page under it would be built as a comment.
+          { id: 'comment', label: 'New page', appliesTo: 'acme.customer', emits: { kind: 30842, setTag: 'a', toAddressOf: 'self' }, input: { type: 'object', properties: { title: { type: 'string' } } } },
         ],
       }),
     })

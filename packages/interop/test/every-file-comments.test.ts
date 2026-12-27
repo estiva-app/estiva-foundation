@@ -6,7 +6,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { buildActionEvents, createProjectionCache, resolveActingManifest, resolveForeignObject } from '../dist/index.js'
+import {
+  buildActionEvent, buildActionEvents, createProjectionCache, resolveActingManifest, resolveForeignObject,
+  type ActionEventArgs, type UnsignedActionEvent,
+} from '../dist/index.js'
 import { withAppList } from './appList.ts'
 import { withListRead } from './list-read.mjs'
 
@@ -39,9 +42,14 @@ function world(kind: number, type: string | undefined, actions: unknown[], recor
   const address = `${kind}:${AUTHOR}:${FILE}`
   return {
     offered: async () => (await resolveForeignObject(address, query, async () => ({})))!.actions,
-    async say(passType = true) {
+    /** The comments a reader sees on the file once this event is on the relay. */
+    async shown(said: SignedEvent) {
+      events.push(said)
+      return (await resolveForeignObject(address, query, async () => ({})))!.comments
+    },
+    async say<Built = UnsignedActionEvent[] | string>(passType = true, build = buildActionEvents as (args: ActionEventArgs) => Built) {
       const acting = await resolveActingManifest({ kind, pubkey: AUTHOR, identifier: FILE, relays: [] }, undefined, query, createProjectionCache(), passType ? type : undefined)
-      return buildActionEvents({
+      return build({
         manifest: acting!.manifest, kind, address, objectAuthor: AUTHOR, folder: TEAM, actionId: 'comment', value: 'Hello',
         pubkey: AUTHOR, createdAtMs: 1_766_000_000_000, ...(passType && type ? { type } : {}),
       })
@@ -86,6 +94,17 @@ describe('a file whose app offers no comment', () => {
     const said = await here.say()
     assert.ok(typeof said !== 'string')
     assert.equal(said[0]!.kind, 1111)
+  })
+
+  it('shows the comment written on it, whatever its app gave the id "comment" to', async () => {
+    const page = { id: 'comment', label: 'New page', emits: { kind: 30842, setTag: 'a', toAddressOf: 'self', listed: true }, input: { type: 'object', properties: { title: { type: 'string' } } } }
+    for (const odd of [{ ...STAGE, id: 'comment' }, page, { ...DECLARED, emits: { kind: 9, scope: 'address' } }]) {
+      const here = world(30851, undefined, [{ ...odd, appliesTo: '30851' }])
+      const said = await here.say(true, buildActionEvent)
+      assert.ok(typeof said !== 'string' && !Array.isArray(said), String(said))
+      assert.deepEqual([said.kind, said.content], [1111, 'Hello'])
+      assert.deepEqual((await here.shown(event({ ...said, id: 'e'.repeat(64) }))).map((c) => c.body), ['Hello'], JSON.stringify(odd.emits))
+    }
   })
 })
 

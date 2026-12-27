@@ -734,8 +734,14 @@ describe('comment kinds an app has ever emitted', () => {
     assert.deepEqual(commentKindsOf({} as never), [1111])
   })
 
-  it('uses the declared kind when there is only one', () => {
-    assert.deepEqual(commentKindsOf(withComment({ kind: 9, scope: 'address' })), [9])
+  it('reads the kind every app writes beside another one the app declares', () => {
+    assert.deepEqual(commentKindsOf(withComment({ kind: 9, scope: 'address' })), [1111, 9])
+  })
+
+  it('takes no kind from a change or a new file that has the comment’s id', () => {
+    assert.deepEqual(commentKindsOf(withComment({ kind: 1851, field: 'stage' })), [1111])
+    const made = { id: 'comment', label: 'New', appliesTo: '30851', emits: { kind: 30851 }, input: { type: 'object', properties: {} } }
+    assert.deepEqual(commentKindsOf({ actions: [made] } as never), [1111])
   })
 
   it('reads superseded kinds alongside the current one', () => {
@@ -749,12 +755,7 @@ describe('comment kinds an app has ever emitted', () => {
   })
 
   it('does not duplicate a kind listed in both places', () => {
-    assert.deepEqual(commentKindsOf(withComment({ kind: 9, alsoRead: [9] })), [9])
-  })
-
-  it('behaves exactly as before for a manifest written without the field', () => {
-    // The compatibility claim: absent `alsoRead`, nothing changes.
-    assert.deepEqual(commentKindsOf(withComment({ kind: 30023 })), [30023])
+    assert.deepEqual(commentKindsOf(withComment({ kind: 9, alsoRead: [9] })), [1111, 9])
   })
 })
 

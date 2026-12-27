@@ -13,10 +13,15 @@ own object, written the same on every file, so an app that forgot to declare one
 
 - **Changed**: `ForeignObject.actions` of a file always holds one action with the id `comment`: the app's own when it
   declares a usable one for that file, the built-in one otherwise. Teams and messages are as before. So does a file read
-  in another's list, also when the app drawing the list does not own the file. It costs no read.
+  in another's list, also when the app drawing the list does not own the file. It costs no read. An archived file has it
+  too, as before: the app draws no comment box there (SPEC §6.5). An Artifact, whose built-in reading declares no action,
+  has it now, so an app that looks for the action before it draws a comment box draws one on an Artifact.
 - **Changed**: `buildActionEvent(s)` with `actionId: 'comment'` builds the comment on any file, with whichever manifest
   it is given.
-- **Changed**: an action with the id `comment` that is not a comment is no longer offered: that id is asked for by it.
+- **Changed**: on a file, an action with the id `comment` that is not a comment is no longer offered, another app's
+  creation included: that id is asked for by it.
+- **Changed**: `commentKindsOf` always holds `1111`, first, and takes no kind from an action that is not a comment. An app
+  that declared only another kind had its file's newer comments left unread.
 
 Manifests: what one declares means what it meant. Leaving the comment out no longer means a file takes none; nothing
 else did, and no manifest published in production on this date gave the id to another action.
