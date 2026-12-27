@@ -1,11 +1,11 @@
 {
   "$comment": [
-    "`src/saved-screen` alone: it reads and draws the page itself, so it is the one part built with `dom`. It is its own",
-    "entry (`@estiva-app/platform/saved-screen`), and no DOM type shows in its declarations, so an app whose tsconfig has",
-    "no `dom` still compiles against it."
+    "`src/saved-screen`, `src/kept-page` and `src/copy-in-page` alone: they run in the page or its worker, so they are the",
+    "parts built with `dom`. Each is its own entry (`@estiva-app/platform/saved-screen`, `/kept-page`, `/copy-in-page`),",
+    "and no DOM type shows in what an app calls, so an app whose tsconfig has no `dom` still compiles against them."
   ],
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["es2022", "dom", "dom.iterable"] },
-  "include": ["src/saved-screen"],
+  "include": ["src/saved-screen", "src/kept-page", "src/copy-in-page"],
   "exclude": []
 }
