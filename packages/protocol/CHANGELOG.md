@@ -13,7 +13,8 @@ the comments. The kept stylesheet is written as it came, comments and all, so
 a reader that put it in a page without `serializeHtml`'s escape could have had
 it end its `<style>` early. A custom property whose name is not a plain name, and
 a value, selector or condition ending in a backslash, are dropped too: each could
-change how the CSS after it is read. An app that draws an Artifact takes this
+change how the CSS after it is read. The only `url()` that stays is a plain place in the page, `url(#id)`, and a
+selector holding a `url(` or a `-->` is dropped, both for the same reason. An app that draws an Artifact takes this
 version, since a reader runs the same check. Nothing else changes for a reader.
 
 ## 0.84.0 — 2026-12-18

@@ -252,6 +252,44 @@ describe('what review found (CLAUD-2 /land)', () => {
     assert.equal(sanitizeCss('.a\\:b{content:"\\201C"}'), '.a\\:b{content:"\\201C"}')
   })
 
+  it('loads no outside stylesheet after a `-->`, which a browser skips', () => {
+    assert.equal(sanitizeCss('-->@import "//evil.example/9";p{color:red}q{color:blue}'), 'q{color:blue}')
+  })
+
+  it('keeps only a plain url(#id), so nothing hides behind a comment or quote inside a url()', () => {
+    for (const css of [
+      'p{background:url(#a/*),url(//evil.example/2),url(#*/)}',
+      'url(/*){} p{background:url(//evil.example/4)} x(*/){color:red}',
+      '@media url(#/*){} p{background:url(//evil.example/5)} @media url(#*/){p{color:red}}',
+      'p{background:url("\\\\23/evil.example")}',
+      'p{fill:url(#a")}:host{contain:none!important;position:fixed}q{fill:url(#")}',
+    ]) {
+      assert.ok(!/evil|:host/.test(sanitizeCss(css)), sanitizeCss(css))
+    }
+    const body = ok(
+      planArtifactSaveFromHtml(
+        page(
+          '<p style="background:url(#a/*),url(//evil.example/3),url(#*/)">x</p><svg><rect mask="url(#a/*),url(//evil.example/6),url(#*/)" fill="url(#ok)"/></svg>',
+        ),
+      ),
+    ).body
+    assert.ok(!body.includes('evil'), body)
+    assert.ok(body.includes('url(#ok)'), body)
+    const kept = 'p{fill:url(#grad-1);clip-path:url("#größe");background:url( \'#a.b\' )}'
+    assert.equal(sanitizeCss(kept), kept)
+  })
+
+  it('reads a comment as a gap between two words, so an outside picture after one is dropped', () => {
+    assert.equal(sanitizeCss('p{background:red/**/image-set("//evil.example/7" 1x);color:red}'), 'p{color:red}')
+  })
+
+  it('reads line ends as a browser does, so an escaped CRLF does not end a string early', () => {
+    const css = '[a="x\\\r\ny"],p{background:url(//evil.example/13)} q[a="c"\n]{color:red}'
+    assert.ok(!sanitizeCss(css).includes('evil'), sanitizeCss(css))
+    const fixed = sanitizeCss('p{--x:"a\\\r\nb";position:fixed;--y:"c"\n}')
+    assert.ok(!fixed.includes('position'), fixed)
+  })
+
   it("never lets the page style the element a reader clips it with", () => {
     const css = ok(planArtifactSaveFromHtml(page('<p>x</p>', '<style>:host{contain:none!important} :host(*){overflow:visible} ::slotted(*){color:red} p{color:blue}</style>'))).body
     assert.ok(!/:host|slotted/.test(css), css)
