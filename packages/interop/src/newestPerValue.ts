@@ -19,6 +19,7 @@
  */
 import { MAX_FILTERS_PER_QUERY, RELAY_PAGE_CEILING, type SignedEvent } from '@estiva-app/protocol'
 import type { QueryFn } from './projection.js'
+import { answeredByEach } from './topics.js'
 
 /** One value's own filter, as it would have been sent alone. */
 export interface ValueAsk {
@@ -200,8 +201,13 @@ export async function askTogether(query: QueryFn, filters: readonly Record<strin
     if (asks) asks.push(ask)
     else byLimit.set(limit, [ask])
   }
+  // Each its own answer, cut at its own limit: {@link inOneRequest} hands back what every other question found too.
+  const own = async (part: Record<string, unknown>[]) => {
+    const answered = answeredByEach(await query(part))
+    return part.flatMap(answered)
+  }
   const plain: Promise<SignedEvent[]>[] = []
-  for (let start = 0; start < alone.length; start += MAX_FILTERS_PER_QUERY) plain.push(query(alone.slice(start, start + MAX_FILTERS_PER_QUERY)))
+  for (let start = 0; start < alone.length; start += MAX_FILTERS_PER_QUERY) plain.push(own(alone.slice(start, start + MAX_FILTERS_PER_QUERY)))
   const pages = await Promise.all([...plain, ...[...byLimit].map(([limit, asks]) => newestPerValue(query, asks, limit))])
   const byId = new Map<string, SignedEvent>()
   for (const page of pages) for (const event of page) byId.set(event.id, event)
@@ -212,7 +218,7 @@ export async function askTogether(query: QueryFn, filters: readonly Record<strin
 function oneValueAsk(filter: Record<string, unknown>): ValueAsk | null {
   const keys = Object.keys(filter)
   const tags = keys.filter((key) => key.startsWith('#'))
-  if (keys.length !== 3 || tags.length !== 1 || !Array.isArray(filter.kinds) || typeof filter.limit !== 'number') return null
+  if (keys.length !== 3 || tags.length !== 1 || !Array.isArray(filter.kinds) || typeof filter.limit !== 'number' || !(filter.limit > 0)) return null
   const values = filter[tags[0]!]
   if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== 'string') return null
   return { tag: tags[0] as `#${string}`, value: values[0], kinds: filter.kinds as number[] }

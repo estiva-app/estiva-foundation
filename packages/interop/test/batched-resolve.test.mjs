@@ -244,6 +244,36 @@ test('a list its app gives a huge limit is one page of the relay, as when opened
   assert.equal(asked(), 1)
 })
 
+test('a list its app limits to nothing is empty, and the other files of the set still open', async () => {
+  const content = JSON.parse(manifest.content)
+  content.projections[PROJECT].slots.list.children.limit = 0
+  const parent = address('p', AUTHOR, PROJECT)
+  const events = [{ ...manifest, content: JSON.stringify(content) }, event({ kind: PROJECT, tags: [['d', 'p'], ['title', 'P']] }), issue('i', 'I')]
+  events.push(event({ kind: ISSUE, tags: [['d', 'c'], ['title', 'C'], ['a', parent]] }))
+  const relay = countingRelay(events)
+
+  const objects = await resolveForeignObjects([parent, address('i')], relay.query, undefined, createProjectionCache())
+  assert.equal(objects[parent].slots.title.value, 'P')
+  assert.equal(objects[address('i')].slots.title.value, 'I')
+})
+
+test('files of a kind the open read does not take keep their own newest 200 beside each other, as alone', async () => {
+  const BOARD = 31234
+  const content = JSON.parse(manifest.content)
+  content.projections[BOARD] = { widget: 'card', slots: { title: { tag: 'title' }, list: { children: { kind: ISSUE, via: 'a', limit: 200 } } } }
+  const boards = ['x', 'y'].map((d) => address(d, AUTHOR, BOARD))
+  const events = [{ ...manifest, tags: [...manifest.tags, ['k', String(BOARD)]], content: JSON.stringify(content) }]
+  for (const [i, d] of ['x', 'y'].entries()) {
+    events.push(event({ kind: BOARD, tags: [['d', d], ['title', d]] }))
+    for (let n = 0; n < 450; n++) events.push(event({ kind: ISSUE, tags: [['d', `${d}${n}`], ['title', `${d} ${n}`], ['a', boards[i]]] }))
+  }
+  const relay = countingRelay(events)
+  const cache = createProjectionCache()
+
+  const objects = await resolveForeignObjects(boards, relay.query, undefined, cache)
+  for (const board of boards) assert.deepEqual(objects[board], await resolveForeignObject(board, relay.query, undefined, 0, cache))
+})
+
 test('without a cache, a manifest is still read once per app rather than once per object', async () => {
   const { events, refs } = world()
   const relay = countingRelay(events)
