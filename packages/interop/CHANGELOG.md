@@ -14,6 +14,8 @@ under every kind, which a relay may refuse, as ours does, so the link stayed pla
 - **Changed**: a shape that names no kind is asked under the kinds its own manifest handles (its `k`; a type named by a word
   is a `30852`), as the SPEC says. When another matching shape names a kind, both are asked, so two apps claiming one path
   leave the link plain. `linkReader` never sends a read that names no kind.
+- **Changed**: `fileLinkWordsOf` gives a kind no word when another app declares that word with no kind and does not handle
+  the kind: a link on that app's host would not find the file, so it is written `/o/<naddr>` (§7.7 rule 1).
 - **Added**: `UrlPattern.handles`, which `urlPatternsOf` fills on such a shape, and `MatchedObjectUrl.asks`, the kinds to
   ask when `kind` and `kinds` are absent. A shape that names a kind matches as before.
 - **Manifest**: nothing new to declare. A published shape without a kind now works where it did not.
