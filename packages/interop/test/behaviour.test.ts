@@ -734,8 +734,14 @@ describe('comment kinds an app has ever emitted', () => {
     assert.deepEqual(commentKindsOf({} as never), [1111])
   })
 
-  it('uses the declared kind when there is only one', () => {
-    assert.deepEqual(commentKindsOf(withComment({ kind: 9, scope: 'address' })), [9])
+  it('reads the kind every app writes beside another one the app declares', () => {
+    assert.deepEqual(commentKindsOf(withComment({ kind: 9, scope: 'address' })), [1111, 9])
+  })
+
+  it('takes no kind from a change or a new file that has the comment’s id', () => {
+    assert.deepEqual(commentKindsOf(withComment({ kind: 1851, field: 'stage' })), [1111])
+    const made = { id: 'comment', label: 'New', appliesTo: '30851', emits: { kind: 30851 }, input: { type: 'object', properties: {} } }
+    assert.deepEqual(commentKindsOf({ actions: [made] } as never), [1111])
   })
 
   it('reads superseded kinds alongside the current one', () => {
@@ -749,12 +755,7 @@ describe('comment kinds an app has ever emitted', () => {
   })
 
   it('does not duplicate a kind listed in both places', () => {
-    assert.deepEqual(commentKindsOf(withComment({ kind: 9, alsoRead: [9] })), [9])
-  })
-
-  it('behaves exactly as before for a manifest written without the field', () => {
-    // The compatibility claim: absent `alsoRead`, nothing changes.
-    assert.deepEqual(commentKindsOf(withComment({ kind: 30023 })), [30023])
+    assert.deepEqual(commentKindsOf(withComment({ kind: 9, alsoRead: [9] })), [1111, 9])
   })
 })
 
@@ -1318,7 +1319,7 @@ describe('resolveForeignObject — the list slot', () => {
     const events = [describing, project('p1'), issue('t1', 'Billing')]
     const child = (await resolveForeignObject(`${PROJECT_KIND}:${AUTHOR}:p1`, relay(events)))!.children![0]
     const alone = await resolveForeignObject(`${ISSUE_KIND}:${AUTHOR}:t1`, relay(events))
-    assert.deepEqual(child.actions.map((a) => a.field), ['description'])
+    assert.deepEqual(child.actions.map((a) => a.id), ['describe-issue', 'comment'])
     assert.deepEqual(child.actions, alone!.actions)
     // Read by its event id, the issue may be an older version whose changes were not read: it offers nothing.
     const byId = await resolveForeignEvent(alone!.eventId, relay(events))
@@ -1366,10 +1367,10 @@ describe('resolveForeignObject — the list slot', () => {
     const events = [ship, outside, board, listed]
     const child = (await resolveForeignObject(`${OUTSIDE_KIND}:${AUTHOR}:b1`, relay(events)))!.children![0]
     assert.equal(child.slots.title.value, 'Billing')
-    assert.deepEqual(child.actions, [])
+    assert.deepEqual(child.actions.map((a) => a.id), ['comment'], 'the comment is no app’s')
     // The same through the batch read Leaf’s tree uses.
     const batch = await resolveForeignObjects([`${OUTSIDE_KIND}:${AUTHOR}:b1`], relay(events))
-    assert.deepEqual(batch[`${OUTSIDE_KIND}:${AUTHOR}:b1`]!.children![0].actions, [])
+    assert.deepEqual(batch[`${OUTSIDE_KIND}:${AUTHOR}:b1`]!.children![0].actions.map((a) => a.id), ['comment'])
   })
 })
 

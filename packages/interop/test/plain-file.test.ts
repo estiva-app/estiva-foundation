@@ -100,8 +100,8 @@ describe('a file whose app the workspace removed', () => {
 
   test('reads as its app says while the app is on the list', async () => {
     const query = workspace([SHIP, LEAF])
-    assert.deepEqual(said(await open(ISSUE, query)), ['Fix the gate', 'issue', undefined, true, ['rename']])
-    assert.deepEqual((await open(PAGE, query))?.actions.map((a) => a.id), ['file-issue'], 'another app’s creation is offered on it')
+    assert.deepEqual(said(await open(ISSUE, query)), ['Fix the gate', 'issue', undefined, true, ['rename', 'comment']])
+    assert.deepEqual((await open(PAGE, query))?.actions.map((a) => a.id), ['comment', 'file-issue'],'another app’s creation is offered on it')
   })
 
   test('is offered no other app’s action either', async () => {
