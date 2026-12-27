@@ -263,7 +263,10 @@ if (import.meta.env.PROD) startKeptPage()
   stored whole. Reload shows it at once. An open after a week without a check asks the server first. Both open the kept
   page when the server has not answered in a second.
 - **To take everyone off a broken version**, raise `oldest` by one in the release that mends it. A tab just opened on a
-  version before it reloads into the release, even if that version's own code does not run.
+  version before it reloads into the release, even if that version's own code does not run. A device with no room for the
+  release opens from the server.
+- **After a version that ran somebody else's code**, release with `remove: true` first: a page still open on it could
+  write into what is kept. Every file is checked against its SHA-256 as it is stored, not each time it is opened.
 - **To stop keeping the page**, release with `remove: true` and leave it so. Removing `/sw.js` removes nothing.
 - **What the server serves is not what a tab runs.** Ask the tab:
   `document.querySelector('meta[name=app-version]').content`.

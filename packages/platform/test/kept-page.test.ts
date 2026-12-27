@@ -16,17 +16,19 @@ interface Release {
 }
 
 /** One build of an app: its page, two files that change with it, and one that does not. */
-function build(version: string, { oldest = 1, remove = false } = {}): Release {
+async function build(version: string, { oldest = 1, remove = false } = {}): Promise<Release> {
   const plugin = keptPage({ version, oldest, never: ['/signed-out.html'], remove })
   const [meta] = plugin.transformIndexHtml('', { filename: '/index.html' })
   const page = `<html><head><meta name="${meta!.attrs.name}" content="${meta!.attrs.content}"></head></html>`
   const files = new Map([['/index.html', page], [`/assets/main-${version}.js`, 'main'], [`/assets/later-${version}.js`, 'later'], ['/assets/same.js', 'same'], ['/assets/same.js.map', 'map'], ['/signed-out.html', 'out'], ['/version.json', version]])
   const bundle = Object.fromEntries([...files].map(([name, source]) => [name, { type: 'asset', fileName: name.slice(1), source } as BuiltFile]))
-  plugin.generateBundle.call({ emitFile: ({ fileName, source }) => files.set(`/${fileName}`, source) }, {}, bundle)
+  await plugin.generateBundle.handler.call({ emitFile: ({ fileName, source }) => files.set(`/${fileName}`, source) }, {}, bundle)
   return { version, files }
 }
 
 type Listener = (event: object) => void
+
+const pathOf = (asked: string | { url: string }) => new URL(typeof asked === 'string' ? asked : asked.url, ORIGIN).pathname
 
 class Browser {
   server!: Release
@@ -35,28 +37,44 @@ class Browser {
   /** The server answers every question with an error page. */
   down = false
   asked: string[] = []
+  /** The device has no room for another file. */
+  full = false
+  /** The device's storage takes the question and never answers. */
+  stuck = false
+  /** The browser is closed while a release is being stored: from this file on, nothing more happens. */
+  closedAt: string | null = null
   stores = new Map<string, Map<string, Response>>()
-  tabs = new Map<string, { url: string; shows: string; reloads: number }>()
+  tabs = new Map<string, { url: string; at: string; runs: boolean; shows: string; reloads: number }>()
   private worker: { text: string; on: Record<string, Listener> } | null = null
   private ids = 0
 
   private caches = {
     open: async (name: string) => {
+      if (this.stuck) return new Promise<never>(() => undefined)
       if (!this.stores.has(name)) this.stores.set(name, new Map())
       const store = this.stores.get(name)!
-      return { match: async (key: string) => store.get(key)?.clone(), put: async (key: string, value: Response) => void store.set(key, value) }
+      return {
+        match: async (asked: string | { url: string }) => store.get(pathOf(asked))?.clone(),
+        put: async (key: string, value: Response) => {
+          if (this.closedAt === key) return new Promise<void>(() => undefined)
+          if (this.full && name.startsWith('kept-page:')) throw new DOMException('no room', 'QuotaExceededError')
+          store.set(key, value)
+        },
+        delete: async (key: string) => store.delete(key),
+        keys: async () => [...store.keys()].map((key) => ({ url: ORIGIN + key })),
+      }
     },
     keys: async () => [...this.stores.keys()],
     delete: async (name: string) => this.stores.delete(name),
     match: async (asked: string | { url: string }) => {
-      const key = typeof asked === 'string' ? asked : new URL(asked.url).pathname
+      const key = pathOf(asked)
       for (const store of this.stores.values()) if (store.has(key)) return store.get(key)!.clone()
     },
   }
 
   /** The server, as nginx has it: an address that is no file is the page, except under /assets. */
   private fetch = async (asked: string | { url: string }): Promise<Response> => {
-    const path = new URL(typeof asked === 'string' ? asked : asked.url, ORIGIN).pathname
+    const path = pathOf(asked)
     this.asked.push(path)
     if (this.silent) return new Promise(() => undefined)
     if (this.down) return new Response('<h1>Bad gateway</h1>', { status: 502, headers: { 'content-type': 'text/html' } })
@@ -89,11 +107,9 @@ class Browser {
       addEventListener: (type: string, listener: Listener) => (on[type] = listener),
     }
     new Function('self', text)(scope)
-    try {
-      await this.fire(on, 'install')
-    } catch {
-      return
-    }
+    const installed = this.fire(on, 'install').then(() => true, () => false)
+    if (this.closedAt) return settle()
+    if (!(await installed)) return
     this.worker = { text, on }
     await this.fire(on, 'activate')
   }
@@ -101,7 +117,13 @@ class Browser {
   private client(id: string) {
     const tab = this.tabs.get(id)
     if (!tab) return undefined
-    return { url: tab.url, navigate: async () => { tab.reloads++; tab.shows = await this.load(tab.url, id, false) } }
+    const go = async (url: string, reload: boolean) => { tab.reloads++; tab.at = url; tab.shows = await this.load(url, id, reload) }
+    return {
+      url: tab.url,
+      navigate: (url: string) => go(url, false),
+      // The page's half, `startKeptPage`: answers, and reloads where it is.
+      postMessage: (_message: unknown, [port]: MessagePort[]) => { if (tab.runs) { port!.postMessage(true); void go(tab.at, true) } },
+    }
   }
 
   private async answer(request: object, id?: string): Promise<Response> {
@@ -116,29 +138,30 @@ class Browser {
   }
 
   /** A tab, and the version of the app it shows. */
-  async open(path = '/document/x'): Promise<{ id: string; shows: () => string; reloads: () => number }> {
+  async open(path = '/document/x', { runs = true } = {}) {
     const id = `tab-${++this.ids}`
-    const tab = { url: ORIGIN + path, shows: '', reloads: 0 }
+    const tab = { url: ORIGIN + path, at: ORIGIN + path, runs, shows: '', reloads: 0 }
     this.tabs.set(id, tab)
     tab.shows = await this.load(tab.url, id, false)
-    return { id, shows: () => tab.shows, reloads: () => tab.reloads }
+    return { id, shows: () => tab.shows, reloads: () => tab.reloads, at: () => tab.at, goes: (to: string) => void (tab.at = ORIGIN + to) }
   }
 
   reload = (path = '/document/x') => this.load(ORIGIN + path, 'reloaded', true)
   file = async (path: string) => (await this.answer({ url: ORIGIN + path, method: 'GET', mode: 'cors', destination: 'script' })).status
+  text = async (path: string) => (await this.answer({ url: ORIGIN + path, method: 'GET', mode: 'cors', destination: 'script' })).text()
   frame = async (path: string) => { this.asked = []; await this.answer({ url: ORIGIN + path, method: 'GET', mode: 'navigate', destination: 'iframe' }); return this.asked }
   sets = () => [...this.stores.keys()].filter((name) => name.startsWith('kept-page:')).map((name) => name.split(':')[1]!.split('-')[0])
 }
 
-/** Every waiting step runs, whatever it waits for, except a timer. */
-const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)) }
+/** Every waiting step runs, whatever it waits for, except a timer: a file's sum and a message come in later turns. */
+async function settle() { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)) }
 
 describe('an app opened from its page kept on the device', () => {
   let browser: Browser
   beforeEach(async () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 27) })
     browser = new Browser()
-    browser.server = build('one')
+    browser.server = await build('one')
     await browser.open()
     await browser.update()
     browser.asked = []
@@ -152,23 +175,23 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('shows the version before on the first open after a release, and the new one on the next', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     assert.equal((await browser.open()).shows(), 'one')
     await browser.update()
     assert.equal((await browser.open()).shows(), 'two')
   })
 
   it('lets a tab still open on the version before load a file it needs later, and drops the version before that', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     await browser.update()
     assert.equal(await browser.file('/assets/later-one.js'), 200)
-    browser.server = build('three')
+    browser.server = await build('three')
     await browser.update()
     assert.deepEqual(browser.sets(), ['two', 'three'])
   })
 
   it('downloads only what changed in a release', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     await browser.update()
     assert.ok(browser.asked.includes('/assets/main-two.js'))
     assert.ok(!browser.asked.includes('/assets/same.js'))
@@ -176,7 +199,7 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('stays on the version before when a release has a file missing, and keeps nothing of it', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     browser.server.files.delete('/assets/later-two.js')
     await browser.update()
     assert.equal((await browser.open()).shows(), 'one')
@@ -184,15 +207,15 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('stays on the version before when the page is already the release after', async () => {
-    browser.server = build('two')
-    browser.server.files.set('/index.html', build('three').files.get('/index.html')!)
+    browser.server = await build('two')
+    browser.server.files.set('/index.html', (await build('three')).files.get('/index.html')!)
     await browser.update()
     assert.equal((await browser.open()).shows(), 'one')
     assert.deepEqual(browser.sets(), ['one'])
   })
 
   it('shows a release at once on Reload', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     assert.equal(await browser.reload(), 'two')
   })
 
@@ -215,7 +238,7 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('asks the server first after a week without a check, and not a day before', async () => {
-    browser.server = build('two')
+    browser.server = await build('two')
     mock.timers.tick(6 * DAY)
     assert.equal((await browser.open()).shows(), 'one')
     mock.timers.tick(DAY + 1)
@@ -229,7 +252,7 @@ describe('an app opened from its page kept on the device', () => {
     mock.timers.tick(3_000)
     await settle()
     mock.timers.tick(2 * DAY)
-    browser.server = build('two')
+    browser.server = await build('two')
     browser.down = true
     // Eight days after the first check and two after the second: opened from the device, though this check fails.
     assert.equal((await browser.open()).shows(), 'one')
@@ -246,17 +269,91 @@ describe('an app opened from its page kept on the device', () => {
     mock.timers.tick(2 * 60_000)
     const opened = await browser.open()
     await settle()
-    browser.server = build('two', { oldest: 2 })
+    browser.server = await build('two', { oldest: 2 })
     await browser.update()
     await settle()
     assert.deepEqual([opened.shows(), opened.reloads()], ['two', 1])
     assert.deepEqual([old.shows(), old.reloads()], ['one', 0])
   })
 
+  it('takes every tab just opened on such a version, those whose code does not run too', async () => {
+    const tabs = [await browser.open('/a', { runs: false }), await browser.open('/b'), await browser.open('/c', { runs: false })]
+    await settle()
+    browser.server = await build('two', { oldest: 2 })
+    await browser.update()
+    await settle()
+    mock.timers.tick(1_000)
+    await settle()
+    assert.deepEqual(tabs.map((tab) => [tab.shows(), tab.reloads()]), [['two', 1], ['two', 1], ['two', 1]])
+  })
+
+  it('reloads such a tab where it is now, not at the sign-in code it was opened with', async () => {
+    const tab = await browser.open('/?code=spent&state=s')
+    tab.goes('/document/x')
+    await settle()
+    browser.server = await build('two', { oldest: 2 })
+    await browser.update()
+    await settle()
+    mock.timers.tick(1_000)
+    await settle()
+    assert.deepEqual([tab.shows(), tab.at(), tab.reloads()], ['two', ORIGIN + '/document/x', 1])
+  })
+
+  it('opens from the server when the release that withdraws a version finds no room on the device', async () => {
+    browser.server = await build('two', { oldest: 2 })
+    browser.full = true
+    await browser.update()
+    assert.equal((await browser.open()).shows(), 'two')
+  })
+
+  it('asks the server first after a week on a device that never manages to store a release', async () => {
+    browser.server = await build('two')
+    browser.full = true
+    for (let day = 0; day < 7; day++) {
+      assert.equal((await browser.open()).shows(), 'one')
+      await settle()
+      mock.timers.tick(DAY)
+      await settle()
+    }
+    mock.timers.tick(1)
+    assert.equal((await browser.open()).shows(), 'two')
+  })
+
+  it('does not carry a file changed on the device into the next release', async () => {
+    const [set] = browser.stores.values()
+    set!.set('/assets/same.js', new Response('changed'))
+    browser.server = await build('two')
+    await browser.update()
+    assert.equal(await browser.text('/assets/same.js'), 'same')
+  })
+
+  it('keeps the version a tab is open on when the release after it was only half stored', async () => {
+    browser.server = await build('two')
+    browser.closedAt = '/index.html'
+    await browser.update()
+    browser.closedAt = null
+    browser.server = await build('three')
+    await browser.update()
+    assert.deepEqual(browser.sets(), ['one', 'three'])
+    assert.equal(await browser.file('/assets/later-one.js'), 200)
+  })
+
+  it('opens from the server when the storage has not answered in a second', async () => {
+    browser.stuck = true
+    let shown = ''
+    let file = 0
+    void browser.open().then((tab) => (shown = tab.shows()))
+    void browser.file('/assets/main-one.js').then((status) => (file = status))
+    await settle()
+    mock.timers.tick(1_000)
+    await settle()
+    assert.deepEqual([shown, file], ['one', 200])
+  })
+
   it('does not reload a tab for an ordinary release', async () => {
     const opened = await browser.open()
     await settle()
-    browser.server = build('two')
+    browser.server = await build('two')
     await browser.update()
     await settle()
     assert.equal(opened.reloads(), 0)
@@ -270,7 +367,7 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('goes back to the server for good when a release takes the kept page away', async () => {
-    browser.server = build('two', { remove: true })
+    browser.server = await build('two', { remove: true })
     await browser.update()
     assert.deepEqual([...browser.stores.keys()], [])
     browser.asked = []
