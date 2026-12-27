@@ -6,6 +6,16 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.150.1 — 2026-12-27
+
+**Opening many files at once asks the relay a few questions, not one or more per file** (SAPOCW-9). No manifest change:
+every published manifest means what it meant.
+
+- **Fixed**: `resolveForeignObjects` asks for the comments and children of the whole set in questions naming a hundred
+  files each. One question per file made the relay run a statement per file, four at a time: 1,200 files took 12
+  requests of 3.5 to 6.4 s, and now take one of 0.65 s. Every object is what it was, each with its own newest 200.
+- The same fix as 0.151.1, for an app still on 0.150.
+
 ## 0.150.0 — 2026-12-23
 
 **A file no added app opens is read plainly, not dropped** (SPEC §7.11; fb6e45f8). When the workspace's list of apps was
