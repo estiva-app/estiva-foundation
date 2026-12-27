@@ -43,7 +43,7 @@ import { folderOf, KIND_MESSAGE, type QueryFn, type TimesFn } from './projection
 export type { TimesFn } from './projection.js'
 import { answeredByEach, answers, firstPages, nextPages, readAll, type ReadTopic } from './topics.js'
 import { fieldsSetBy } from './fields.js'
-import { newestPerValue, type ValueAsk } from './newestPerValue.js'
+import { askTogether } from './newestPerValue.js'
 import { LISTED_WATCH_REBUILD_MS, MAX_FILTERS_PER_REQ, openWhenKnown } from './listedConversations.js'
 
 const KIND_CHANGE = 1851
@@ -260,47 +260,6 @@ function filesUnder(parents: readonly string[]): FilesUnder {
     },
   }
   return walk
-}
-
-/**
- * A tick's filters, sent so the relay runs few statements (2335526f). The relay
- * runs one statement per filter, four at a time: a topic list naming 460 files
- * asked about 925 one-value filters, 6–11 s for Miky on 21 Dec 2026. A filter
- * that names one value of one tag and asks its newest few (`kinds`, the tag,
- * `limit`, nothing else) goes with the others of its limit as wide filters
- * ({@link newestPerValue}), and each still gets its own newest `limit`, so a
- * busy file hides no quiet one. Any other filter (a page further back, the
- * files under a listed one) is sent as it is, beside them.
- */
-async function askTogether(query: QueryFn, filters: readonly Record<string, unknown>[]): Promise<SignedEvent[]> {
-  const byLimit = new Map<number, ValueAsk[]>()
-  const alone: Record<string, unknown>[] = []
-  for (const filter of filters) {
-    const ask = oneValueAsk(filter)
-    if (!ask) {
-      alone.push(filter)
-      continue
-    }
-    const limit = filter.limit as number
-    byLimit.set(limit, [...(byLimit.get(limit) ?? []), ask])
-  }
-  const pages = await Promise.all([
-    alone.length > 0 ? query(alone) : Promise.resolve([] as SignedEvent[]),
-    ...[...byLimit].map(([limit, asks]) => newestPerValue(query, asks, limit)),
-  ])
-  const byId = new Map<string, SignedEvent>()
-  for (const page of pages) for (const event of page) byId.set(event.id, event)
-  return [...byId.values()]
-}
-
-/** The {@link ValueAsk} a filter is, when it names one value of one tag and asks its newest few, and nothing else. */
-function oneValueAsk(filter: Record<string, unknown>): ValueAsk | null {
-  const keys = Object.keys(filter)
-  const tags = keys.filter((key) => key.startsWith('#'))
-  if (keys.length !== 3 || tags.length !== 1 || !Array.isArray(filter.kinds) || typeof filter.limit !== 'number') return null
-  const values = filter[tags[0]!]
-  if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== 'string') return null
-  return { tag: tags[0] as `#${string}`, value: values[0], kinds: filter.kinds as number[] }
 }
 
 /** One thing to find the newest counting event of: a filter, the file it is on, and the topics its answer is news for. */

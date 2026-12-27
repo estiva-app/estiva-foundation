@@ -172,3 +172,71 @@ export async function newestPerValue(query: QueryFn, asks: readonly ValueAsk[], 
   }
   return [...out.values()]
 }
+
+/**
+ * Many filters, sent so the relay runs few statements (2335526f, SAPOCW-9). The
+ * relay runs one statement per filter, four at a time: a topic list naming 460
+ * files asked about 925 one-value filters, 6–11 s for Miky on 21 Dec 2026, and
+ * the files behind his Screener about 1,400, 11 requests at once, 7–9 s. A
+ * filter that names one value of one tag and asks its newest few (`kinds`, the
+ * tag, `limit`, nothing else) goes with the others of its limit as wide filters
+ * ({@link newestPerValue}), and each still gets its own newest `limit`, so a
+ * busy file hides no quiet one. Any other filter (a page further back, a file
+ * by its author and `d`) is sent as it is, beside them. Each event once.
+ */
+export async function askTogether(query: QueryFn, filters: readonly Record<string, unknown>[]): Promise<SignedEvent[]> {
+  const byLimit = new Map<number, ValueAsk[]>()
+  const alone: Record<string, unknown>[] = []
+  for (const filter of filters) {
+    const ask = oneValueAsk(filter)
+    if (!ask) {
+      alone.push(filter)
+      continue
+    }
+    const limit = filter.limit as number
+    const asks = byLimit.get(limit)
+    if (asks) asks.push(ask)
+    else byLimit.set(limit, [ask])
+  }
+  const plain: Promise<SignedEvent[]>[] = []
+  for (let start = 0; start < alone.length; start += MAX_FILTERS_PER_QUERY) plain.push(query(alone.slice(start, start + MAX_FILTERS_PER_QUERY)))
+  const pages = await Promise.all([...plain, ...[...byLimit].map(([limit, asks]) => newestPerValue(query, asks, limit))])
+  const byId = new Map<string, SignedEvent>()
+  for (const page of pages) for (const event of page) byId.set(event.id, event)
+  return [...byId.values()]
+}
+
+/** The {@link ValueAsk} a filter is, when it names one value of one tag and asks its newest few, and nothing else. */
+function oneValueAsk(filter: Record<string, unknown>): ValueAsk | null {
+  const keys = Object.keys(filter)
+  const tags = keys.filter((key) => key.startsWith('#'))
+  if (keys.length !== 3 || tags.length !== 1 || !Array.isArray(filter.kinds) || typeof filter.limit !== 'number') return null
+  const values = filter[tags[0]!]
+  if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== 'string') return null
+  return { tag: tags[0] as `#${string}`, value: values[0], kinds: filter.kinds as number[] }
+}
+
+/**
+ * `query`, with the questions asked at the same moment sent as one request: the
+ * relay meters requests, so a set of a few files costs one, however many limits
+ * {@link askTogether} splits it by. Every asker is handed the whole answer, so
+ * it is only for readers that pick their own events out of it, as
+ * {@link newestPerValue} does.
+ */
+export function inOneRequest(query: QueryFn): QueryFn {
+  let waiting: { filters: Record<string, unknown>[]; answer: Promise<SignedEvent[]> } | undefined
+  return (filters) => {
+    if (!waiting) {
+      const mine: Record<string, unknown>[] = []
+      const answer = Promise.resolve().then(async () => {
+        waiting = undefined
+        const parts: Promise<SignedEvent[]>[] = []
+        for (let start = 0; start < mine.length; start += MAX_FILTERS_PER_QUERY) parts.push(query(mine.slice(start, start + MAX_FILTERS_PER_QUERY)))
+        return (await Promise.all(parts)).flat()
+      })
+      waiting = { filters: mine, answer }
+    }
+    waiting.filters.push(...filters)
+    return waiting.answer
+  }
+}
