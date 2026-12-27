@@ -328,7 +328,7 @@ function sanitizeRule(selector: string, block: string, removed: HtmlRemoved): st
   // `:host` and its kin reach the element a reader clips the page with.
   // A browser skips a `-->` between rules, so an `@import` after one would load; no selector holds a `url(`.
   const plain = cssPlain(selector)
-  if (!selector || /<|-->/.test(selector) || /url\s*\(/.test(plain) || !balanced(selector) || /:host|::slotted|::part/.test(plain)) {
+  if (!selector || selector.includes('<') || selector.includes('-->') || /url\s*\(/.test(plain) || !balanced(selector) || /:host|::slotted|::part/.test(plain)) {
     removed.css++
     return undefined
   }
