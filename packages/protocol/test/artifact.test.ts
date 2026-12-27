@@ -12,6 +12,7 @@ import {
   artifactRootEvent,
   artifactSignalMark,
 } from '../dist/artifact-save.js'
+import { sanitizeCss } from '../dist/index.js'
 
 const ok = (plan: ReturnType<typeof planArtifactSaveFromHtml>) => {
   if (!plan.ok) throw new Error(`refused: ${plan.reason}`)
@@ -234,6 +235,21 @@ describe('what review found (CLAUD-2 /land)', () => {
       const body = ok(planArtifactSaveFromHtml(page('<p>x</p>', head))).body
       assert.ok(!/onerror|<\\?\/style><img/.test(body), body)
     }
+  })
+
+  it('drops a custom property whose name is not a plain name, and keeps the ones that are', () => {
+    const odd = 'p{--a":x\n;--b:"} :host{position:fixed} q{--c:"}'
+    // The rest stays inside the quotes it was read in: a string, never a rule.
+    assert.equal(sanitizeCss(odd), 'p{--b:"} :host{position:fixed} q{--c:"}')
+    const css = 'p{--a":x\n;--b/*:1;--c\\;:1;--d(:1;color:red}'
+    assert.ok(!/["(\\]|\/\*/.test(sanitizeCss(css)), sanitizeCss(css))
+    assert.equal(sanitizeCss(':root{--brand-1:#0a0;--größe:2px;--0:3px}'), ':root{--brand-1:#0a0;--größe:2px;--0:3px}')
+  })
+
+  it('drops a value or selector that ends in a backslash, which would swallow the brace after it', () => {
+    assert.equal(sanitizeCss('p{--a:x\\ }q{color:red}'), 'q{color:red}')
+    assert.equal(sanitizeCss('@media print{p\\ {color:red}}q{color:blue}'), 'q{color:blue}')
+    assert.equal(sanitizeCss('.a\\:b{content:"\\201C"}'), '.a\\:b{content:"\\201C"}')
   })
 
   it("never lets the page style the element a reader clips it with", () => {

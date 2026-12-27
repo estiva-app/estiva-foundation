@@ -149,6 +149,8 @@ function balanced(raw: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
     if (c === '\\') {
+      // Nothing after it: it would escape whatever is written next, a block's own `}` included.
+      if (i + 1 >= text.length) return false
       i++
       continue
     }
@@ -176,6 +178,9 @@ function balanced(raw: string): boolean {
   }
   return open.length === 0
 }
+
+/** A custom property's name, plain: a quote, bracket, comment or escape in one could change how the rest is read. */
+const CUSTOM_PROPERTY = /^--[\w\u0080-\uffff-]+$/
 
 /** Why a CSS value cannot stay: it loads something, or could end the stylesheet. */
 function cssValueRefused(value: string): 'picture' | 'other' | undefined {
@@ -283,7 +288,7 @@ export function sanitizeCssDeclarations(text: string, removed: HtmlRemoved = emp
       removed.pictures++
       continue
     }
-    if (refused || name.includes('<')) {
+    if (refused || name.includes('<') || (lower.startsWith('--') && !CUSTOM_PROPERTY.test(name))) {
       removed.css++
       continue
     }
