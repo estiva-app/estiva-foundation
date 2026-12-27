@@ -105,41 +105,48 @@ export function runKeptPage(scope: WorkerScope, config: KeptPageConfig): void {
     await set.put(PAGE, new Response(html, { headers }))
   }
 
-  /** The other versions kept here, oldest first. */
-  const otherSets = async (): Promise<string[]> => (await caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== mine)
+  const sets = async (): Promise<string[]> => (await caches.keys()).filter((name) => name.startsWith(PREFIX))
 
   async function install(): Promise<void> {
+    await closeWithdrawn()
     const set = await caches.open(mine)
-    // The page is stored last, so a set that has it is whole.
-    if (!(await set.match(PAGE))) {
+    // The page is stored after every file, and the number last, so a set that has both is whole.
+    if (!(await set.match(OLDEST)) || !(await set.match(PAGE))) {
       try {
         await Promise.all(Object.entries(config.files).map(([file, hash]) => store(set, file, hash)))
-        await set.put(OLDEST, new Response(String(config.oldest)))
         await storePage(set)
+        await set.put(OLDEST, new Response(String(config.oldest)))
       } catch (error) {
         await caches.delete(mine)
-        await closeWithdrawn()
         throw error
       }
     }
-    await note('/checked', Date.now())
+    // Not noted, the next open only asks the server first.
+    await note('/checked', Date.now()).catch(() => undefined)
     await scope.skipWaiting()
   }
 
-  /** This release could not be stored, and the worker before it stays: without its page, it opens from the server. */
+  /**
+   * Without its page, a version that is not to be used opens from the server. Before anything is stored: this release may
+   * find no room, or the browser may be closed half way, and the worker before it then stays.
+   */
   async function closeWithdrawn(): Promise<void> {
-    for (const name of await otherSets()) {
+    for (const name of await sets()) {
       const set = await caches.open(name)
       const was = await set.match(OLDEST)
       if (was && Number(await was.text()) < config.oldest) await set.delete(PAGE)
     }
   }
 
-  /** The set before stays: a tab still open on it may load a file later. Older ones go, and any that is not whole. */
+  /**
+   * The version before stays: a tab still open on it may load a file later. Older ones go, and any only half stored. One
+   * after this may be a newer release that is being stored now, and is left alone.
+   */
   async function activate(): Promise<void> {
+    const kept = await sets()
     let last: string | undefined
-    for (const name of (await otherSets()).reverse()) {
-      if (!last && (await (await caches.open(name)).match(PAGE))) last = name
+    for (const name of kept.slice(0, Math.max(0, kept.indexOf(mine))).reverse()) {
+      if (!last && (await (await caches.open(name)).match(OLDEST))) last = name
       else await caches.delete(name)
     }
     // The tab of the first visit was opened before there was a worker: its later files come from here too.
@@ -180,14 +187,12 @@ export function runKeptPage(scope: WorkerScope, config: KeptPageConfig): void {
     if (!answered) await tab.navigate?.(tab.url)
   }
 
-  /** The page from the server, or nothing when it does not answer in time or with a page. */
-  function fromServer(request: Request): Promise<Response | null> {
-    const answer = scope.fetch(request).then(
+  /** The page from the server, or nothing when it does not answer with one. */
+  const fromServer = (request: Request): Promise<Response | null> =>
+    scope.fetch(request).then(
       (response) => (response.ok && response.headers.get('content-type')?.includes('text/html') ? response : null),
       () => null,
     )
-    return Promise.race([answer, wait(config.waitMs)])
-  }
 
   /**
    * Only an answer that this version is still the server's counts as a check. A new one says so itself once it is stored:
@@ -204,25 +209,30 @@ export function runKeptPage(scope: WorkerScope, config: KeptPageConfig): void {
   async function openPage(event: WorkerEvent): Promise<Response> {
     const { request } = event
     event.waitUntil(check().catch(() => undefined))
-    try {
-      const reading = Promise.all([caches.open(mine).then((set) => set.match(PAGE)), noted<number>('/checked')])
-      const read = await Promise.race([reading, wait(config.waitMs)])
-      // Storage that does not answer: whichever comes first now, it or the server.
-      if (!read) return await Promise.any([reading.then(([page]) => page ?? Promise.reject(new Error('no page'))), scope.fetch(request)])
-      const [page, checked] = read
-      if (!page) return await scope.fetch(request)
+    // Asked at most once, whoever asks.
+    let answer: Promise<Response | null> | undefined
+    const server = () => (answer ??= fromServer(request))
+    const found = (page: Response | null | undefined) => page ?? Promise.reject(new Error('no page'))
+
+    async function keptPage(): Promise<Response> {
+      const [page, checked] = await Promise.all([caches.open(mine).then((set) => set.match(PAGE)), noted<number>('/checked')])
+      const kept = await found(page)
       // The cache mode only where a browser does not say it: with its cache switched off, every open looks like a reload.
       const reload = request.isReloadNavigation ?? request.cache === 'no-cache'
       if (reload || checked === undefined || Date.now() - checked > config.staleMs) {
-        const fresh = await fromServer(request)
+        const fresh = await Promise.race([server(), wait(config.waitMs)])
         if (fresh) return fresh
       }
       const tab = event.resultingClientId
       if (tab) event.waitUntil(note(OPENING + tab, { tab, at: Date.now(), oldest: config.oldest }).catch(() => undefined))
-      return page
-    } catch {
-      return scope.fetch(request)
+      return kept
     }
+
+    const opening = keptPage()
+    const opened = await Promise.race([opening.catch(() => null), wait(config.waitMs)])
+    if (opened) return opened
+    // Nothing kept, or storage that does not answer in time: the server is asked, and whichever has the page first is it.
+    return Promise.any([opening, server().then(found)]).catch(() => scope.fetch(request))
   }
 
   /** This version's own file, or one a tab still open on the version before asks for. */

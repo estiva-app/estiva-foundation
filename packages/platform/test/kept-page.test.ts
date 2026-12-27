@@ -39,8 +39,12 @@ class Browser {
   asked: string[] = []
   /** The device has no room for another file. */
   full = false
-  /** The device's storage takes the question and never answers. */
-  stuck = false
+  /** What the device's storage waits for before it answers. */
+  storage: Promise<unknown> = Promise.resolve()
+  /** What the server waits for before it answers. */
+  network: Promise<unknown> = Promise.resolve()
+  /** Happens once a release is stored, before it takes over. */
+  whenStored = () => undefined as void
   /** The browser is closed while a release is being stored: from this file on, nothing more happens. */
   closedAt: string | null = null
   stores = new Map<string, Map<string, Response>>()
@@ -50,7 +54,7 @@ class Browser {
 
   private caches = {
     open: async (name: string) => {
-      if (this.stuck) return new Promise<never>(() => undefined)
+      await this.storage
       if (!this.stores.has(name)) this.stores.set(name, new Map())
       const store = this.stores.get(name)!
       return {
@@ -77,6 +81,7 @@ class Browser {
     const path = pathOf(asked)
     this.asked.push(path)
     if (this.silent) return new Promise(() => undefined)
+    await this.network
     if (this.down) return new Response('<h1>Bad gateway</h1>', { status: 502, headers: { 'content-type': 'text/html' } })
     const source = this.server.files.get(path)
     if (source === undefined && path.startsWith('/assets/')) return new Response('404', { status: 404, headers: { 'content-type': 'text/html' } })
@@ -110,6 +115,7 @@ class Browser {
     const installed = this.fire(on, 'install').then(() => true, () => false)
     if (this.closedAt) return settle()
     if (!(await installed)) return
+    this.whenStored()
     this.worker = { text, on }
     await this.fire(on, 'activate')
   }
@@ -306,6 +312,45 @@ describe('an app opened from its page kept on the device', () => {
     assert.equal((await browser.open()).shows(), 'two')
   })
 
+  it('opens from the server when the browser is closed while the release that withdraws a version is being stored', async () => {
+    browser.server = await build('two', { oldest: 2 })
+    browser.closedAt = '/assets/later-two.js'
+    await browser.update()
+    assert.equal((await browser.open()).shows(), 'two')
+  })
+
+  it('lets a tab still open on a withdrawn version load a file it needs later', async () => {
+    browser.server = await build('two', { oldest: 2 })
+    await browser.update()
+    assert.equal(await browser.file('/assets/later-one.js'), 200)
+  })
+
+  it('leaves alone a newer release that is being stored as this one takes over', async () => {
+    browser.server = await build('two')
+    browser.whenStored = () => void browser.stores.set('kept-page:three-x', new Map())
+    await browser.update()
+    assert.deepEqual(browser.sets(), ['one', 'two', 'three'])
+  })
+
+  it('asks the server first after a week also when the storage is slow to answer', async () => {
+    let wake = () => undefined as void
+    let answer = () => undefined as void
+    mock.timers.tick(60 * DAY)
+    browser.server = await build('two')
+    browser.storage = new Promise<void>((resolve) => (wake = resolve))
+    browser.network = new Promise<void>((resolve) => (answer = resolve))
+    let shown = ''
+    void browser.open().then((tab) => (shown = tab.shows()))
+    await settle()
+    mock.timers.tick(1_000)
+    wake()
+    await settle()
+    assert.equal(shown, '')
+    answer()
+    await settle()
+    assert.equal(shown, 'two')
+  })
+
   it('asks the server first after a week on a device that never manages to store a release', async () => {
     browser.server = await build('two')
     browser.full = true
@@ -339,7 +384,7 @@ describe('an app opened from its page kept on the device', () => {
   })
 
   it('opens from the server when the storage has not answered in a second', async () => {
-    browser.stuck = true
+    browser.storage = new Promise(() => undefined)
     let shown = ''
     let file = 0
     void browser.open().then((tab) => (shown = tab.shows()))
