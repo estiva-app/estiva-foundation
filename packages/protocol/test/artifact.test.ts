@@ -12,6 +12,7 @@ import {
   artifactRootEvent,
   artifactSignalMark,
 } from '../dist/artifact-save.js'
+import { sanitizeCss } from '../dist/index.js'
 
 const ok = (plan: ReturnType<typeof planArtifactSaveFromHtml>) => {
   if (!plan.ok) throw new Error(`refused: ${plan.reason}`)
@@ -224,6 +225,69 @@ describe('what review found (CLAUD-2 /land)', () => {
       assert.ok(!plan.body.includes('evil.example'), plan.body)
       assert.ok(plan.removed.pictures > 0, body)
     }
+  })
+
+  it('keeps no stylesheet text that could close its style element, even inside a comment (6d75ae75 /land)', () => {
+    for (const head of [
+      '<style media="screen /* </style><img src=x onerror=alert(1)> */">p{color:red}</style>',
+      '<style>p{color:red /* </style><img src=x onerror=alert(1)> */}</style>',
+    ]) {
+      const body = ok(planArtifactSaveFromHtml(page('<p>x</p>', head))).body
+      assert.ok(!/onerror|<\\?\/style><img/.test(body), body)
+    }
+  })
+
+  it('drops a custom property whose name is not a plain name, and keeps the ones that are', () => {
+    const odd = 'p{--a":x\n;--b:"} :host{position:fixed} q{--c:"}'
+    // The rest stays inside the quotes it was read in: a string, never a rule.
+    assert.equal(sanitizeCss(odd), 'p{--b:"} :host{position:fixed} q{--c:"}')
+    const css = 'p{--a":x\n;--b/*:1;--c\\;:1;--d(:1;color:red}'
+    assert.ok(!/["(\\]|\/\*/.test(sanitizeCss(css)), sanitizeCss(css))
+    assert.equal(sanitizeCss(':root{--brand-1:#0a0;--größe:2px;--0:3px}'), ':root{--brand-1:#0a0;--größe:2px;--0:3px}')
+  })
+
+  it('drops a value or selector that ends in a backslash, which would swallow the brace after it', () => {
+    assert.equal(sanitizeCss('p{--a:x\\ }q{color:red}'), 'q{color:red}')
+    assert.equal(sanitizeCss('@media print{p\\ {color:red}}q{color:blue}'), 'q{color:blue}')
+    assert.equal(sanitizeCss('.a\\:b{content:"\\201C"}'), '.a\\:b{content:"\\201C"}')
+  })
+
+  it('loads no outside stylesheet after a `-->`, which a browser skips', () => {
+    assert.equal(sanitizeCss('-->@import "//evil.example/9";p{color:red}q{color:blue}'), 'q{color:blue}')
+  })
+
+  it('keeps only a plain url(#id), so nothing hides behind a comment or quote inside a url()', () => {
+    for (const css of [
+      'p{background:url(#a/*),url(//evil.example/2),url(#*/)}',
+      'url(/*){} p{background:url(//evil.example/4)} x(*/){color:red}',
+      '@media url(#/*){} p{background:url(//evil.example/5)} @media url(#*/){p{color:red}}',
+      'p{background:url("\\\\23/evil.example")}',
+      'p{fill:url(#a")}:host{contain:none!important;position:fixed}q{fill:url(#")}',
+    ]) {
+      assert.ok(!/evil|:host/.test(sanitizeCss(css)), sanitizeCss(css))
+    }
+    const body = ok(
+      planArtifactSaveFromHtml(
+        page(
+          '<p style="background:url(#a/*),url(//evil.example/3),url(#*/)">x</p><svg><rect mask="url(#a/*),url(//evil.example/6),url(#*/)" fill="url(#ok)"/></svg>',
+        ),
+      ),
+    ).body
+    assert.ok(!body.includes('evil'), body)
+    assert.ok(body.includes('url(#ok)'), body)
+    const kept = 'p{fill:url(#grad-1);clip-path:url("#größe");background:url( \'#a.b\' )}'
+    assert.equal(sanitizeCss(kept), kept)
+  })
+
+  it('reads a comment as a gap between two words, so an outside picture after one is dropped', () => {
+    assert.equal(sanitizeCss('p{background:red/**/image-set("//evil.example/7" 1x);color:red}'), 'p{color:red}')
+  })
+
+  it('reads line ends as a browser does, so an escaped CRLF does not end a string early', () => {
+    const css = '[a="x\\\r\ny"],p{background:url(//evil.example/13)} q[a="c"\n]{color:red}'
+    assert.ok(!sanitizeCss(css).includes('evil'), sanitizeCss(css))
+    const fixed = sanitizeCss('p{--x:"a\\\r\nb";position:fixed;--y:"c"\n}')
+    assert.ok(!fixed.includes('position'), fixed)
   })
 
   it("never lets the page style the element a reader clips it with", () => {

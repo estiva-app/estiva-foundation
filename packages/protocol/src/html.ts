@@ -110,10 +110,13 @@ const count = (removed: HtmlRemoved, name: string) => {
   removed.elements[name] = (removed.elements[name] ?? 0) + 1
 }
 
+/** A CSS text as a browser takes it in, before reading any of it (CSS Syntax §3.3): one kind of line end, no null. */
+const cssInput = (text: string) => text.replace(/\r\n|\r|\f/g, '\n').replace(/\0/g, '\ufffd')
+
 /** Text with every CSS escape decoded and comments taken out, lower case: what a check reads. */
 function cssPlain(value: string): string {
-  // As a browser reads it (CSS Syntax §3.3): line ends made one, then comments out (never inside a string), then escapes.
-  const text = value.replace(/\r\n|\r|\f/g, '\n')
+  // As a browser reads it: comments out (never inside a string), then escapes.
+  const text = cssInput(value)
   let bare = ''
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
@@ -128,6 +131,8 @@ function cssPlain(value: string): string {
     } else if (text.startsWith('/*', i)) {
       const end = text.indexOf('*/', i + 2)
       i = end === -1 ? text.length : end + 1
+      // A comment parts what stands on its two sides: `red/**/image-set(` is two words, not one.
+      bare += ' '
     } else bare += c
   }
   return bare
@@ -144,11 +149,13 @@ function cssPlain(value: string): string {
  * so the stored stylesheet would read differently from the one checked.
  */
 function balanced(raw: string): boolean {
-  const text = raw.replace(/\r\n|\r|\f/g, '\n')
+  const text = cssInput(raw)
   const open: string[] = []
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
     if (c === '\\') {
+      // Nothing after it: it would escape whatever is written next, a block's own `}` included.
+      if (i + 1 >= text.length) return false
       i++
       continue
     }
@@ -177,22 +184,35 @@ function balanced(raw: string): boolean {
   return open.length === 0
 }
 
+/** A custom property's name, plain: a quote, bracket, comment or escape in one could change how the rest is read. */
+const CUSTOM_PROPERTY = /^--[\w\u0080-\uffff-]+$/
+
+/**
+ * The one form of `url()` that stays: a place in the page, by a plain id. In an unquoted `url(`, a quote or a comment's
+ * opening is part of the address and opens nothing, so any other form could hide what follows it from every check here.
+ */
+const PAGE_URL = /url\(\s*(['"]?)#[\w\u0080-\uffff.:-]*\1\s*\)/gi
+const hasOtherUrl = (text: string) => /url\s*\(/.test(cssPlain(text.replace(PAGE_URL, ' ')))
+
 /** Why a CSS value cannot stay: it loads something, or could end the stylesheet. */
 function cssValueRefused(value: string): 'picture' | 'other' | undefined {
   if (!balanced(value)) return 'other'
   const plain = cssPlain(value)
-  if (plain.includes('<') || plain.includes('@import')) return 'other'
+  // `<` anywhere, a comment or a string included: the kept text is written as it came, comments and all, so a `</style`
+  // in a comment would end the stylesheet for anyone who writes it into a page without this file's escape.
+  if (value.includes('<') || plain.includes('<') || plain.includes('@import')) return 'other'
   if (/(^|[^a-z-])(image-set|-webkit-image-set|image|element|cross-fade|expression|src)\s*\(/.test(plain)) return 'picture'
-  for (const m of plain.matchAll(/url\s*\(\s*(['"]?)\s*([^)'"\s]*)/g)) {
-    if (!m[2].startsWith('#')) return 'picture'
-  }
+  if (hasOtherUrl(value)) return 'picture'
   return undefined
 }
 
 /** Reads a CSS text: blocks, strings and comments respected, so a `;` or `}` inside one does not end anything. */
 class CssReader {
   i = 0
-  constructor(readonly s: string) {}
+  readonly s: string
+  constructor(text: string) {
+    this.s = cssInput(text)
+  }
   get done() {
     return this.i >= this.s.length
   }
@@ -281,7 +301,7 @@ export function sanitizeCssDeclarations(text: string, removed: HtmlRemoved = emp
       removed.pictures++
       continue
     }
-    if (refused || name.includes('<')) {
+    if (refused || name.includes('<') || (lower.startsWith('--') && !CUSTOM_PROPERTY.test(name))) {
       removed.css++
       continue
     }
@@ -306,7 +326,9 @@ export function sanitizeCssDeclarations(text: string, removed: HtmlRemoved = emp
 function sanitizeRule(selector: string, block: string, removed: HtmlRemoved): string | undefined {
   // An unclosed bracket or a stray `}` would end a block the reader wraps the page's styles in.
   // `:host` and its kin reach the element a reader clips the page with.
-  if (!selector || selector.includes('<') || !balanced(selector) || /:host|::slotted|::part/.test(cssPlain(selector))) {
+  // A browser skips a `-->` between rules, so an `@import` after one would load; no selector holds a `url(`.
+  const plain = cssPlain(selector)
+  if (!selector || selector.includes('<') || selector.includes('-->') || /url\s*\(/.test(plain) || !balanced(selector) || /:host|::slotted|::part/.test(plain)) {
     removed.css++
     return undefined
   }
