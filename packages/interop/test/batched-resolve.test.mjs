@@ -4,7 +4,7 @@
  * Peek's Screener resolved every followed file on its own, every minute, and
  * an idle Desk spent 144 of its 194 requests in five minutes doing it, against
  * a relay metering 300 a minute per person. `resolveForeignObjects` reads the
- * same objects with the same filters in one POST.
+ * same objects together.
  *
  * Two things are tested, and the second is the one that could go wrong
  * quietly: that the set costs a constant number of requests, and that every
@@ -172,12 +172,12 @@ test('two authors may use the same kind and d, and each gets its own root', asyn
   assert.equal(objects[theirs].slots.title.value, 'Theirs')
 })
 
-test('a set larger than one POST takes is chunked, never truncated', async () => {
+test('a set of 300 files asks the relay a few questions, not one per file, and none is left out', async () => {
   const events = [manifest]
   const refs = []
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 300; i++) {
     refs.push(address(`big${i}`))
-    events.push(issue(`big${i}`, `Big ${i}`))
+    events.push(issue(`big${i}`, `Big ${i}`), comment(refs[i], `On ${i}`))
   }
   const relay = countingRelay(events)
   const cache = createProjectionCache()
@@ -186,11 +186,92 @@ test('a set larger than one POST takes is chunked, never truncated', async () =>
   const before = relay.count
   const objects = await resolveForeignObjects(refs, relay.query, undefined, cache)
   const sent = relay.calls.slice(before)
-  // One comments filter an issue, in plain reads; the issues themselves by the open read beside them.
-  const plain = sent.filter((filters) => !filters.some((f) => f.fields))
-  assert.equal(plain.length, Math.ceil(150 / MAX_FILTERS_PER_QUERY))
+  // The relay runs a statement per question, four at a time: one per file was 7-9 s for the 1,100 behind Miky's
+  // Screener, and every other read of the open waited behind it (SAPOCW-9).
+  const questions = sent.flat().length
+  assert.ok(questions <= 12, `${questions} questions for 300 files`)
   assert.ok(sent.every((filters) => filters.length <= MAX_FILTERS_PER_QUERY))
-  assert.ok(refs.every((ref) => objects[ref].slots.title.value.startsWith('Big')), 'the last one is there too')
+  for (const [i, ref] of refs.entries()) {
+    assert.equal(objects[ref].slots.title.value, `Big ${i}`)
+    assert.deepEqual(objects[ref].comments.map((c) => c.body), [`On ${i}`])
+  }
+})
+
+test('a file with more comments than a page holds hides no quiet file’s comment, and keeps its own newest', async () => {
+  const quiet = Array.from({ length: 150 }, (_, i) => address(`quiet${i}`))
+  const busy = address('busy')
+  const events = [manifest, issue('busy', 'Busy'), ...quiet.map((_, i) => issue(`quiet${i}`, `Quiet ${i}`))]
+  // Every quiet file's one comment is older than all 1,300 on the busy one.
+  for (const [i, ref] of quiet.entries()) events.push(comment(ref, `On quiet ${i}`))
+  for (let i = 0; i < 1300; i++) events.push(comment(busy, `Busy ${i}`))
+  const relay = countingRelay(events)
+  const cache = createProjectionCache()
+
+  const objects = await resolveForeignObjects([busy, ...quiet], relay.query, undefined, cache)
+  for (const [i, ref] of quiet.entries()) assert.deepEqual(objects[ref].comments.map((c) => c.body), [`On quiet ${i}`])
+  assert.deepEqual(objects[busy], await resolveForeignObject(busy, relay.query, undefined, 0, cache), 'the busy file as it is alone')
+})
+
+test('one file with a long conversation is sent its newest 200 comments, not a full page of them', async () => {
+  const busy = address('busy')
+  const events = [manifest, issue('busy', 'Busy')]
+  for (let i = 0; i < 1300; i++) events.push(comment(busy, `Busy ${i}`))
+  const relay = countingRelay(events)
+  let sent = 0
+  const query = async (filters) => {
+    const answer = await relay.query(filters)
+    sent += answer.filter((e) => e.kind === 1111).length
+    return answer
+  }
+
+  const objects = await resolveForeignObjects([busy], query, undefined, createProjectionCache())
+  assert.equal(objects[busy].comments.length, 200)
+  assert.equal(sent, 200)
+})
+
+test('a list its app gives a huge limit is one page of the relay, as when opened alone', async () => {
+  const content = JSON.parse(manifest.content)
+  content.projections[PROJECT].slots.list.children.limit = 100_000
+  const parent = address('p', AUTHOR, PROJECT)
+  const events = [{ ...manifest, content: JSON.stringify(content) }, event({ kind: PROJECT, tags: [['d', 'p'], ['title', 'P']] })]
+  for (let i = 0; i < 2500; i++) events.push(event({ kind: ISSUE, tags: [['d', `c${i}`], ['title', `C ${i}`], ['a', parent]] }))
+  const relay = countingRelay(events)
+  // The relay answers no filter with more than its page, whatever it asks for.
+  const paged = (filters) => relay.query(filters.map((f) => (f.fields ? f : { ...f, limit: Math.min(f.limit ?? 1000, 1000) })))
+  const asked = () => relay.calls.flat().filter((f) => !f.fields && f.kinds?.includes(ISSUE) && f['#a']).length
+
+  await resolveForeignObjects([parent], paged, undefined, createProjectionCache())
+  assert.equal(asked(), 1)
+})
+
+test('a list its app limits to nothing is empty, and the other files of the set still open', async () => {
+  const content = JSON.parse(manifest.content)
+  content.projections[PROJECT].slots.list.children.limit = 0
+  const parent = address('p', AUTHOR, PROJECT)
+  const events = [{ ...manifest, content: JSON.stringify(content) }, event({ kind: PROJECT, tags: [['d', 'p'], ['title', 'P']] }), issue('i', 'I')]
+  events.push(event({ kind: ISSUE, tags: [['d', 'c'], ['title', 'C'], ['a', parent]] }))
+  const relay = countingRelay(events)
+
+  const objects = await resolveForeignObjects([parent, address('i')], relay.query, undefined, createProjectionCache())
+  assert.equal(objects[parent].slots.title.value, 'P')
+  assert.equal(objects[address('i')].slots.title.value, 'I')
+})
+
+test('files of a kind the open read does not take keep their own newest 200 beside each other, as alone', async () => {
+  const BOARD = 31234
+  const content = JSON.parse(manifest.content)
+  content.projections[BOARD] = { widget: 'card', slots: { title: { tag: 'title' }, list: { children: { kind: ISSUE, via: 'a', limit: 200 } } } }
+  const boards = ['x', 'y'].map((d) => address(d, AUTHOR, BOARD))
+  const events = [{ ...manifest, tags: [...manifest.tags, ['k', String(BOARD)]], content: JSON.stringify(content) }]
+  for (const [i, d] of ['x', 'y'].entries()) {
+    events.push(event({ kind: BOARD, tags: [['d', d], ['title', d]] }))
+    for (let n = 0; n < 450; n++) events.push(event({ kind: ISSUE, tags: [['d', `${d}${n}`], ['title', `${d} ${n}`], ['a', boards[i]]] }))
+  }
+  const relay = countingRelay(events)
+  const cache = createProjectionCache()
+
+  const objects = await resolveForeignObjects(boards, relay.query, undefined, cache)
+  for (const board of boards) assert.deepEqual(objects[board], await resolveForeignObject(board, relay.query, undefined, 0, cache))
 })
 
 test('without a cache, a manifest is still read once per app rather than once per object', async () => {

@@ -26,6 +26,15 @@ own object, written the same on every file, so an app that forgot to declare one
 Manifests: what one declares means what it meant. Leaving the comment out no longer means a file takes none; nothing
 else did, and no manifest published in production on this date gave the id to another action.
 
+## 0.151.1 — 2026-12-27
+
+**Opening many files at once asks the relay a few questions, not one or more per file** (SAPOCW-9). No manifest change:
+every published manifest means what it meant.
+
+- **Fixed**: `resolveForeignObjects` asks for the comments and children of the whole set in questions naming a hundred
+  files each. One question per file made the relay run a statement per file, four at a time: 1,200 files took 12
+  requests of 3.5 to 6.4 s, and now take one of 0.65 s. Every object is what it was, each with its own newest 200.
+
 ## 0.151.0 — 2026-12-23
 
 **What can be done to a file of an app's own type comes from that type's own app** (SPEC §7.3; ANE-1). `appliesTo` holds

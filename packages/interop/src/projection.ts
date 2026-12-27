@@ -45,7 +45,7 @@ import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile
   them), a reply is never a root, and `ts` is trusted only inside its own second.
 */
 import { carrying, eachOnce, newestOf, versionsOf } from './answerIndex.js'
-import { newestPerValue, type ValueAsk } from './newestPerValue.js'
+import { askTogether, inOneRequest, newestPerValue, type ValueAsk } from './newestPerValue.js'
 import { anchorsOf, byOrder, isCommentOn, isReply, MAX_MENTIONED_PEOPLE, mentionTagsFor, orderingMs } from '@estiva-app/conversation'
 
 /**
@@ -5028,19 +5028,16 @@ function withBorrowed(object: ForeignObject, borrowed: ResolvedAction[]): Foreig
  * refresh: Peek's Screener asked once per followed file, every minute, and an
  * idle Desk spent 144 of 194 requests in five minutes on exactly that, against
  * a relay that meters 300 a minute per person across every tab. This reads the
- * same objects with the same filters, **all of them in one POST** — chunked at
- * `MAX_FILTERS_PER_QUERY` the way {@link conversationsOf} is, since each object
- * asks up to four filters — then one people lookup for the whole set.
+ * same objects **together**, then does one people lookup for the whole set.
  *
- * So a refresh is `ceil(filters / 128)` requests and a people lookup, where it
- * was one request per object and a lookup each: two for any set of up to 32
- * objects, whatever their number.
+ * ## Same answers, few statements
  *
- * ## Same filters, same objects
- *
- * Each object's filters are exactly the ones {@link resolveForeignObject}
- * sends, so each keeps its own `limit` — one busy file cannot starve another's
- * comments, which is why this is not one filter naming every address. The
+ * Each object asks what {@link resolveForeignObject} asks for it, and keeps its
+ * own `limit`: one busy file cannot starve another's comments. The comments and
+ * children of the set go out as a few filters naming a hundred files each
+ * ({@link askTogether}), not one per file. The relay runs a statement per
+ * filter, four at a time, and the 1,100 or so files behind Miky's Screener took
+ * 11 requests and 7–9 s, holding up every other read of the open (SAPOCW-9). The
  * answers come back pooled, and every object is picked back out of the pool on
  * its filters' own criteria, the rule `childrenFrom` already follows for the
  * children that share a request with their parent. The result is keyed by the
@@ -5123,7 +5120,7 @@ export async function resolveForeignObjects(
       ]
     : []
   const [read, opened, creatorLists, fileLists] = await Promise.all([
-    queryChunked(filters, query),
+    askTogether(inOneRequest(query), filters),
     openedEvents(plans.map(({ plan }) => plan), query, !options.withoutText),
     Promise.all(kinds.map((kind) => creatorsOrNone(targetOpened(kind, options.namedType), query, cache))),
     Promise.all(folders.map((folder) => folderFilesOf(folder, query, lookupPeople, cache))),
