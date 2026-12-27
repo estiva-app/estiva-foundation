@@ -212,6 +212,38 @@ test('a file with more comments than a page holds hides no quiet file’s commen
   assert.deepEqual(objects[busy], await resolveForeignObject(busy, relay.query, undefined, 0, cache), 'the busy file as it is alone')
 })
 
+test('one file with a long conversation is sent its newest 200 comments, not a full page of them', async () => {
+  const busy = address('busy')
+  const events = [manifest, issue('busy', 'Busy')]
+  for (let i = 0; i < 1300; i++) events.push(comment(busy, `Busy ${i}`))
+  const relay = countingRelay(events)
+  let sent = 0
+  const query = async (filters) => {
+    const answer = await relay.query(filters)
+    sent += answer.filter((e) => e.kind === 1111).length
+    return answer
+  }
+
+  const objects = await resolveForeignObjects([busy], query, undefined, createProjectionCache())
+  assert.equal(objects[busy].comments.length, 200)
+  assert.equal(sent, 200)
+})
+
+test('a list its app gives a huge limit is one page of the relay, as when opened alone', async () => {
+  const content = JSON.parse(manifest.content)
+  content.projections[PROJECT].slots.list.children.limit = 100_000
+  const parent = address('p', AUTHOR, PROJECT)
+  const events = [{ ...manifest, content: JSON.stringify(content) }, event({ kind: PROJECT, tags: [['d', 'p'], ['title', 'P']] })]
+  for (let i = 0; i < 2500; i++) events.push(event({ kind: ISSUE, tags: [['d', `c${i}`], ['title', `C ${i}`], ['a', parent]] }))
+  const relay = countingRelay(events)
+  // The relay answers no filter with more than its page, whatever it asks for.
+  const paged = (filters) => relay.query(filters.map((f) => (f.fields ? f : { ...f, limit: Math.min(f.limit ?? 1000, 1000) })))
+  const asked = () => relay.calls.flat().filter((f) => !f.fields && f.kinds?.includes(ISSUE) && f['#a']).length
+
+  await resolveForeignObjects([parent], paged, undefined, createProjectionCache())
+  assert.equal(asked(), 1)
+})
+
 test('without a cache, a manifest is still read once per app rather than once per object', async () => {
   const { events, refs } = world()
   const relay = countingRelay(events)

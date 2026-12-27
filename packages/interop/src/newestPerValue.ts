@@ -86,7 +86,8 @@ export async function newestPerValue(query: QueryFn, asks: readonly ValueAsk[], 
           filter: {
             kinds: [...kinds],
             [tag]: chunk.map((o) => o.ask.value),
-            limit: RELAY_PAGE_CEILING,
+            // One value alone shares its page with nobody: its own share, not a page to throw most of away.
+            limit: chunk.length === 1 ? Math.min(perValue, RELAY_PAGE_CEILING) : RELAY_PAGE_CEILING,
             ...(since === undefined ? {} : { since }),
             ...(until === undefined ? {} : { until }),
           },
@@ -193,7 +194,8 @@ export async function askTogether(query: QueryFn, filters: readonly Record<strin
       alone.push(filter)
       continue
     }
-    const limit = filter.limit as number
+    // The relay cuts any limit to its page, and an app's manifest may name a larger one: never paged past it here.
+    const limit = Math.min(filter.limit as number, RELAY_PAGE_CEILING)
     const asks = byLimit.get(limit)
     if (asks) asks.push(ask)
     else byLimit.set(limit, [ask])
