@@ -1,5 +1,16 @@
 # @estiva-app/platform
 
+## 0.39.0 — 2026-12-27
+
+- New entry `@estiva-app/platform/kept-page`: an app keeps its own page and code on the device and opens from them, so a
+  new tab does not wait for the server. `keptPage()` is a plugin for the app's Vite build, which writes `/sw.js` and the
+  version into the page; `startKeptPage()` is called by the app. The first open after a release shows the version before
+  it; Reload, and an open after a week without a check, ask the server first. Serve `/sw.js` as `no-store`. For Leaf
+  (why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-keeps-its-own-page-on-the-device-so-it-opens-at-once.md).
+- New entry `@estiva-app/platform/copy-in-page`: `copyInPageScript(names)`, the script that starts reading the device's
+  copy as the page arrives. It is what Ship's `index.html` has by hand, with the app's names passed in.
+- The other entries are unchanged.
+
 ## 0.38.0 — 2026-12-23
 
 - `saved-screen` carries a click on a card that is no link too, when the card says what it opens: `data-opens="<id>"`,

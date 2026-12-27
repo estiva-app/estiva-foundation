@@ -243,6 +243,38 @@ only on something that opens and changes nothing, since no button is ever presse
 The build writes `savedScreenScript('my-app')` into `index.html` right after `<div id="root">`. The app's keys must be
 `my-app-device-copy-owner`, `my-app.estiva-id.token` and `my-app.estiva-id.cleared-for`: the script reads them.
 
+### The app's own page, kept on the device
+
+A new tab still waits for the page itself. `@estiva-app/platform/kept-page` keeps the app's page and every file it needs
+on the device, and opens from them on any network. It is the same page for everyone: nothing of a person's is in it.
+
+```ts
+// vite.config.ts
+import { keptPage } from '@estiva-app/platform/kept-page'
+plugins: [react(), keptPage({ version: COMMIT, oldest: 1, never: ['/signed-out.html'] })]
+
+// main.tsx
+import { startKeptPage } from '@estiva-app/platform/kept-page'
+if (import.meta.env.PROD) startKeptPage()
+```
+
+- **Serve `/sw.js` as `no-store`**, and answer 404 when it is missing. A browser learns of a release by reading it again.
+- **A release reaches a person at their second open after it**: the first runs the version before, while the new one is
+  stored whole. Reload shows it at once. An open after a week without a check asks the server first. Both open the kept
+  page when the server has not answered in a second.
+- **To take everyone off a broken version**, raise `oldest` by one in the release that mends it. A tab just opened on a
+  version before it reloads into the release, even if that version's own code does not run. A device with no room for the
+  release opens from the server.
+- **After a version that ran somebody else's code**, release with `remove: true` first: a page still open on it could
+  write into what is kept. Every file is checked against its SHA-256 as it is stored, not each time it is opened.
+- **To stop keeping the page**, release with `remove: true` and leave it so. Removing `/sw.js` removes nothing.
+- **What the server serves is not what a tab runs.** Ask the tab:
+  `document.querySelector('meta[name=app-version]').content`.
+
+`@estiva-app/platform/copy-in-page` is the other half of a fast open: `copyInPageScript({ database, ownerKey, name })`
+gives a script for the page's head that starts reading the copy on the device before the app has loaded. The app hands
+the read over with `createDeviceCopy`'s `pageRead` and `readEarly()`.
+
 ### Loading what is opened next, without slowing a click
 
 `createPacer` holds a tab's socket reads to the relay's meter (buzz: 50 REQs

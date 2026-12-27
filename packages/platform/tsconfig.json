@@ -8,6 +8,8 @@
     "src"
   ],
   "exclude": [
-    "src/saved-screen"
+    "src/saved-screen",
+    "src/kept-page",
+    "src/copy-in-page"
   ]
 }
