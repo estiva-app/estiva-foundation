@@ -23,6 +23,7 @@ import {
   resolveForeignEvent,
 } from '../dist/index.js'
 import { encodeNevent } from '@estiva-app/protocol'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const FOLDER = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
@@ -40,7 +41,7 @@ const event = (partial) => ({
 })
 
 /** A relay that is an array. The point of `QueryFn` being a parameter. */
-const relay = (events) => async (filters) =>
+const relay = (given, events = withAppList(given)) => async (filters) =>
   events.filter((e) =>
     filters.some((f) => {
       // `ids` matters as much as `kinds` here: `resolveForeignEvent` fetches by

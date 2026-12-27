@@ -65,6 +65,14 @@ export interface TimesCopy {
    * new, the rest asked in full and kept. Throws only where the whole read throws.
    */
   read(relayUrl: string, pubkey: string, filters: Record<string, unknown>[], reads: TimesReads): Promise<FileTimes[]>
+  /**
+   * The rows kept for `filters` as they are, asking the relay nothing: for a screen drawn from the copy before the relay
+   * has answered (LEAFO-5). A list of named files is answered name by name, each from the newest question kept that asked
+   * about it, since the list changes with every file made or moved. `null` when a question, or a name in one, was never
+   * asked; with `partly`, only when nothing was: a file nobody asked about is left out, for a screen that can draw it
+   * without its time. It may be as old as the last visit.
+   */
+  held(relayUrl: string, pubkey: string, filters: Record<string, unknown>[], options?: { partly?: boolean }): FileTimes[] | null
   /** Sign-out, or another person's copy: the rows name the files and teams this person reads. A sign-out keeps nothing after. */
   clear(options?: { signOut?: boolean }): void
   /**
@@ -199,6 +207,25 @@ export function createTimesCopy(options: TimesCopyOptions): TimesCopy {
       return out.filter((row) => !seen.has(row.a) && (seen.add(row.a), true))
     },
 
+    held(relayUrl, pubkey, filters, { partly = false } = {}) {
+      const store = load()
+      const rows = new Map<string, FileTimes>()
+      let kept: Kept[] | undefined
+      let answered = filters.length === 0
+      for (const filter of filters) {
+        const found = judged(filter)
+          ? (store[keyOf(relayUrl, pubkey, filter)]?.rows ?? rowsByName(filter, (kept ??= keptFor(store, relayUrl, pubkey)), partly))
+          : null
+        if (!found) {
+          if (!partly) return null
+          continue
+        }
+        answered = true
+        for (const row of found) if (!rows.has(row.a)) rows.set(row.a, row)
+      }
+      return answered ? [...rows.values()] : null
+    },
+
     clear({ signOut = false } = {}) {
       if (signOut) signedOut = true
       cleared += 1
@@ -246,6 +273,39 @@ const keyOf = (relayUrl: string, pubkey: string, filter: Record<string, unknown>
 
 const strings = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === 'string') ? (value as string[]) : undefined
+
+type Kept = { filter: Record<string, unknown>; held: Held }
+
+/** The questions kept for this person on this relay, newest answer first: a key ends with its question, as JSON ({@link stable}). */
+function keptFor(store: Store, relayUrl: string, pubkey: string): Kept[] {
+  const whose = `${relayUrl} ${pubkey} `
+  return Object.entries(store)
+    .filter(([key]) => key.startsWith(whose))
+    .map(([key, held]) => ({ filter: JSON.parse(key.slice(whose.length)) as Record<string, unknown>, held }))
+    .sort((a, b) => b.held.at - a.held.at)
+}
+
+/**
+ * The rows of the files a filter names (`#d`), or of those under the files it names (`#a`), each name from the newest
+ * kept question that asked about it the same way. `null` when no question asked about one of them, or none is named;
+ * with `partly`, when no question asked about any.
+ */
+function rowsByName(filter: Record<string, unknown>, kept: readonly Kept[], partly: boolean): FileTimes[] | null {
+  const by = filter['#d'] ? '#d' : '#a'
+  const left = new Set(strings(filter[by]))
+  const named = left.size
+  if (named === 0) return null
+  const asksTheRest = ({ [by]: _names, kinds: _kinds, limit: _limit, ...rest }: Record<string, unknown>) => stable(rest)
+  const rest = asksTheRest(filter)
+  const rows: FileTimes[] = []
+  for (const { filter: asked, held } of kept) {
+    if (asksTheRest(asked) !== rest || !(filter.kinds as number[]).every((kind) => (asked.kinds as number[]).includes(kind))) continue
+    const names = (strings(asked[by]) ?? []).filter((name) => left.delete(name))
+    if (names.length) rows.push(...held.rows.filter((row) => picks({ ...filter, [by]: names }, row)))
+    if (left.size === 0) return rows
+  }
+  return partly && left.size < named ? rows : null
+}
 
 /** Whether this filter's rows can be told apart and caught up: only the keys {@link picks} judges, and kinds named. */
 export function judged(filter: Record<string, unknown>): boolean {

@@ -36,7 +36,7 @@ const manifest = {
     { id: 'set-status', label: 'Set status', appliesTo: String(PROJECT), emits: { kind: 1851, field: 'status' }, input: { type: 'string', enum: 'status' } },
     { id: 'rename', label: 'Rename', appliesTo: String(PROJECT), emits: { kind: 1851, field: 'title' }, input: { type: 'string' } },
     { id: 'describe', label: 'Describe', appliesTo: String(PROJECT), emits: { kind: 1851, field: 'description' }, input: { type: 'string', format: 'estiva-blocks-1' } },
-    { id: 'comment', label: 'Comment', appliesTo: String(PROJECT), emits: { kind: 1111 }, input: { type: 'string' } },
+    { id: 'comment', label: 'Comment', appliesTo: String(PROJECT), emits: { kind: 1111, scope: 'address' }, input: { type: 'string' } },
   ],
 }
 

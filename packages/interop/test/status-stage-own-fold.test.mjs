@@ -12,9 +12,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObject, statusStageOf, stageTagOf, progressOfStages } from '../dist/index.js'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 /** The fake relay, answering the list and open reads as the relay does (§6.13). */
-function relay(events) {
+function relay(given) {
+  const events = withAppList(given)
   return withListRead(plainRelay(events), events)
 }
 
@@ -33,7 +35,7 @@ const event = (partial) => ({
   ...partial,
 })
 
-const plainRelay = (events) => async (filters) =>
+const plainRelay = (given, events = withAppList(given)) => async (filters) =>
   events.filter((e) =>
     filters.some((f) => {
       if (f.kinds && !f.kinds.includes(e.kind)) return false

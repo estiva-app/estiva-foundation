@@ -128,6 +128,79 @@ beforeEach(() => {
   reload()
 })
 
+describe('the rows kept, for a screen drawn before the relay answers (LEAFO-5)', () => {
+  it("hands back the last visit's rows after a reload, without what changed since", async () => {
+    const issue = file(30851, 'i1', T0 - 500)
+    change(address(issue), ['title'], T0 - 400)
+    const kept = await copy.read(RELAY, ME, [UNDER], reads())
+    change(address(issue), ['title'], T0 + 100)
+    reload()
+    assert.deepEqual(copy.held(RELAY, ME, [UNDER]), kept)
+    assert.notDeepEqual(shape(relayTimes([UNDER])), shape(kept))
+  })
+
+  it('says it cannot answer when one of the questions was never kept, rather than giving the part it has', async () => {
+    file(30851, 'i1', T0 - 500)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    assert.equal(copy.held(RELAY, ME, [UNDER, { ...UNDER, kinds: [30850] }]), null)
+  })
+
+  it('answers nobody else, and nobody at all after a sign-out', async () => {
+    file(30851, 'i1', T0 - 500)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    assert.equal(copy.held(RELAY, 'b'.repeat(64), [UNDER]), null)
+    copy.clear({ signOut: true })
+    assert.equal(copy.held(RELAY, ME, [UNDER]), null)
+    reload()
+    assert.equal(copy.held(RELAY, ME, [UNDER]), null)
+  })
+
+  it('answers a list whose files changed since, each file from the newest question that named it', async () => {
+    const issue = file(30851, 'i1', T0 - 500)
+    file(30851, 'i2', T0 - 400)
+    file(30851, 'i3', T0 - 300)
+    const named = (...ds: string[]) => ({ fields: 'times', kinds: [30851], '#d': ds })
+    await copy.read(RELAY, ME, [named('i1', 'i2')], reads())
+    clock = T0 + 200
+    change(address(issue), ['title'], T0 + 100)
+    await copy.read(RELAY, ME, [named('i1', 'i3', 'gone')], reads())
+    reload()
+    assert.deepEqual(shape(copy.held(RELAY, ME, [named('i1', 'i2', 'i3', 'gone')]) ?? []), shape(relayTimes([named('i1', 'i2', 'i3')])))
+    assert.equal(copy.held(RELAY, ME, [named('i1', 'i4')]), null)
+    assert.equal(copy.held(RELAY, ME, [{ ...named('i1', 'i2', 'i3'), '#h': [TEAM] }]), null)
+  })
+
+  it('leaves out a file made since the last visit when asked for the part it has, and says so when it has none', async () => {
+    file(30851, 'i1', T0 - 500)
+    const named = (...ds: string[]) => ({ fields: 'times', kinds: [30851], '#d': ds })
+    await copy.read(RELAY, ME, [named('i1')], reads())
+    file(30851, 'i2', T0 + 100)
+    reload()
+    assert.deepEqual(
+      copy.held(RELAY, ME, [named('i1', 'i2'), { ...UNDER, kinds: [30850] }], { partly: true })?.map((row) => row.a),
+      [`30851:${ME}:i1`],
+    )
+    assert.equal(copy.held(RELAY, ME, [named('i2')], { partly: true }), null)
+  })
+
+  it('answers the files under a changed list of files, from the questions that asked about each', async () => {
+    const other = PROJECT.replace(/[^:]+$/, 'other')
+    file(30851, 'i1', T0 - 500)
+    file(30851, 'i2', T0 - 400, other)
+    await copy.read(RELAY, ME, [UNDER], reads())
+    await copy.read(RELAY, ME, [{ ...UNDER, '#a': [other] }], reads())
+    const both = { ...UNDER, '#a': [PROJECT, other], limit: 2000 }
+    assert.deepEqual(shape(copy.held(RELAY, ME, [both]) ?? []), shape(relayTimes([both])))
+  })
+
+  it('gives a file that two questions name once', async () => {
+    file(30851, 'i1', T0 - 500)
+    const byName = { fields: 'times', kinds: [30851], '#d': ['i1'] }
+    await copy.read(RELAY, ME, [UNDER, byName], reads())
+    assert.equal(copy.held(RELAY, ME, [UNDER, byName])?.length, 1)
+  })
+})
+
 describe('the times read on a reopen (THE-21)', () => {
   it('answers a question asked before without asking the times read again, the same as the relay would answer it now', async () => {
     const issue = file(30851, 'i1', T0 - 500)

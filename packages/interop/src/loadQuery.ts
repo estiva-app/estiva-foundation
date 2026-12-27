@@ -41,6 +41,7 @@
  * loudly (`placeRecordChannels`, 2026-09-22).
  */
 import { RELAY_PAGE_CEILING, type SignedEvent } from '@estiva-app/protocol'
+import { carrying, ofFile } from './answerIndex.js'
 import type { QueryFn } from './projection.js'
 
 type Filter = Record<string, unknown>
@@ -111,7 +112,7 @@ function listReadOf(filter: Filter): ListRead | null {
 /** A list read's answer for one file: its first record (by `d`) and the changes whose file it is (their first `a`, §6.10). */
 function fileOf(read: ListRead, d: string, answer: SignedEvent[]): SignedEvent[] {
   const address = `${read.kind}:${read.author}:${d}`
-  return answer.filter((event) => {
+  return ofFile(answer, address).filter((event) => {
     if (event.kind === read.kind && event.pubkey === read.author) return event.tags.find((tag) => tag[0] === 'd')?.[1] === d
     return event.tags.find((tag) => tag[0] === 'a')?.[1] === address
   })
@@ -126,26 +127,6 @@ function fileOf(read: ListRead, d: string, answer: SignedEvent[]): SignedEvent[]
  * reached by naming the Folder, and a read naming no Folder misses some.
  */
 const WHOLE_READ_TAGS = new Set(['a', 'e'])
-
-/** The events of a whole read naming each value of one tag, indexed once per read and tag. */
-const indexes = new WeakMap<SignedEvent[], Map<string, Map<string, SignedEvent[]>>>()
-function naming(events: SignedEvent[], tag: string, value: string): SignedEvent[] {
-  let byTag = indexes.get(events)
-  if (!byTag) indexes.set(events, (byTag = new Map()))
-  let byValue = byTag.get(tag)
-  if (!byValue) {
-    byTag.set(tag, (byValue = new Map()))
-    for (const event of events) {
-      for (const [name, held] of event.tags) {
-        if (name !== tag) continue
-        const list = byValue.get(held) ?? []
-        if (!list.includes(event)) list.push(event)
-        byValue.set(held, list)
-      }
-    }
-  }
-  return byValue.get(value) ?? []
-}
 
 /** Every event of the read's kinds, if this answer holds them all: see {@link completeByValue}. */
 function completeWhole(shape: WholeKinds, answer: SignedEvent[], paged: boolean): SignedEvent[] | null {
@@ -310,7 +291,7 @@ export function createLoadQuery(query: QueryFn, options: LoadQueryOptions = {}):
       for (const value of new Set(shape.values)) {
         const entry = known.get(`${shape.kind}:${shape.tag}:${value}`)
         if (answers(read, shape.limit)) {
-          const events = waitedLater(read.events.then((all) => all && naming(all, shape.tag, value)))
+          const events = waitedLater(read.events.then((all) => all && [...carrying(all, shape.tag, value)]))
           joinedByTag.push({ shape, value, entry: events })
         } else if (answers(entry, shape.limit)) joinedByTag.push({ shape, value, entry: entry.events })
         else fresh.push(value)

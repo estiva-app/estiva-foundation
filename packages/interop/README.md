@@ -152,9 +152,19 @@ because you control none of its lifecycle.
 | --- | --- |
 | resolved | you got an object |
 | **you may not see it** | `object.unreachable === true` |
-| nothing claims this kind | `null` |
+| **no app here opens it** | `object.unclaimed === true` |
+| nobody could tell which app opens it, or it is no file | `null` |
 | declared a list, and it is empty | `children` is `[]` |
 | declared no list | `children` is `undefined` |
+
+**A file no app here opens is still a file.** Its app was removed from the
+workspace, or none was ever added for its type (SPEC §7.11). It resolves with its
+title, summary, type (`noun`) and conversation, `unclaimed: true`, no `openUrl`
+and no action but `comment`. Keep its row, link it to a page of your own, and say
+there "No app here opens this file." With no `noun`, call it a file.
+`resolveManifest` still answers `null` for its type: that asks which app describes
+it, `resolveReading` asks how to draw it. A list of apps that was not heard is
+neither: the answer is `null`, and is not remembered.
 
 **"You may not see it" and "it is empty" must never look the same.** A gated
 read returns *nothing at all* — the same nothing as a thing with no content —
@@ -168,13 +178,15 @@ An action is **an event to publish**, never an endpoint to call. There is no
 server in the loop, and the owning app can be offline.
 
 ```ts
-import { buildActionEvent, resolveManifest } from '@estiva-app/interop'
+import { buildActionEvent, resolveActingManifest } from '@estiva-app/interop'
 
-const resolved = await resolveManifest(object.kind, query)
+// `pointer` is the object's own, from `object.address`: the file as it is now.
+const resolved = await resolveActingManifest(pointer, action.declaredBy?.address, query, cache, object.namedType)
 
 const built = buildActionEvent({
   manifest: resolved.manifest,
   kind: object.kind,
+  type: object.namedType,       // which of the app's types it is, when it has a name
   address: object.ref,
   objectAuthor: pointer.pubkey,
   folder,                       // the object's channel — see below
@@ -191,10 +203,22 @@ await relay.publish(await signer.sign(built))
 ```
 
 **Some actions are another app's.** An object also offers the creations other
-apps declare on its kind — Ship's *New project* on a Folder, which is Peek's —
-and such an action carries `declaredBy`. Build it with
-`resolveActingManifest(pointer, action.declaredBy?.address, query)` in place of
-`resolveManifest`: the owner's manifest does not declare it and refuses to.
+apps declare on its kind or type — Ship's *New project* on a Folder, which is
+Peek's — and such an action carries `declaredBy`. That is why the manifest comes
+from `resolveActingManifest` and not `resolveManifest`: the owner's does not
+declare it and refuses to build it.
+
+**A file of an app's own type is acted on by its type** (0.151.0). Every such type
+shares one kind, `30852`, so pass `object.namedType` in both calls above. Without
+it only a comment is built: nothing says which type's actions are the file's.
+
+**Some fields can only be shown** (0.151.0). `object.shownOnly` lists those the app
+says can be changed and this library cannot change, each with its `field`,
+`label`, `current` value and `reason`: `'kind-of-value'`, a `type` it does not
+know such as `"date"`, or `'choices'`, a vocabulary the manifest does not carry.
+Draw the value with no control. It is never among `actions`, so there is nothing
+to draw a text box for. `label` is the action's caption, such as "Change stage", so
+where one of the object's slots or `meta` draws the same field, use that label.
 
 **Check the string.** `buildActionEvent` returns `UnsignedActionEvent | string`,
 and the string is why it refused — an undeclared field, a required one left
@@ -285,21 +309,47 @@ shared record. And **an object with no `naddr` offers no actions**: a change
 names its target with an `a` tag, and a regular event cannot be named that way.
 That is the model being honest, not a gap.
 
+### The forms an action takes (0.147.0)
+
+These are the forms this library reads today, on the kind an action is offered on;
+more may be added. Anything else in a manifest is not offered, `buildActionEvent` answers with a sentence instead of an
+event, and the actions beside it are unaffected.
+
+| Form | Declares |
+| --- | --- |
+| a change to a file | `emits.kind` `1851` and a `field`, under `records` in the protocol's own tags (`a`, `field`, `value`). A field has no `:` and is not `form`: those are the protocol's own |
+| a comment | `emits.kind` `1111`, `scope: "address"`, a plain text input with no `enum` |
+| a new file | `emits.kind` `30840`, `30842`, `30850` or `30851`, `setTag` `a` or none. A property's name is two or more letters, digits, `.`, `-` or `_`, starts with a letter, and is not a tag the protocol gives a meaning (one with `target: "content"` writes no tag, so it may be) |
+| a file's delete | the `deleted` field, or an older listing's `emits.kind` `5` |
+
+A `type: "pubkey"` input or property takes no `enum`: a person is picked from the
+people. A team's built-in "Start a conversation" is the one action outside the
+table.
+
+`appliesTo` names what an action is for by the key your `projections` uses: a
+kind's number (`"30851"`), a type's own name (`"acme.customer"`), or `"39000"`, a
+team. It is exact, and `"30852"` matches nothing. An app that reads manifests
+itself asks `actionAppliesTo(action, { kind, namedType })`, the test this library
+uses. Each `id` is used once in a manifest, across all its types.
+
+`manifestActionProblems(manifest)` names every action no app will offer and why: a
+form or a kind of value it does not know, a name that matches no file or that your
+`projections` do not open, a vocabulary that is missing, an `id` used twice. Run it before you publish.
+`actionProblems` is the same for one action.
+
 ### Actions that delete
 
-An action whose `emits.kind` is `5` is a deletion, and it arrives as
-`control: 'confirm'` — one button, no value, ask first (its `effect` is
-`destructive`). `buildActionEvent` builds NIP-09's request naming the object's
-address, and the relay decides who may: the author, or the owner of an agent
-that wrote it. **Offer it to everyone and report the answer.** A consumer that
-hid the control behind an author check of its own would hide it from the one
-person the relay would have let through, and could never evaluate the second
-half anyway (SPEC §6.5).
+A file is deleted by a change to its `deleted` field. An older listing declares
+it as `emits.kind` `5`, which arrives as `control: 'confirm'` — one button, no
+value, ask first (its `effect` is `destructive`) — and `buildActionEvent` builds
+the same `deleted` change for it, so it needs the `prev` it follows. The relay
+decides who may. **Offer it to everyone and report the answer** (SPEC §6.5). On
+anything that is not a file, a `5` is not an action (0.147.0).
 
 ```ts
 const action = object.actions.find((a) => a.control === 'confirm')
 // after the person has confirmed:
-const built = buildActionEvent({ /* …as above… */ actionId: action.id, value: '' })
+const built = buildActionEvent({ /* …as above… */ actionId: action.id, value: '', prev })
 ```
 
 The bare file's built-in manifest declares one, beside `rename` (a `title`
@@ -431,6 +481,11 @@ about an app that is behaving correctly.
 Publish one `kind:31990`. Here is a hiring tool declaring a Candidate — an app
 this suite knows nothing about, which is the point.
 
+It counts once the workspace has added your app: the key that signs it is on
+the workspace's list (`kind:13534`) as `app` (SPEC §2.1). Remove the app and no
+card, link or action of its manifest is used, though the relay still stores it.
+Every reader here asks for the list in the same request as the manifests.
+
 ```jsonc
 {
   "name": "Hiring",
@@ -556,7 +611,10 @@ serve as a `urls` tag on the manifest event, with the kind it names:
 placeholder in the query is the identity, and the path's is then the container
 (`within`). A consumer calls `matchObjectUrl(url, urlPatternsOf(manifest))` and
 gets `{ identifier, by, kind }` or null — a URL nothing claims is a link and
-stays one.
+stays one. In a message or comment the sender recorded what each link named, so
+draw its links with `links.knownIn(event.tags)` rather than `links.known`: a link
+to a removed app's file, whose host or type word nobody declares any more, still
+names its file. Open that file in your own app, never at the written host.
 
 To write a file's link, read the words once from every manifest you hold, then
 build links in render:
@@ -564,10 +622,14 @@ build links in render:
 ```ts
 import { fileLinkWordsOf, fileUrlOf } from '@estiva-app/interop'
 
-const words = fileLinkWordsOf(manifests)          // every kind:31990 you read
+const words = fileLinkWordsOf(manifests)          // what readAllManifests answered
 fileUrlOf(issue.address, words, 'https://ship.estiva.app', issue.title)
 // → https://ship.estiva.app/issue/copy-link-is-wrong-3f6d2a1e-…
 ```
+
+Reading manifests yourself? Send `ADDED_APPS_FILTER` beside your filter and keep
+what `fromAddedApps(events)` returns: `null` means the answer held no list, so
+none counts and the answer is not one to remember.
 
 The word is the kind's owner's (SPEC §7.7 rule 1). A kind with no word, or a
 named type (`30852`), gets `/o/<naddr>`; an id that is not a random lowercase

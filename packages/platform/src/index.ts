@@ -85,6 +85,7 @@ export {
   type CatchUpOptions,
   type CatchUpRelay,
   type CatchUpResult,
+  type TimedOutcome,
 } from './catch-up.js'
 export {
   LIST_SMALLEST_HELD,
@@ -142,10 +143,12 @@ export {
 } from './socket-reader.js'
 export {
   SNAPSHOT_MAX_EVENTS,
+  SNAPSHOT_MAX_LISTED_FILES,
   SNAPSHOT_MAX_LISTS,
   SNAPSHOT_RELAY_MAX_LIMIT,
   SNAPSHOT_SAVE_AFTER_MS,
   SNAPSHOT_SEEN_REFRESH_MS,
+  askClock,
   createEventSnapshot,
   indexedDbSnapshotStorage,
   matchesSnapshotFilter,
@@ -159,6 +162,8 @@ export {
   type StoredSnapshotMeta,
   type EventSnapshot,
   type EventSnapshotOptions,
+  type CopyHad,
+  type HeardAt,
   type IdbFactoryLike,
   type SnapshotChange,
   type SnapshotFilter,
@@ -167,6 +172,30 @@ export {
   type SnapshotTimers,
   type StoredSnapshotEvent,
 } from './event-snapshot.js'
+export {
+  createDeviceCopy,
+  DEVICE_COPY_CLEARING,
+  DEVICE_COPY_READY_WAIT_MS,
+  DEVICE_COPY_SIGNED_OUT,
+  type DeviceCopy,
+  type DeviceCopyOptions,
+  type DeviceCopyPageRead,
+  type DeviceCopyStep,
+  type DeviceCopyTimers,
+} from './device-copy.js'
+export { createCopyRelay, NotInCopy } from './copy-relay.js'
+export { isWholeListRead, ListReadRelay } from './list-read-relay.js'
+export { copyFirst, type CopyFirst } from './copy-first.js'
+export {
+  COMPARE_AFTER_MS,
+  createCopyReads,
+  type CopyAsk,
+  type CopyReadOptions,
+  type CopyReads,
+  type CopyReadsSetup,
+  type PlainRead,
+} from './copy-reads.js'
+export { allOrEach } from './copy-set.js'
 export {
   createErrorReporter,
   createHeardFailures,
@@ -203,4 +232,11 @@ export {
   type TimedPage,
   type TimedWindow,
 } from './page-timings.js'
-export { waitingOn, type Waiting, type WaitDone } from './open-tally.js'
+export {
+  kindsAsked,
+  waitingOn,
+  type RelayAsk,
+  type RelayLane,
+  type Waiting,
+  type WaitDone,
+} from './open-tally.js'

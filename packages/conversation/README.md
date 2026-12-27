@@ -32,6 +32,7 @@ pass, the clock is a `createdAtMs` you pass, and drafts take their storage.
 | what the shared comment box holds, as the message it writes, and back | §13.1 | `composerText`, `composerDocument`, `withoutNewUrgency`, `composerDraft` |
 | what a box shows under itself while a comment is written or edited: the one file's card (an edit's own card, with its ✕) and each block link's part, and the `embed` a send or an edit writes | §13.6.1, §13.6.2 | `boxReadOf`, `boxLinksOf`, `embedsToSend`, `embedsToEdit`, `namedBefore`, `withoutCard`, `linkTargetOf` |
 | what `[` offers, and in what order: Files, then Messages, a message found by its own words | §13.1 | `rankReferences`, `referenceSectionsOf`, `messageCandidate`, `referenceMatch`, `fileReference`, `referenceSearch`, `MESSAGE_TIER`, `FILE_TIER`, `REFERENCE_CAPS` |
+| the Files a tab holds for `[`: every topic by its title, the open file once its name is typed, and the # on a team's topic (links and ⌘K ask the same store) | §13.1 | `referenceFiles`, `knownSpaces` |
 | a message as a preview line says it, a link as what it names; the words it is found by | §13.1, §13.6.2 | `openingWords`, `referenceWord`, `messageWords` |
 | ordering | §6.2, §6.3 | `trustedTs`, `orderingMs`, `byOrder` |
 | edits and attachments | §6.8 | `editTargetOf`, `foldEdits`, `foldAttachments` |

@@ -1,5 +1,160 @@
 # @estiva-app/platform
 
+## 0.38.0 — 2026-12-23
+
+- `saved-screen` carries a click on a card that is no link too, when the card says what it opens: `data-opens="<id>"`,
+  the same on the live screen. For Peek's Screener messages, whose click Peek's own code carried over (LEAFO-5). A
+  button inside such a card is still never pressed. An app that marks no card is unchanged.
+
+## 0.37.0 — 2026-12-23
+
+- `@estiva-app/platform/saved-screen` takes an app's own names, for Peek (LEAFO-5): `token` and `clearedFor`, where its
+  sign-in keys are not `<app>.estiva-id.…`, and `same`, for addresses that open the same screen (`{ '/': '/app/desk' }`).
+  Give `createSavedScreen` and `savedScreenScript` the same ones. An app that passes only its name is unchanged.
+
+## 0.36.0 — 2026-12-23
+
+- New entry `@estiva-app/platform/saved-screen`: a screen as it was last seen, shown the moment the page arrives and
+  replaced by the live one once it has drawn. It is Ship's `screenPicture` with the app's name passed in, so Leaf
+  (LEAFO-5) does not keep a third copy of what Ship and Peek each have. `savedScreenScript(app)` gives the script an
+  app's build writes into `index.html`; both halves are made from one list of names, so they cannot drift.
+- One rule is new for an app coming from Ship's: a placeholder inside a closed (`hidden`) section, which nobody sees,
+  does not keep a screen from counting as drawn.
+- The main entry is unchanged.
+
+## 0.35.0 — 2026-12-23
+
+- `TimesCopy.held(relayUrl, pubkey, filters)` gives the kept times rows as they are and asks the relay nothing, `null`
+  when it cannot answer. For a list ordered by when its files changed, drawn before the relay answers (Leaf's Home,
+  LEAFO-5). A list of named files is answered file by file, from whichever kept question last asked about each. With
+  `{ partly: true }` a file nobody asked about, one made since the last visit, is left out and the rest are answered.
+- `createCopyRelay(read, missed, times)` answers `queryTimes` from those rows when an app hands them over, and drops the
+  pass when they cannot answer. An app that passes no `times` reads as before.
+
+## 0.34.0 — 2026-12-23
+
+- `copyHad` counts a question from when it is asked, not from its answer: a page still waiting for the relay, or refused,
+  no longer reads as `all` because the lists beside it were held (LEAFO-11). An app that sends it wires
+  `relay.onAsked = copy.noteAsked` (`ListReadRelay.onAsked`, `DeviceCopy.noteAsked`, both new).
+- A list whose comparison the relay refused, asked again by joining a read already on its way, is kept with that read's
+  time (`CopyCatchUpAnswer.askedAt`). It was kept as asked just now, so it could list a file a newer answer had left out.
+
+## 0.33.0 — 2026-12-23
+
+- A page load's timing can say how much of what the page asked for the copy had when it was opened (`copyHad`: `all`,
+  `some` or `none`), and whether the copy has let data go to make room since it was started empty (`copyLetGo`).
+  So a page that lost its saved data is told apart from a first visit and from a slow relay (LEAFO-11).
+- To send them, an app makes its copy with `noteHeldAtOpen: true` and gives its timer
+  `tally: { held: copy.heldAtOpen }`. What counts is what the page reads from the copy or keeps in it; a catch-up's
+  own questions are not counted yet. Nothing changes for an app that does neither.
+
+## 0.32.0 — 2026-12-23
+
+The copy on the device remembers a list that names its files by `#d` file by file: each file's share of the last answer
+that named it, in whatever set it was asked (Leaf opens instantly, LEAFO-11). It remembered each set before. The sets
+change as the files do, so old ones piled up: 307 of the limit of 500 after 40 screens in Leaf. Past the limit the copy
+let go of lists an earlier page still needed, without a word.
+
+- A page opened first is still answered from the copy after a day of others.
+- A rename or a deletion learnt in one set shows in every other set that names the file.
+- `SNAPSHOT_MAX_LISTS` (500) now counts only lists that name no file. `SNAPSHOT_MAX_LISTED_FILES` (10,000, option
+  `maxListedFiles`) bounds the files, the least recently answered forgotten first.
+- An answer is remembered with when it was asked and when it arrived. One older than what the copy already heard of a
+  file changes nothing; when two overlapped and only one lists the file, it is asked again. So an answer taken
+  in late cannot bring back a deleted file.
+- A catch-up settles a list from the events the relay compared (`caughtUp` takes them, and when it asked).
+- A file whose first record has left the copy is asked for, never answered as "no such file".
+- A copy stored by an earlier version is split as it is read; no app needs a new `version`.
+
+An app passes the time through: `ListReadRelay.onAnswer` and `onWhole` now say when the question was asked
+(`askedAt`, by `askClock`), and `DeviceCopy.keep` and `keepWholeList` take it. Left out, an answer counts as asked when it arrived.
+
+## 0.31.1 — 2026-12-23
+
+A file opened from the copy (`answersOpens`) comes with every change of it the copy holds, not only those in the last
+answer to that question. A save comes back in another question's answer, so a reopened Ship drew a description just
+written blank, or its old words, until the relay answered (LFB-38).
+
+No caller changes.
+
+## 0.31.0 — 2026-12-22
+
+What Peek's code around its copy did that Ship's did not, so Peek uses this package's (Leaf opens instantly, 7b1eb4c8).
+Each is off unless asked for:
+
+- `createCopyReads().catchUp`: `catchUpFromCopy` for an app whose reads answer a refusal instead of throwing it, and
+  have a lane. A read loaded ahead compares in the background until the person asks for it; the full comparison after a
+  quick answer asks in the `ahead` lane.
+- `firstOpen` on it and on `DeviceCopy.toCatchUp`: the open that first fills the copy catches up from it too, for a
+  screen gone back to within one visit.
+- `listStandsMs` and `writes`: one comparison of a file list stands that long for the same list held at the same
+  versions, and never across a write from this tab (THE-19).
+- `allOrEach`: a set read from the copy whole or, when the copy lacks a part, each item on its own (peek#488).
+- `speaksNip77` and `changedLater` may be left out, and `reader` may have none to give.
+
+For every app: when the socket is paused for longer than a catch-up waits, the comparison after a quick answer asks its
+questions as they were put, as the first pass already did (THE-15), not as the wider ones it packs them into.
+
+An answer that lands after a sign-out, or once another person's copy is open, is no longer kept or noted, and the later
+comparison is not made. `createCopyReads` asks the copy for it: an app that passes its own `copy` adds
+`DeviceCopy.isOpen` to it.
+
+## 0.30.1 — 2026-12-22
+
+`ListReadRelay` knows a `queryAll`'s pages by their question, not by their limit alone. A screen's own read asked at the
+page size while anything paged was taken for one of those pages and downloaded whole instead of caught up from the copy:
+since interop 0.146.4 that was Ship's sidebar, 1 MB on every reopened project and 0.55 MB on every topic (e52a0229).
+
+No caller changes.
+
+## 0.30.0 — 2026-12-21
+
+The code each app wrote around its copy on the device is here, once, so Peek, Ship and Leaf use one version (Leaf opens
+instantly, e52a0229). Moved from Ship, whose reopen it has run since SPD-4–6:
+
+- `createDeviceCopy`: whose copy the device holds (a different person signing in wipes the last one's first, and a
+  wipe that fails is tried again by the next page), the wipe at sign-out in this tab and the others
+  (`followWipeElsewhere`), the copy read while the page boots (`readEarly`), every relay answer kept when the tab is
+  idle, a screen answered from the copy alone, and the texts held from the last open. The database, the owner key, the
+  version, what else goes with the copy (`forget`), whether a read of a file's text is answered from it
+  (`answersOpens`) and the speed kit's marks are each app's.
+- `createCopyRelay` and `NotInCopy`: the copy as a read-only `Relay`, refusing a pass it cannot answer whole.
+- `ListReadRelay` and `isWholeListRead`: a list read asked in one request, every answer heard (`onAnswer`, `onWhole`),
+  a reopen's reads caught up (`catchUp`).
+- `createCopyReads`: a reopen's reads caught up from the copy, quick first and compared in full `compareAfterMs` later.
+- `copyFirst`: one read asked of the copy once a page load.
+
+Additive; no caller changes.
+
+## 0.29.0 — 2026-12-18
+
+A page-open timing also says how long the page **could not respond** (EVE-10; record
+a-page-open-timing-also-carries-its-longest-freeze): `longestFreezeMs`, `longestFreezeAtMs` (from the open's start; left
+out when there was none) and `frozenMs` (all of them together), each clipped to the open. `browserPage` reads them from
+Chromium's long tasks; a browser that does not report those sends none of the three. Passed on only by an Estiva ID
+whose list has the fields. Additive; no caller changes.
+
+## 0.28.2 — 2026-12-18
+
+A question about one file no longer walks every change the copy on the device holds (EVE-10). The copy compared its
+indexes by gathering each of them, so a lookup by address also gathered every event of the kind; it now sizes them
+first and gathers only the smallest. Answers are the same.
+
+## 0.28.1 — 2026-12-18
+
+An error whose report could not be sent (no network) is sent when the same error is reported again, once (PEEKS-26). It
+used to count as sent.
+
+## 0.28.0 — 2026-12-17
+
+A page-open timing also says its **slowest relay request** (EVE-9; record
+a-page-open-timing-also-carries-its-slowest-relay-request): `slowestRelayMs` (its wait inside the open),
+`slowestRelayLane` (`web`, `live`, `catch-up`, `info`), `slowestRelayBeforeLive` and `slowestRelayKinds` (the event
+kinds its filters name, at most 12, numbers only). `waitingOn('relay', ask?)` takes the request's `RelayAsk`; the tally
+keeps only what the list allows. `kindsAsked(filters)` reads the kinds for an app's own requests. Sent only by an app
+whose timer keeps a tally, and passed on only by an Estiva ID whose list has the fields (estiva-id#141). Additive; no
+caller changes.
+
 ## 0.27.0 — 2026-12-09
 
 **`LiveClient.watch(filters, listener)`**: hear what matches a filter, stored and live, on the tab's one connection,

@@ -208,6 +208,10 @@ export function decideBoot(o: BootObservation): BootAction {
    * usually silent, so the cost here is not a prompt — it is a full navigation
    * out of whatever they had open, and that is not the shell's call to make.
    * PEEK-108 is what removes the interruption rather than relocating it.
+   *
+   * Once this screen has taken the page's place there is nothing open to lose:
+   * then the app goes back by itself as soon as its person is signed in again
+   * on this browser (`watchForReturn`, PEEKS-32).
    */
   if (o.enteredThisPageLoad) return { do: 'prompt_passkey', reason: 'session_expired' }
 

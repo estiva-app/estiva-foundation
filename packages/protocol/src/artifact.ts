@@ -216,6 +216,26 @@ function assignIds(nodes: readonly HtmlNode[], prior: readonly HtmlNode[] | unde
   }
 }
 
+const HEADINGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+const BOLD = new Set(['strong', 'b'])
+
+/**
+ * A whole marked block's title: the lead-in it opens with, alone, when it has one — a heading, or a bold run of two
+ * words or more that is not a label ("Note:") — and the rest is left to the signal's quote (Miky, 16 Dec, at /land
+ * of CLAUD-7: "Lead-in alone"). A page often sets its lead-in apart by style alone (`<strong>Drop the role
+ * picker</strong>Everyone gets…`), which the block's text runs together. Otherwise the block's own text.
+ */
+function blockTitleOf(block: HtmlElement): string {
+  const parts = block.children.filter((n) => n.type === 'element' || n.text.trim() !== '')
+  const first = parts[0]
+  if (parts.length > 1 && first?.type === 'element') {
+    const lead = htmlBlockText(first).replace(/\s+/g, ' ').trim()
+    const bold = BOLD.has(first.name) && lead.split(' ').length >= 2 && !lead.endsWith(':')
+    if (lead && (HEADINGS.has(first.name) || bold)) return lead
+  }
+  return htmlBlockText(block)
+}
+
 /** A signal's title: its passage's words, one line, cut at a word near 80 characters. */
 function titleOf(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -241,7 +261,6 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
 
   const hints: HtmlHint[] = []
   const blocks = htmlBlockDocument(clean.nodes, hints)
-  const texts = blockTexts(clean.nodes)
   const signals: ArtifactSignal[] = []
   const comments: ArtifactComment[] = []
   for (const hint of hints) {
@@ -256,7 +275,7 @@ export function planArtifactSave(input: ArtifactSaveInput, prior: ArtifactPrior 
       const reviewed = (prior.signals ?? []).some((s) => (s.word ?? '').toLowerCase() === word && s.blocks.includes(id))
       const twice = signals.some((s) => s.word === word && s.blocks.includes(id))
       if (!reviewed && !twice) {
-        const text = quote ? quote.start + (quote.end ? ` … ${quote.end}` : '') : (texts.get(hint.block) ?? '')
+        const text = quote ? quote.start + (quote.end ? ` … ${quote.end}` : '') : blockTitleOf(hint.block)
         signals.push({ word, title: titleOf(text) || word, blocks: [id], ...(quote ? { quote } : {}) })
       }
     }

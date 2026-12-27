@@ -6,6 +6,160 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.151.0 — 2026-12-23
+
+**What can be done to a file of an app's own type comes from that type's own app** (SPEC §7.3; ANE-1). `appliesTo` holds
+the name the manifest opens a file by: a type's name for a `30852`, a kind's number for anything else. An app with two
+types used to have to say `"30852"`, and each type was then offered the other's actions; an action naming its type was
+offered on nothing.
+
+- **Changed**: `appliesTo: "30852"` matches no file; name the type. `"osnova.issue"` matches nothing, as before.
+- **Changed**: an unknown `input.type`, such as `"date"`, or an `enum` whose vocabulary the manifest does not carry, is no
+  longer offered as a text box, and is refused when built. A creation leaves such a property out, and is not offered
+  when it is required.
+- **Changed**: a `30852` of an app's own type reads every `set` of its first record as that field's first value, with
+  its stage, except `description` and the protocol's own fields. It read only `title` and `summary`, so a customer made
+  at "Lead" showed no stage. A shared type (`osnova.*`) reads what it read.
+- **Changed**: `buildActionEvent(s)` on a `30852` needs `type`, the file's own, for everything but a comment. A caller
+  that passes none can still comment, as before.
+- **Changed**: the built-in actions on a signal, and on a file no added app opens, name the file's type and no longer
+  `"30852"`. An app that compares `appliesTo` with a kind itself finds none of them: ask `actionAppliesTo` instead.
+- **Changed**: of two actions with one `id`, only the first is offered, as only the first was ever built.
+- **New**: `ForeignObject.shownOnly`, the fields an app says can be changed and this library can only show;
+  `resolveActingManifest`'s fifth argument, the file's type; `actionAppliesTo`, the one test of `appliesTo`;
+  `manifestActionProblems`, which checks a whole manifest, a repeated `id` and a misspelt type included.
+- **`actionProblems`** no longer calls a type's name wrong, and names a value no consumer offers.
+
+Manifests: one that names kinds other than `30852` and uses `"string"`, `"pubkey"` and its own vocabularies means what it
+meant. Every action published in production on this date does, and is offered and built as before.
+
+## 0.150.0 — 2026-12-23
+
+**A file no added app opens is read plainly, not dropped** (SPEC §7.11; fb6e45f8). When the workspace's list of apps was
+heard and none on it describes a file's type, every reader here now answers the file with its title, summary, type,
+parent and conversation, `unclaimed: true`, no `openUrl` and no action but `comment`. It used to answer `null`, and
+the file fell out of every list when its app was removed. The type is the protocol's word for a project, an issue and a
+document, and the last part of the name for a named type (`acme.purchase-order` is a "purchase order"). No other app's
+creation is offered on such a file. A file that describes another type (`of`) is on no list and reads when linked.
+
+- **Changed**: `resolveForeignObject(s)`, `resolveForeignEvent`, `resolveForeignRoots`, `resolveFolderContents`,
+  `projectListedFiles`, `resolveParents`, `conversationsOf` and `threadsOf` answer for such a file. A caller that took
+  `null` to mean "no app opens it" checks `unclaimed`. `resolveActingManifest` answers with the plain reading, whose
+  one action is the comment.
+- **Unchanged**: `resolveManifest` is `null` when no added app describes the type. A list of apps not heard, and a
+  refused read, are still not an answer and not remembered.
+- **New**: `resolveReading` (how a file is drawn: its app's manifest, or plainly), `PLAIN_FILE_MANIFEST_ADDRESS`,
+  `LinkReader.knownIn(tags)` and `linkNamedByTags` (a link no added app's shapes read, by its host or its type word, names
+  the file its message recorded).
+
+Manifests: a published one means what it meant. A type with none, or only a removed app's, is no longer a file a reader
+drops.
+
+## 0.149.0 — 2026-12-23
+
+**`readYourTopics` also says which topics are a team's** (PEE-127): `spaces`, the address of every topic a team marks as
+one of its own, whether or not the viewer is in it. It always read every team's list and kept only the viewer's topics
+from it, so Ship and Leaf could not tell a link to a team's topic from one to an initiative. No request is added.
+
+Manifests: nothing changes.
+
+## 0.148.1 — 2026-12-23
+
+**`readYourTopics` leaves out a deleted topic**, as `readTopics` always did (PEE-125). A topic the list read does not
+answer is deleted (§6.5), but the lean read read it again by its changes and handed it back marked `deleted`, which
+neither Ship nor Leaf looks at: their sidebars listed initiatives that were gone, up to three of the five in one account.
+It is now left out, one request fewer when you have a deleted one. A restored topic comes back.
+
+Manifests: nothing changes.
+
+## 0.148.0 — 2026-12-23
+
+**A manifest counts only while its signer is an app the workspace added** (SPEC §2.1). The relay refuses a stranger's
+manifest but keeps a removed app's, and every read here believed whatever was stored: the newest claim on a topic won, so
+a removed app could take over the name and link of another app's files. Each read of a `kind:31990` now asks for the
+workspace's list (`kind:13534`) in the same request, one more filter and no more requests, and leaves out a manifest
+whose signer is not on it as `app`: the sweep, the question by kind, a recommended app's address, `seedManifests` and
+`linkReader`'s own read. An answer that held no list counts no manifest and is not remembered, so the next read asks
+again. A page a removed app's manifests may have filled is asked once more, by the added apps' keys, so however many it
+left behind hide nobody's. A `kind:31989` that names an address of any other kind is no longer followed.
+
+New: `fromAddedApps(events)` and `ADDED_APPS_FILTER`, for a consumer that reads manifests itself. A consumer that hands
+`linkReader` its own `manifests` must keep to the rule itself.
+
+Manifests: one from a key the workspace's list does not hold as `app` is no longer read at all. What a counted manifest
+declares means what it meant. **A test's fake relay must answer the list**, or every manifest in it stops counting.
+
+## 0.147.0 — 2026-12-22
+
+**An action is offered and built only in one of the forms the README lists**: a change to a file's field, a comment, a
+new file, or a file's delete, beside a team's built-in ones. `resolveForeignObject` and its siblings leave out any other,
+`buildActionEvent(s)` answers it with a sentence, and `actionProblems` names it to whoever publishes the manifest. One
+action that cannot be read no longer costs its manifest the others.
+
+Manifests: a declaration is now read by the README's table, "The forms an action takes". Every action Ship and Leaf
+publish today, and every built-in, reads and writes as before; an action in no form of the table is left out.
+
+## 0.146.4 — 2026-12-21
+
+**A topic list's activity is asked in a few wide filters, not one per topic and two per listed file.**
+`readTopicActivity` asked each target's newest event with its own filter: 1,114 filters for the agent's 142 topics and
+96 listed files, one relay statement each, 7 s for the first request. A tick's one-value filters now go through
+`newestPerValue` (0.146.3), grouped by their limit: 19 filters, the slowest request 1.2 s, the whole read 8.6 s → 3.1 s,
+measured on production as the agent, with the same activity for every topic. Each target still gets its own newest
+page, so a busy topic hides no quiet one; a page further back and the files under a listed one are sent as before,
+beside them. A tick may now be two or three requests where it was one.
+
+Manifests: no change to what a manifest may declare or how a declaration is read.
+
+## 0.146.3 — 2026-12-21
+
+**Many files' conversations are asked in a few wide filters, not one or two per file.** `conversationsOf` sent each file
+its own `#a` filter and, with `replies`, its own `#A` filter; `listedConversationsOf` two or three per file. The relay
+runs one database statement per filter, four at a time, so 64 files asked as 128 filters took 1.1 s at Miky's size, the
+same files as 2 filters 0.2 s, and six such reads at once 4.4–5.7 s (21 Dec). Each now asks up to 100 files in one
+filter per tag and kind set. What each file gets is unchanged: `conversationsOf` keeps every file's own newest
+`CONVERSATION_LIMIT`, paging a filled filter from its oldest second down and dropping a file from the next page once it
+has them, so a busy file starves none of the others; a second holding a whole page is asked file by file, so a burst of
+messages in one second never ends the read for the other files; a file's `repliesSince` is applied to it alone, though
+the files share a filter. `listedConversationsOf` keeps each file's own newest 1,000 by `A`, `O` and its older kinds, as
+its filter per file did, and `commentsCut` still says when a file filled its share.
+Manifests: nothing changes in what a manifest may declare or how it is read.
+
+## 0.146.2 — 2026-12-18
+
+**Converted files, and files of one named type, are read together** (PEE-109). `resolveForeignObjects` read every file
+that changed type (an issue made from a To-do, §6.15), and every `30852` that is not a signal, again on its own, two to
+three requests each: a Desk naming 37 such issues sent about 100 requests, against a relay allowance of 40 per window,
+and every other read waited behind them. Each now costs one more batch for the whole set. What each file resolves to is
+the same.
+
+**Manifest:** nothing a manifest declares changes, nor how a declaration is read.
+
+## 0.146.1 — 2026-12-18
+
+**Reading many files costs files plus events, not files times events** (EVE-10). The reads that build many files from
+one pooled answer walked all of it again for each file: cards and their children (`resolveForeignObjects`), lists
+(`resolveForeignRoots`), parents (`resolveParents`), a team's files (`resolveFolderContents`), the conversations of
+listed files (`listedConversationsOf`) and the per-file split of a list read (`createLoadQuery`). On a reopen of Peek's
+Desk the cards alone held the page for seconds, and every answer waiting behind it. Each file now looks up its events
+in one index per answer (`src/answerIndex.ts`). What the reads answer is the same. `test/growth.test.mjs` counts the
+work at two sizes, so a walk per file fails there.
+
+**Manifest:** nothing a manifest declares changes, nor how a declaration is read.
+
+## 0.146.0 — 2026-12-16
+
+**A card read draws an Artifact as an Artifact** (CLAUD-7). `resolveForeignRoots`, the read behind cards, `[` and
+search rows, chose every `30852`'s reading by its kind alone, so an Artifact read as a signal: noun "signal", opened by
+the signal's app (Peek), and a type nobody claims was drawn as a signal too. It now reads each `30852`'s type from the
+first record the list read already returns, as `projectListedFiles` does: an Artifact gets its built-in reading,
+noun "artifact", `namedType`, and opens in the document app; a type nobody claims is not drawn. No read is added for
+an Artifact or a signal; a file of an outside type costs one cached claim read per type and author, and a claim that
+cannot be read leaves only that type's files undrawn.
+
+**Manifest:** nothing a manifest declares changes; how a `30852` is read on a card now follows SPEC §6.1, as the full
+read already did.
+
 ## 0.145.0 — 2026-12-16
 
 **An Artifact is read built in, like a signal, and opens in the document app** (SPEC §6.1; Miky, 16 Dec, on the

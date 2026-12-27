@@ -597,15 +597,21 @@ export interface RelayOptions {
    * {@link RATE_LIMITED_WRITE_WAIT_MS}, and says something while it waits
    * ({@link RelayOptions.onWriteWaiting}).
    *
-   * A refusal for the rate limit is given before the relay takes the event, so
-   * sending the same signed event again is the same write, not a second one; a
-   * copy that did land comes back `duplicate:`, which is saved.
+   * The same app waits for a relay that is away, too: a publish that gets no
+   * answer, or a busy one after the quiet retries, is sent again for up to
+   * {@link RELAY_AWAY_WRITE_WAIT_MS} (LFB-17). A person whose device is offline
+   * hears so after that half minute, not at once. Only the publish waits: an
+   * action that reads first can still fail at its read.
+   *
+   * Sending the same signed event again is the same write, not a second one: a
+   * refusal for the rate limit is given before the relay takes the event, and a
+   * copy that did land, its answer lost, comes back `duplicate:`, which is saved.
    */
   writeWaitMs?: number
   /**
-   * Told when a publish starts waiting out the rate limit
-   * ({@link RelayOptions.writeWaitMs}), with the event and a promise that
-   * settles when the wait is over, sent or given up. An app uses it to keep a
+   * Told when a publish starts waiting out the rate limit, or for a relay that
+   * is away ({@link RelayOptions.writeWaitMs}), with the event and a promise
+   * that settles when the wait is over, sent or given up. An app uses it to keep a
    * person from leaving while their change is still on its way. A throw here
    * never reaches the publish.
    */
@@ -627,6 +633,43 @@ export function rateLimitHintMs(reason: string): number | undefined {
 
 /** How long a publish refused for the rate limit with no wait named waits before it is sent again. */
 const RATE_LIMITED_WRITE_STEP_MS = 5_000
+
+/**
+ * The longest a publish an app makes for a person waits for a relay that is
+ * away: no answer at all, or busy after the quiet retries (LFB-17). A relay
+ * deploy restarts it, 18–19 seconds from stopping to healthy (15 deploys on the
+ * box, 9–17 Dec 2026); half a minute rides one out, and a device that is
+ * offline hears so within it.
+ */
+export const RELAY_AWAY_WRITE_WAIT_MS = 30_000
+
+/** The first wait before a publish to a relay that is away is sent again; each after waits twice as long, up to {@link RELAY_AWAY_STEP_MAX_MS}. */
+const RELAY_AWAY_STEP_MS = 2_000
+const RELAY_AWAY_STEP_MAX_MS = 8_000
+
+/**
+ * A request that got no answer at all: the network dropped, or the relay was
+ * restarting and the proxy's error page, which carries no CORS headers, reached
+ * the page as the browser's own "Failed to fetch" (Chrome), "NetworkError …"
+ * (Firefox) or "Load failed" (Safari), not as its `502`. Decided as platform's
+ * `failureReasonOf` decides `not-reached`.
+ */
+export function gotNoAnswer(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TypeError' && /fetch|network|load failed/i.test(error.message)
+}
+
+/**
+ * A command the relay applies to a team as it arrives, whatever time it carries: members and the team itself (NIP-29's
+ * 9000–9022) and what the team lists (`kind:1852`). Two of them swapped leave the team in the wrong state.
+ */
+function isTeamCommand(kind: number): boolean {
+  return kind === 1852 || (kind >= 9000 && kind <= 9022)
+}
+
+/** A publish the relay, or its proxy, answered as busy through the quiet retries ({@link isRelayBusyResponse}). */
+function isBusyResult(result: PublishResult): boolean {
+  return !result.ok && result.reason === RELAY_BUSY_MESSAGE
+}
 
 /**
  * How long a plain read waits for others asked beside it, in milliseconds:
@@ -996,6 +1039,50 @@ export class Relay {
     return done
   }
 
+  /**
+   * A publish to a relay that is away — no answer at all ({@link gotNoAnswer}), or busy through the quiet retries —
+   * sent again after 2, 4, then 8 s, jittered, until the relay answers otherwise or {@link RELAY_AWAY_WRITE_WAIT_MS}
+   * (at most the app's {@link RelayOptions.writeWaitMs}) has passed since `madeAt` (LFB-17). On 10 Dec 2026 a
+   * document made in Leaf seven seconds into a relay restart failed at once, and the relay was healthy twelve seconds
+   * later. The same signed event goes again: a copy that did land comes back `duplicate:`, which is saved. Still away
+   * at the end, the caller gets what the last ask got: the network's error thrown, or the busy answer. Like the
+   * rate-limit wait, it holds the lane and tells {@link RelayOptions.onWriteWaiting}, so a person's change is not lost
+   * by leaving.
+   *
+   * Counted from when the write was made, not from its turn in the lane: several writes made on a device that is
+   * offline are each given up on about half a minute after they were made, not one half minute after another.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-busy-relay-says-it-is-busy.md
+   */
+  private waitedOutAway(event: SignedEvent, madeAt: number, first: { result: PublishResult } | { error: unknown }): Promise<PublishResult> {
+    const done = (async () => {
+      let last = first
+      const giveUpAt = madeAt + Math.min(this.writeWaitMs, RELAY_AWAY_WRITE_WAIT_MS)
+      for (let step = 0; ; step++) {
+        const room = giveUpAt - Date.now()
+        if (room <= 0) break
+        const wait = Math.min(Math.min(RELAY_AWAY_STEP_MS * 2 ** step, RELAY_AWAY_STEP_MAX_MS) + Math.random() * 1_000, room)
+        await new Promise<void>((resolve) => setTimeout(resolve, wait))
+        try {
+          last = { result: await this.publishOnce(event) }
+        } catch (error) {
+          if (!gotNoAnswer(error)) throw error
+          last = { error }
+          continue
+        }
+        if (!isBusyResult(last.result)) return last.result
+      }
+      if ('error' in last) throw last.error
+      return last.result
+    })()
+    this.holdLane(done)
+    try {
+      this.onWriteWaiting?.(event, done)
+    } catch {
+      // Being told of a wait never changes the publish.
+    }
+    return done
+  }
+
   private readonly busyRetryDelaysMs: readonly number[]
   private readonly onRefused: ((code: string) => void) | undefined
   private readonly mergeReadsMs: number
@@ -1043,8 +1130,11 @@ export class Relay {
 
   publish(event: SignedEvent): Promise<PublishResult> {
     const lane = this.lane
-    if (!lane) return this.publishNow(event)
-    const run = lane.then(() => this.publishNow(event))
+    // A team command holds the lane from its first ask, not from its first failure (LFB-17): one whose request hangs and
+    // is sent again later must not land after a command made meanwhile.
+    if (!lane && !(this.writeWaitMs > 0 && isTeamCommand(event.kind))) return this.publishNow(event)
+    const madeAt = Date.now()
+    const run = lane ? lane.then(() => this.publishNow(event, madeAt)) : this.publishNow(event, madeAt)
     this.holdLane(run)
     return run
   }
@@ -1058,8 +1148,15 @@ export class Relay {
     })
   }
 
-  private async publishNow(event: SignedEvent): Promise<PublishResult> {
-    const first = await this.publishOnce(event)
+  private async publishNow(event: SignedEvent, madeAt = Date.now()): Promise<PublishResult> {
+    let first: PublishResult
+    try {
+      first = await this.publishOnce(event)
+    } catch (error) {
+      if (this.writeWaitMs <= 0 || !gotNoAnswer(error)) throw error
+      first = await this.waitedOutAway(event, madeAt, { error })
+    }
+    if (this.writeWaitMs > 0 && isBusyResult(first)) first = await this.waitedOutAway(event, madeAt, { result: first })
     const result = isRateLimitedRefusal(first) && this.writeWaitMs > 0 ? await this.waitedOut(event, first) : first
     if (!result.ok && this.onRefused) {
       try {

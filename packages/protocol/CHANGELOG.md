@@ -4,7 +4,7 @@ Every entry answers the wire question explicitly, including when the answer is
 nothing (ADR 0002 §4b). A change to the bytes an app publishes is a MAJOR — in
 `0.x`, a MINOR — even when no TypeScript signature moved.
 
-## 0.83.0 — 2026-12-16
+## 0.85.0 — 2026-12-27
 
 **Wire bytes: an Artifact's saved body can hold less.** `sanitizeHtml` drops a
 CSS value or `@`-rule condition (a `<style media>` included) holding `<`
@@ -12,6 +12,45 @@ anywhere, inside a comment or a string too, where it used to look only past
 the comments. The kept stylesheet is written as it came, comments and all, so
 a reader that put it in a page without `serializeHtml`'s escape could have had
 it end its `<style>` early. Nothing else changes for a reader.
+
+## 0.84.0 — 2026-12-18
+
+**A write made while the relay restarts waits for it and goes through** (LFB-17; record a-busy-relay-says-it-is-busy:
+"the same for a `502` from the proxy while the relay restarts"). A relay deploy takes 18–19 s from stopping to healthy,
+and in a browser the proxy's `502` arrives as no answer at all ("Failed to fetch"): its error page carries no CORS
+headers. On 10 Dec a document made on Leaf's Home in that window failed at once. Now, in an app that
+asked to wait (`writeWaitMs`), a publish that gets no answer, or a busy one after the quiet retries, is sent again after
+2, 4, then 8 s, jittered, for up to `RELAY_AWAY_WRITE_WAIT_MS` (30 s) from when it was made, holding the write
+lane and telling `onWriteWaiting` as the rate-limit wait does. In such an app a team command (`kind:9000`–`9022`,
+`kind:1852`), which the relay applies as it arrives, holds the lane from its first send, so one sent again never lands
+after a later one. Still away at the end, the caller gets what it got
+before: the network's own error thrown, or the busy answer, so a person whose device is offline hears so after half a
+minute rather than at once. Only the publish waits: an action that reads first can still fail at its read. Any other
+failure, and an app that did not ask to wait, is unchanged. New:
+`gotNoAnswer(error)` (the browsers' "Failed to fetch" / "NetworkError …" / "Load failed", as platform's
+`failureReasonOf` reads `not-reached`).
+
+**Wire:** nothing changes. The same signed event is sent again; a copy that did land comes back `duplicate:`, which is
+saved.
+
+## 0.83.0 — 2026-12-17
+
+**A read on the live connection tells the page's open tally what kind of request it is** (EVE-9; record
+a-page-open-timing-also-carries-its-slowest-relay-request): a subscription says `live`, a catch-up `catch-up`, each
+whether the socket was not live yet when it was asked, and the event kinds its filters name. Nothing else of a filter
+is told. `waitingOn(kind, ask?)` and `filterKinds(filters)` in `open-wait.ts`; inert when no app keeps a tally.
+
+**Wire:** nothing changes.
+
+## 0.82.1 — 2026-12-16
+
+**A signal Claude marks on a whole block that opens with a lead-in is titled by that lead-in alone** (CLAUD-7; Miky,
+16 Dec: "Lead-in alone"). `<strong>Drop the role picker</strong>Everyone gets…` gave the title "Drop the role
+pickerEveryone gets…", seen in Ship's signal lists; it is now "Drop the role picker". A lead-in is a heading, or a bold
+run of two words or more that is not a label ending in a colon ("Note:"). Any other block keeps its own words as its
+title. The block's text, its quote and its id are unchanged.
+
+**Wire:** no shape changes. Only the words of a new signal's `title` differ; signals already saved keep theirs.
 
 ## 0.82.0 — 2026-12-15
 

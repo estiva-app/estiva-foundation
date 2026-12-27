@@ -16,6 +16,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { encodeNaddr } from '@estiva-app/protocol'
 import { conversationsOf, conversationCountsOf, resolveForeignObject } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const ISSUE = 30851
@@ -32,7 +33,8 @@ const event = (partial) => ({
   ...partial,
 })
 
-function relay(events) {
+function relay(given) {
+  const events = withAppList(given)
   return async (filters) =>
     events.filter((e) =>
       filters.some((f) => {

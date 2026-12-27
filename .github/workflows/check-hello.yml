@@ -5,17 +5,10 @@ name: check hello
 # `protocol` must not run `ui`'s jsdom tests, or a flaky UI test becomes a
 # blocked wire-format release — which is the objection b990b57 raises against a
 # shared repo, and the one this layout has to answer.
-#
-# Known cost of `paths`: a PR touching no package never runs this job, so it
-# cannot be a *required* check that must report success. Require the jobs that
-# run on every PR instead, if a branch rule is ever added.
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths: ['packages/hello/**', '.github/workflows/check-hello.yml', 'tsconfig.base.json']
-  pull_request:
-    paths: ['packages/hello/**', '.github/workflows/check-hello.yml', 'tsconfig.base.json']
+  workflow_call:
 
 concurrency:
   group: check-hello-${{ github.ref }}

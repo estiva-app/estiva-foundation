@@ -6,6 +6,37 @@ none. A change to how an event is read is a MINOR in `0.x` even when no
 signature moved, because two apps on different versions would then disagree
 about a conversation.
 
+## 0.68.0 — 2026-12-23
+
+**SPEC: §6.4, *Replies* (SAPOCW-5).** An `e` that is not 64 hex names no
+parent, so `parentOf` skips it, as the relay does: a message whose parent is
+not an event id draws as its own message. Before, a parent named `constructor`
+or `toString`, which the relay stores on a `kind:9`, made `groupThreads` and
+`foldThreads` throw, and no conversation read with it was drawn. `parentOf`
+also answers the id in lowercase: a reply naming its parent in capitals, which
+the relay accepts, made a second thread with the same id, and an app keying
+threads by id lost the replies of the first.
+
+## 0.67.0 — 2026-12-23
+
+**SPEC: none of §6 or §9 (PEE-126).** The files half of `[` is written once.
+`referenceFiles({ search, topics, spaces, ownKinds })` holds the rows and says
+what is offered: the order of the sources, every topic by its title (read
+again when the list opens and they are five minutes old, none once the relay
+says the reader is no longer a member), and the open file only once its name
+is typed. `knownSpaces()` holds which topics a team marks as its own, for `[`,
+links and ⌘K alike; a row of such a topic carries `space`, and the app draws
+its #. Moved from Peek, Ship and Leaf, which each had a copy. How an event is
+read or written is unchanged.
+
+## 0.66.0 — 2026-12-23
+
+**SPEC: none of §6 or §9 (LEAFO-12).** `forgetAllDrafts(storage)` forgets every
+draft this browser keeps. A sign-out calls it, in the app it was pressed in and
+on every other app's signed-out page. `draftsBelongTo(storage, pubkey)`, called
+once somebody is signed in, forgets the drafts of anybody else. How an event is read or written is
+unchanged.
+
 ## 0.65.0 — 2026-12-16
 
 **SPEC: §6.1 *An app claims a named type by its name* (estiva-docs#630).** A

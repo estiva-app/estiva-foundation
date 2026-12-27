@@ -15,6 +15,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { createLoadQuery, resolveForeignObject, resolveForeignRoots, resolveParents, readTopics, withTimes } from '../dist/index.js'
 import { listAnswer, timesOver } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const OWNER = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -72,7 +73,8 @@ const matches = (f, e) => {
  * A relay with §6.13's list, open and times reads: a request is all `fields` or none, and a deleted file is left out
  * of the list read; the query carries the times read (`withTimes`).
  */
-function relay(events) {
+function relay(given) {
+  const events = withAppList(given)
   const asked = []
   const read = async (filters) => {
     asked.push(filters)

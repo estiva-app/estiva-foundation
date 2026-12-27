@@ -22,6 +22,19 @@ import {
   imetaTag,
   parseBlockDocument,
 } from '@estiva-app/protocol'
+import {
+  actionAppliesTo,
+  actionFormOf,
+  actionKeyOf,
+  actionShapeOf,
+  appliesToANamedType,
+  isAppField,
+  readableActions,
+  targetsNamedBy,
+  unknownValueOf,
+  type ActionTarget,
+  type UnknownValue,
+} from './actionForms.js'
 import { formsIn } from './forms.js'
 import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile, type FolderRef } from './folders.js'
 /*
@@ -31,6 +44,8 @@ import { identifierOf, listedEntriesOf, listsFile, planPlaceFile, planUnlistFile
   the copy that lived here — a `kind:9` is never a comment (CON-20 migrated
   them), a reply is never a root, and `ts` is trusted only inside its own second.
 */
+import { carrying, eachOnce, newestOf, versionsOf } from './answerIndex.js'
+import { newestPerValue, type ValueAsk } from './newestPerValue.js'
 import { anchorsOf, byOrder, isCommentOn, isReply, MAX_MENTIONED_PEOPLE, mentionTagsFor, orderingMs } from '@estiva-app/conversation'
 
 /**
@@ -397,8 +412,8 @@ export function rootOf(event: SignedEvent): string {
  * state itself is not this package's business, so nothing here knows a marker;
  * the consumer brings its own rule.
  *
- * Everything the count's doc says holds here: one filter per file, chunked at
- * `MAX_FILTERS_PER_QUERY`, attributed by every `a` tag, deduplicated across
+ * Everything the count's doc says holds here: each file's own newest
+ * `CONVERSATION_LIMIT`, asked in a few wide filters (`newestPerValue`), attributed by every `a` tag, deduplicated across
  * filters, and a file with no address is absent rather than empty. Messages are
  * returned oldest first.
  *
@@ -454,7 +469,7 @@ export async function conversationsOf(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -483,11 +498,19 @@ export async function conversationsOf(
   const conversations: Record<string, ConversationMessage[]> = {}
   for (const a of asked) conversations[a.ref] = []
 
-  const filters: Record<string, unknown>[] = asked.flatMap((a) => {
-    if (!options.replies) return [a.filter]
+  /*
+    Each file's own filters, asked as a few wide ones (`newestPerValue`): one
+    filter per file made the relay run a statement per file, four at a time,
+    and six lists of 64 files took 4.4–5.7 s (21 Dec). Each file still gets
+    the newest CONVERSATION_LIMIT its own filter would have returned, so a
+    busy file starves none of the others.
+  */
+  const valueAsks: ValueAsk[] = asked.flatMap((a) => {
+    const own: ValueAsk = { tag: '#a', value: a.address, kinds: a.filter.kinds }
+    if (!options.replies) return [own]
     const since = options.repliesSince?.(a.address)
-    if (since === null) return [a.filter]
-    return [a.filter, { kinds: [KIND_COMMENT], '#A': [a.address], limit: CONVERSATION_LIMIT, ...(since === undefined ? {} : { since }) }]
+    if (since === null) return [own]
+    return [own, { tag: '#A', value: a.address, kinds: [KIND_COMMENT], ...(since === undefined ? {} : { since }) }]
   })
   /** The file in this list an event is a comment on (§6.4), by every `a` it carries. */
   const commentedFile = (event: SignedEvent): string | undefined =>
@@ -498,8 +521,8 @@ export async function conversationsOf(
   /** Replies, kept until every root is in: which file a reply is in is its root's. */
   const replies: SignedEvent[] = []
   const seen = new Set<string>()
-  for (let start = 0; start < filters.length; start += MAX_FILTERS_PER_QUERY) {
-    const events = await query(filters.slice(start, start + MAX_FILTERS_PER_QUERY))
+  {
+    const events = await newestPerValue(query, valueAsks, CONVERSATION_LIMIT)
     for (const event of events) {
       // A relay may answer one event under two filters; counting it twice would
       // inflate the badge above what the panel then shows.
@@ -621,7 +644,7 @@ export async function threadsOf(
   } catch {
     return empty
   }
-  const resolved = await resolveManifest(pointer, query, cache)
+  const resolved = await resolveReading(pointer, query, cache)
   if (!resolved) return empty
   const kinds = commentKindsOf(resolved.manifest)
 
@@ -809,7 +832,10 @@ export interface ManifestAction {
   description?: string
   /** See {@link ActionEffect}. */
   effect?: ActionEffect
-  /** Kind(s) this applies to, as strings. */
+  /**
+   * What this applies to (SPEC §7.3): the name the listing opens the file by, a kind's number (`"30851"`) or a named
+   * type's own name (`"acme.customer"`), or `"39000"`, a team. Exact. See {@link actionAppliesTo}, the one test of it.
+   */
   appliesTo: string | string[]
   emits: {
     kind: number
@@ -1030,6 +1056,19 @@ export interface ResolvedAction {
   declaredBy?: { address: string; appName?: string }
 }
 
+/**
+ * A field the file's app says can be changed, and this library cannot change (SPEC §7.3): a kind of value it does not
+ * know, or choices the listing does not carry. Beside the actions and never one of them, so an app that draws a text
+ * box for whatever it does not recognise has nothing to draw one for. `current` is what the field holds, as written.
+ * `label` is the action's caption ("Change stage"), not the field's name: a slot that draws the field has its own.
+ */
+export interface ShownOnlyField {
+  field: string
+  label: string
+  current?: string
+  reason: UnknownValue
+}
+
 /** How the owning app asks one of its kinds to be drawn (RFC 0.4 §13.3). */
 interface Projection {
   widget: string | string[]
@@ -1116,18 +1155,26 @@ interface Manifest {
 export const ASPECTS = ['conversation', 'document', 'highlight'] as const
 export type Aspect = (typeof ASPECTS)[number]
 
-/** Actions declared for this kind, resolved against the vocabularies. */
+/** Actions declared for this file or team, resolved against the vocabularies. */
 function resolveActions(
   manifest: Manifest,
-  kind: number,
+  target: ActionTarget,
   folded: Record<string, { value: string }>,
+  /** Filled with the fields the app says can be changed and this library cannot ({@link ShownOnlyField}). */
+  shownOnly?: ShownOnlyField[],
 ): ResolvedAction[] {
-  const applies = (action: ManifestAction) =>
-    (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind))
-
+  const { kind } = target
   const out: ResolvedAction[] = []
   for (const action of manifest.actions ?? []) {
-    if (!applies(action)) continue
+    if (!actionAppliesTo(action, target)) continue
+    // Of two with one id only the first is built (§7.3), so pressing the second would write the first's change.
+    if (manifest.actions!.find((one) => one.id === action.id) !== action) continue
+    // Offered only in a form this library reads, which is what `buildActionEvent` builds.
+    if (!actionFormOf(action, kind, manifest)) {
+      const reason = shownOnly && actionShapeOf(action, kind, manifest) === 'change' ? unknownValueOf(action.input, manifest.vocabularies) : undefined
+      if (reason) shownOnly!.push({ field: action.emits.field!, label: action.label, current: folded[action.emits.field!]?.value, reason })
+      continue
+    }
     // A highlight's answers are offered only for the words they mean something on (TYPES.md "offered for").
     const word = folded.word?.value?.trim().toLowerCase() ?? ''
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word)) continue
@@ -1173,7 +1220,8 @@ function resolveActions(
         ...(action.description ? { description: action.description } : {}),
         ...(action.effect ? { effect: action.effect } : {}),
         control: 'form',
-        fields: Object.entries(properties).map(([name, spec]) => ({
+        // One this library does not know the value of is not needed, or the creation would not be here: it is left out.
+        fields: Object.entries(properties).filter(([, spec]) => !unknownValueOf(spec, manifest.vocabularies)).map(([name, spec]) => ({
           name,
           type: spec.type ?? 'string',
           required: required.has(name),
@@ -1339,7 +1387,7 @@ const hasTagValue = (e: SignedEvent, name: string, value: string) =>
 export function parseManifest(event: Pick<SignedEvent, 'content'>): Manifest | null {
   try {
     const manifest = JSON.parse(event.content) as Manifest
-    if (manifest?.actions) manifest.actions = manifest.actions.map(withKnownEffect)
+    if (manifest?.actions) manifest.actions = readableActions(manifest.actions).map(withKnownEffect)
     return manifest
   } catch {
     return null
@@ -1361,8 +1409,6 @@ function withKnownEffect(action: ManifestAction): ManifestAction {
   const { effect: _dropped, ...rest } = action
   return rest
 }
-
-const asArray = (value: string | string[]) => (Array.isArray(value) ? value : [value])
 
 /**
  * Which manifest wins when several claim the same kind.
@@ -1420,6 +1466,8 @@ export interface ResolvedManifest {
    * no app has declared that aspect.
    */
   webTemplate?: string
+  /** Set by {@link resolveReading} when no added app describes the type: the file is read plainly (SPEC §7.11). */
+  unclaimed?: true
 }
 
 /**
@@ -1888,8 +1936,18 @@ export const HIGHLIGHT_MANIFEST_ADDRESS = 'spec:6.1/osnova.highlight'
 
 /** The fields a highlight's first record may carry (TYPES.md `osnova.highlight`). */
 const HIGHLIGHT_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'word', 'sources']
-/** Any other named type's first values (SPEC §6.1): its title and summary. */
-const NAMED_TYPE_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'summary']
+/** Any other shared type's first values (TYPES.md, such as `osnova.artifact`): its title and summary. */
+const SHARED_TYPE_FIRST_VALUES: readonly (string | undefined)[] = ['title', 'summary']
+
+/**
+ * Whether a `30852`'s first record may give `field` its first value. An app's own type starts with whatever its app
+ * gave it (SPEC §6.1, §6.2), except its text, which is always a change, and the fields the protocol keeps for itself.
+ */
+function isFirstValueOf(root: SignedEvent, field: string | undefined): field is string {
+  if (isHighlight(root)) return HIGHLIGHT_FIRST_VALUES.includes(field)
+  if (tagValue(root, 'k')?.startsWith('osnova.')) return SHARED_TYPE_FIRST_VALUES.includes(field)
+  return isAppField(field) && field !== 'description' && field !== ARCHIVED_FIELD && field !== DELETED_FIELD
+}
 
 /** A highlight marked from a file: its `sources` (a first value, grown by changes) holds a passage (SPEC §6.1). */
 const markedFromAFile = (folded: Record<string, { value: string }>) => !!folded.sources?.value && folded.sources.value !== '[]'
@@ -1914,7 +1972,7 @@ const HIGHLIGHT_STATUS_ACTION: ManifestAction = {
     'Accept a signal, turn it down, or set it back to waiting. Anyone who may write in its team may answer, ' +
     'the person named as its decider included.',
   effect: 'writes',
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: 'status' },
   input: { type: 'string', enum: 'highlightAnswers' },
 }
@@ -1926,7 +1984,7 @@ const HIGHLIGHT_DECIDER_ACTION: ManifestAction = {
     'Say who decided a Decision, by public key. That person becomes a member of it ' +
     'and hears its conversation, as an assignee does on an issue.',
   effect: 'writes',
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: 'decider' },
   input: { type: 'pubkey' },
 }
@@ -1971,7 +2029,7 @@ const HIGHLIGHT_MANIFEST: Manifest = {
         'Say something about this signal. The comment lands in the team the signal is filed in, ' +
         'and is what every reader of it sees under it.',
       effect: 'writes',
-      appliesTo: [String(KIND_NAMED_FILE)],
+      appliesTo: [HIGHLIGHT_TYPE],
       emits: { kind: KIND_COMMENT, scope: 'address' },
       input: { type: 'string' },
     },
@@ -2060,11 +2118,82 @@ function artifactOpenedBy(opener: ResolvedManifest | null): ResolvedManifest {
   }
 }
 
+/** Where a file no added app describes says its reading came from: the protocol, not an app (SPEC §7.11). */
+export const PLAIN_FILE_MANIFEST_ADDRESS = 'spec:6.1/plain'
+
+const PLAIN_KINDS: readonly number[] = FILE_KINDS.filter((kind) => kind !== KIND_BARE_FILE)
+
+/**
+ * A file whose type no added app describes (SPEC §7.11): its app was removed, or none was ever added. It keeps its row,
+ * its title, its type and its conversation, and nothing here says where to open it or changes a field of it.
+ *
+ * The three base types' titles, words and parents are the protocol's (TYPES.md), so a removed app's issue still sits
+ * under its project and is hidden with it. A named type's word is the last part of its name ({@link plainReading}).
+ */
+const PLAIN_FILE_MANIFEST: Manifest = {
+  name: '',
+  about: 'A file no app here opens.',
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    '30850': {
+      widget: 'card',
+      noun: 'project',
+      slots: {
+        title: { tag: ['name', 'title'], fold: 'title' },
+        list: { children: { kind: 30851, via: 'a', limit: 200, movedBy: 'project' } },
+      },
+    },
+    '30851': { widget: 'card', noun: 'issue', slots: { title: { tag: 'title', fold: 'title' } } },
+    '30842': {
+      widget: 'card',
+      noun: 'document',
+      slots: {
+        title: { tag: 'title', fold: 'title' },
+        list: { children: { kind: 30842, via: 'a', limit: 200, movedBy: 'parent', anyParent: true } },
+      },
+    },
+  },
+  // The conversation is every file's (SPEC §6.4), whoever opens the file.
+  actions: BARE_FILE_MANIFEST.actions!.filter((action) => action.id === 'comment').map((action) => ({ ...action, appliesTo: PLAIN_KINDS.map(String) })),
+}
+
+/** The last part of a type's name, as a word: `acme.purchase-order` is a "purchase order". None for a name of another shape. */
+function wordOfType(type: string): string | undefined {
+  return wordOf(/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.([a-z0-9-]+)$/.exec(type)?.[1]!.replace(/-+/g, ' '))
+}
+
+/** The reading of a file no added app describes, by its kind or, for a `30852`, its type. */
+function plainReading(namedType?: string): ResolvedManifest {
+  const base = { address: PLAIN_FILE_MANIFEST_ADDRESS, viaRecommendation: false, unclaimed: true as const }
+  if (!namedType) return { ...base, manifest: PLAIN_FILE_MANIFEST }
+  const noun = wordOfType(namedType)
+  const projection: Projection = { widget: 'card', ...(noun ? { noun } : {}), slots: { title: { fold: 'title' } } }
+  return {
+    ...base,
+    manifest: {
+      ...PLAIN_FILE_MANIFEST,
+      projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE)]: projection },
+      actions: PLAIN_FILE_MANIFEST.actions!.map((action) => ({ ...action, appliesTo: [namedType] })),
+    },
+    namedType,
+  }
+}
+
+/** The answer for a kind no added app claims: read plainly when it is a file's, nothing for any other kind. */
+function plainReadingOf(kind: number): ResolvedManifest | null {
+  return PLAIN_KINDS.includes(kind) ? plainReading() : null
+}
+
+/** A plainly read file that describes another type (its `of`, such as a company's settings) is on no list (SPEC §7.11). */
+function onNoList(root: SignedEvent | undefined, reading: ResolvedManifest | null | undefined): boolean {
+  return !!reading?.unclaimed && root?.kind === KIND_NAMED_FILE && tagValue(root, 'of') !== undefined
+}
+
 /**
  * The app that claims a named type by its name (SPEC §6.1, "An app claims a named type by its name"): a recommendation
  * for the type first, then the newest claim projecting it, as for a kind. Its projection for the type is put under
- * `"30852"` as well, so every reader keyed by kind draws a file of the type with it. `null` when no app claims it:
- * such a file is not listed and has nowhere to open.
+ * `"30852"` as well, so every reader keyed by kind draws a file of the type with it. When no app claims it, the
+ * {@link plainReading}; `null` when the workspace's list of apps was not heard, so nobody knows.
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-names-the-types-it-opens-in-its-own-listing.md
  */
 async function resolveClaimedType(type: string, pointer: AddressPointer, query: QueryFn, cache?: ProjectionCache): Promise<ResolvedManifest | null> {
@@ -2081,7 +2210,7 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
       namedType: type,
     }
   }
-  const [claims, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)])
+  const [{ manifests: claims, listed }, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)])
   const recommendedAddress = recommended[0]?.tags.find((t) => t[0] === 'a')?.[1]
   const recommendedClaim = recommendedAddress && claims.find((e) => `${e.kind}:${e.pubkey}:${tagValue(e, 'd') ?? ''}` === recommendedAddress)
   if (recommendedClaim) {
@@ -2092,7 +2221,8 @@ async function resolveClaimedType(type: string, pointer: AddressPointer, query: 
     const resolved = narrowed(candidate, false)
     if (resolved) return resolved
   }
-  return null
+  if (!listed) throw new Unremembered(null)
+  return plainReading(type)
 }
 
 /** Whether a `30852` is a signal (`osnova.highlight`), the one named type every app reads without a claim. */
@@ -2178,12 +2308,79 @@ const RECOMMENDATION_SWEEP_LIMIT = 100
  */
 interface HandlerSweep {
   readonly sweep: true
+  /** A sweep of manifests holds only those that count ({@link fromAddedApps}). */
   readonly events: readonly SignedEvent[]
   readonly complete: boolean
+  /** For manifests, whether the answer held the workspace's list ({@link CountedManifests.listed}). */
+  readonly listed: boolean
+}
+
+/**
+ * The workspace's list (`kind:13534`), as a filter to send beside one that asks for manifests: {@link fromAddedApps}
+ * reads both out of the one answer.
+ */
+export const ADDED_APPS_FILTER = { kinds: [13534], limit: 1 }
+
+/**
+ * The manifests that count (SPEC §2.1, "Which manifests count"): of the `kind:31990`s in `events`, those signed by a key
+ * the workspace's list, in the same `events`, holds as `app`. A relay checks a signer only when the manifest is
+ * published and keeps a removed app's, so a stored manifest is no proof that its signer is an app.
+ *
+ * `null` when `events` holds no list: none counts, and it is not known that none should, so an answer like that is not
+ * one to remember. The list's signer is not compared here: a relay refuses a `kind:13534` anyone else sends, and this
+ * rests on that refusal.
+ */
+// why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-counts-only-once-the-workspace-adds-it.md
+export function fromAddedApps<E extends { kind: number; pubkey: string; created_at: number; tags: string[][] }>(events: readonly E[]): E[] | null {
+  const apps = addedAppsOf(events)
+  return apps && events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey))
+}
+
+/** The keys the newest workspace list in `events` holds as `app`, or null when there is no list. */
+function addedAppsOf(events: readonly { kind: number; created_at: number; tags: string[][] }[]): Set<string> | null {
+  const list = events.filter((e) => e.kind === ADDED_APPS_FILTER.kinds[0]).sort((a, b) => b.created_at - a.created_at)[0]
+  return list ? new Set(list.tags.filter((t) => t[0] === 'member' && t[2] === 'app').map((t) => t[1])) : null
+}
+
+/** What {@link askManifests} heard. */
+interface CountedManifests {
+  /** The manifests that count, none when the answer held no list. */
+  readonly manifests: SignedEvent[]
+  /** Whether the answer held the workspace's list: without it, "no app" is not an answer to remember. */
+  readonly listed: boolean
+  /** Everything answered, for a caller that asked for more than manifests or counts what came back. */
+  readonly answered: readonly SignedEvent[]
+}
+
+/**
+ * Every question this package asks for a `kind:31990` goes through here, the list asked in the same request.
+ *
+ * A relay fills a page before the manifests that do not count are left out, so a removed app that published many could
+ * keep the added apps' out of it. A page that may have been filled that way is asked once more, by the added apps' keys.
+ *
+ * @internal links.ts'.
+ */
+export async function askManifests(filters: Record<string, unknown>[], query: QueryFn): Promise<CountedManifests> {
+  const heard = (answered: readonly SignedEvent[]): CountedManifests => {
+    const counted = fromAddedApps(answered)
+    return { manifests: counted ?? [], listed: counted !== null, answered }
+  }
+  const first = heard(await query([...filters, ADDED_APPS_FILTER]))
+  const apps = [...(addedAppsOf(first.answered) ?? [])]
+  const held = first.answered.filter((e) => e.kind === KIND_HANDLER_INFORMATION).length
+  const byAnyone = (f: Record<string, unknown>) => (f.kinds as number[]).includes(KIND_HANDLER_INFORMATION) && !f.authors
+  const crowded = held > first.manifests.length && filters.some((f) => byAnyone(f) && held >= (f.limit as number))
+  if (!crowded || apps.length === 0) return first
+  return heard(await query([...filters.map((f) => (byAnyone(f) ? { ...f, authors: apps } : f)), ADDED_APPS_FILTER]))
+}
+
+/** Thrown inside {@link throughCache} by a reader whose answer is good for this once and not to be remembered. */
+class Unremembered<T> {
+  constructor(readonly value: T) {}
 }
 
 /** A sweep that answered nothing: not remembered, so the next resolve asks again. */
-const EMPTY_SWEEP = Symbol('empty sweep')
+const EMPTY_SWEEP: HandlerSweep = { sweep: true, events: [], complete: false, listed: false }
 
 /**
  * ## Every manifest, asked once (THE-4)
@@ -2205,24 +2402,26 @@ const EMPTY_SWEEP = Symbol('empty sweep')
  * Without a cache every reader asks, as before.
  */
 async function handlerSweepOf(kind: number, limit: number, query: QueryFn, cache?: ProjectionCache): Promise<HandlerSweep> {
-  const read = async (): Promise<HandlerSweep> => {
-    const events = await query([{ kinds: [kind], limit }])
-    if (events.length === 0) throw EMPTY_SWEEP
-    return { sweep: true, events, complete: events.length < limit }
-  }
-  try {
-    return await throughCache(cache, `sweep:${kind}`, read)
-  } catch (error) {
-    if (error === EMPTY_SWEEP) return { sweep: true, events: [], complete: false }
-    throw error
-  }
+  return throughCache(cache, `sweep:${kind}`, async (): Promise<HandlerSweep> => {
+    if (kind !== KIND_HANDLER_INFORMATION) {
+      const events = await query([{ kinds: [kind], limit }])
+      if (events.length === 0) throw new Unremembered(EMPTY_SWEEP)
+      return { sweep: true, events, complete: events.length < limit, listed: true }
+    }
+    const { manifests, listed, answered } = await askManifests([{ kinds: [kind], limit }], query)
+    // Complete is about the page the relay answered, so it is counted before the ones that do not count are left out.
+    const held = answered.filter((e) => e.kind === kind).length
+    if (held === 0 || !listed) throw new Unremembered({ ...EMPTY_SWEEP, listed })
+    return { sweep: true, events: manifests, complete: held < limit, listed }
+  })
 }
 
 /**
- * Every app's published manifest (`kind:31990`), read once per `cache` and
- * shared with every resolve that uses the same cache: the sweep a resolve, a
- * Folder read and a link reader all ask. Newest first, as the relay answers.
- * Without a cache, one question each call.
+ * The manifest (`kind:31990`) of every app the workspace added, read once per
+ * `cache` and shared with every resolve that uses the same cache: the sweep a
+ * resolve, a Folder read and a link reader all ask. Newest first, as the relay
+ * answers. Without a cache, one question each call. Empty when the answer held
+ * no list of the workspace's apps ({@link fromAddedApps}).
  */
 export async function readAllManifests(query: QueryFn, cache?: ProjectionCache): Promise<readonly SignedEvent[]> {
   return (await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)).events
@@ -2231,27 +2430,30 @@ export async function readAllManifests(query: QueryFn, cache?: ProjectionCache):
 const newestFirst = (a: SignedEvent, b: SignedEvent) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /**
- * The manifests claiming `kind`, newest first, at most 20 — what the `#k`
- * question answers — from the cached sweep when it holds every manifest.
+ * The manifests claiming `kind` that count, newest first, at most 20 — what
+ * the `#k` question answers — from the cached sweep when it holds every
+ * manifest.
  */
-async function claimsFor(kind: string, query: QueryFn, cache?: ProjectionCache): Promise<SignedEvent[]> {
+async function claimsFor(kind: string, query: QueryFn, cache?: ProjectionCache): Promise<Pick<CountedManifests, 'manifests' | 'listed'>> {
+  const ask = () => askManifests([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }], query)
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     if (all.complete) {
       const claims = all.events.filter((e) => e.tags.some((t) => t[0] === 'k' && t[1] === kind)).sort(newestFirst).slice(0, 20)
-      if (claims.length > 0) return claims
+      if (claims.length > 0) return { manifests: claims, listed: true }
       // No manifest in the sweep claims the kind: an app published since the sweep was read (the cache keeps it an
       // hour in Peek) is found by asking for the kind, as before the sweep, rather than an hour later. Once per kind,
       // not per author whose file is of it.
-      const asked = await throughCache(cache, `claims:${kind}`, async (): Promise<HandlerSweep> => ({
-        sweep: true,
-        events: await query([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }]),
-        complete: true,
-      }))
-      return [...(asked as HandlerSweep).events]
+      const asked = (await throughCache(cache, `claims:${kind}`, async (): Promise<HandlerSweep> => {
+        const { manifests, listed } = await ask()
+        const answer: HandlerSweep = { sweep: true, events: manifests, complete: true, listed }
+        if (!listed) throw new Unremembered(answer)
+        return answer
+      })) as HandlerSweep
+      return { manifests: [...asked.events], listed: asked.listed }
     }
   }
-  return query([{ kinds: [KIND_HANDLER_INFORMATION], '#k': [kind], limit: 20 }])
+  return ask()
 }
 
 /** The author's newest recommendation for `kind`, as its own question answers, from the cached sweep when complete. */
@@ -2298,7 +2500,7 @@ async function resolveAspectApp(
   entity: 'naddr' | 'nevent' = 'naddr',
 ): Promise<ResolvedManifest | null> {
   return throughCache(cache, `aspect:${aspect}:${entity}`, async () => {
-    const handlers = await readAllManifests(query, cache)
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
       const manifest = parseManifest(candidate)
       if (manifest?.aspect !== aspect) continue
@@ -2314,6 +2516,7 @@ async function resolveAspectApp(
         webTemplate: template,
       }
     }
+    if (!listed) throw new Unremembered(null)
     return null
   })
 }
@@ -2324,6 +2527,20 @@ async function resolveAspectApp(
  * look up, read, remember.
  */
 async function throughCache<T extends CachedManifests>(
+  cache: ProjectionCache | undefined,
+  key: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await rememberedOr(cache, key, read)
+  } catch (error) {
+    // The answer, for everyone who shared the read; no cache keeps a failure, so the next asker asks.
+    if (error instanceof Unremembered) return error.value as T
+    throw error
+  }
+}
+
+async function rememberedOr<T extends CachedManifests>(
   cache: ProjectionCache | undefined,
   key: string,
   read: () => Promise<T>,
@@ -2472,11 +2689,8 @@ function manifestKeyOf(pointer: AddressPointer): string {
 }
 
 /**
- * A negative answer is cached too.
- *
- * "No app claims this kind" costs the same two round trips as a hit and is just
- * as stable. Caching only successes would leave the expensive case — a
- * reference nothing can draw — paying full price on every tick for ever.
+ * The app that describes a type, or `null` when no added app does: what a caller that writes a field, creates a file
+ * or links to the app asks. To draw a file, ask {@link resolveReading}, which always has a reading for one.
  */
 export async function resolveManifest(
   pointer: AddressPointer,
@@ -2486,6 +2700,24 @@ export async function resolveManifest(
    * For a `30852`, its named type when known (its `k`): a type an app claims by name resolves to that app (SPEC
    * §6.1). Left out, or a signal's, a `30852` reads as a signal, as before.
    */
+  namedType?: string,
+): Promise<ResolvedManifest | null> {
+  const reading = await resolveReading(pointer, query, cache, namedType)
+  return reading?.unclaimed ? null : reading
+}
+
+/**
+ * How a file is drawn: by the app that describes its type, or, when the workspace's list of apps was heard and none on
+ * it does, plainly (`unclaimed`, SPEC §7.11). `null` when the list was not heard, which says nothing about who opens
+ * the file and is not remembered, and for a kind that is no file. A refused read rejects.
+ *
+ * "No app here opens it" is cached as a hit is: it costs the same two round trips and is just as stable.
+ */
+export async function resolveReading(
+  pointer: AddressPointer,
+  query: QueryFn,
+  cache?: ProjectionCache,
+  /** As {@link resolveManifest}'s. */
   namedType?: string,
 ): Promise<ResolvedManifest | null> {
   // An Artifact is shared like a signal: read built in, opened by the document app, never by a claim (SPEC §6.1).
@@ -2552,14 +2784,15 @@ async function resolveManifestUncached(
   void claim.catch(() => {})
   const recommended = await recommendationFor(pointer, query, cache)
   const manifestAddr = recommended[0]?.tags.find((t) => t[0] === 'a')?.[1]
-  if (manifestAddr) {
-    const [kind, pubkey, ...rest] = manifestAddr.split(':')
-    const claimedCopy = (await claim.catch(() => []))
-      .filter((event) => addressOf(event) === `${Number(kind)}:${pubkey}:${rest.join(':')}`)
+  // A recommendation names a manifest and nothing else: an address of another kind is any member's event to write.
+  if (manifestAddr?.startsWith(`${KIND_HANDLER_INFORMATION}:`)) {
+    const [, pubkey, ...rest] = manifestAddr.split(':')
+    const claimedCopy = (await claim.then((c) => c.manifests, () => []))
+      .filter((event) => addressOf(event) === manifestAddr)
       .sort((a, b) => b.created_at - a.created_at)
     const found = claimedCopy.length
       ? claimedCopy
-      : await query([{ kinds: [Number(kind)], authors: [pubkey], '#d': [rest.join(':')], limit: 1 }])
+      : (await askManifests([{ kinds: [KIND_HANDLER_INFORMATION], authors: [pubkey], '#d': [rest.join(':')], limit: 1 }], query)).manifests
     const manifest = found[0] ? parse(found[0]) : null
     if (manifest) {
       return {
@@ -2571,7 +2804,7 @@ async function resolveManifestUncached(
     }
   }
 
-  const claimed = await claim
+  const { manifests: claimed, listed } = await claim
   // Newest wins among unrecommended candidates. Arbitrary, and honest about it:
   // there is no principled ranking without a recommendation, which is exactly
   // why the recommendation exists.
@@ -2587,7 +2820,8 @@ async function resolveManifestUncached(
       }
     }
   }
-  return null
+  if (!listed) throw new Unremembered(null)
+  return plainReadingOf(pointer.kind)
 }
 
 /**
@@ -2617,9 +2851,11 @@ async function resolveManifestUncached(
  * rows. The owner is filtered out later ({@link borrowedFrom}), because who the
  * owner is depends on the object's author and this list does not.
  */
-async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
-  return throughCache(cache, `creators:${kind}`, async () => {
-    const handlers = await readAllManifests(query, cache)
+async function creatorsOn(target: ActionTarget, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
+  const key = actionKeyOf(target)
+  if (key === undefined) return []
+  return throughCache(cache, `creators:${key}`, async () => {
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)
     const creators: ResolvedManifest[] = []
     const claimed = new Set<number>()
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
@@ -2628,7 +2864,8 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
       const makes = (manifest.actions ?? []).filter(
         (action) =>
           isCreationAction(action) &&
-          asArray(action.appliesTo).includes(String(kind)) &&
+          actionAppliesTo(action, target) &&
+          actionFormOf(action, target.kind, manifest) === 'creation' &&
           !!manifest.projections?.[String(action.emits.kind)] &&
           !claimed.has(action.emits.kind),
       )
@@ -2643,6 +2880,7 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
         webTemplate: webTemplate(candidate, 'naddr'),
       })
     }
+    if (!listed) throw new Unremembered(creators)
     return creators
   })
 }
@@ -2656,9 +2894,13 @@ async function creatorsOn(kind: number, query: QueryFn, cache?: ProjectionCache)
  * the next resolve asks again. {@link resolveActingManifest} does not use
  * this: a write that cannot find its manifest should say so, not act with none.
  */
-function creatorsOrNone(kind: number, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
-  return creatorsOn(kind, query, cache).catch(() => [])
+function creatorsOrNone(target: ActionTarget, query: QueryFn, cache?: ProjectionCache): Promise<readonly ResolvedManifest[]> {
+  return creatorsOn(target, query, cache).catch(() => [])
 }
+
+/** What a file opened by its address is acted on as: a `30852` opened with no type is read as a signal, and as its own type once it is not one. */
+const targetOpened = (kind: number, namedType: string | undefined): ActionTarget =>
+  kind === KIND_NAMED_FILE ? { kind, namedType: namedType ?? HIGHLIGHT_TYPE } : { kind }
 
 /**
  * {@link creatorsOn}, less the owner and less anything the owner makes itself.
@@ -2675,12 +2917,14 @@ function creatorsOrNone(kind: number, query: QueryFn, cache?: ProjectionCache): 
  * The Folder's owner is the specification's too ({@link FOLDER_MANIFEST}), and
  * declares no actions, so these are offered once.
  */
-function borrowedFrom(kind: number, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedManifest[] {
-  const builtIn = kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : []
+function borrowedFrom(target: ActionTarget, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedManifest[] {
+  // A file no app here opens carries no app's actions, another's included (SPEC §7.3).
+  if (owner.unclaimed) return []
+  const builtIn = target.kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : []
   const builtInMakes = new Set(builtIn.flatMap((creator) => (creator.manifest.actions ?? []).map((a) => a.emits.kind)))
   const ownerMakes = new Set(
     (owner.manifest.actions ?? [])
-      .filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind)))
+      .filter((action) => isCreationAction(action) && actionAppliesTo(action, target))
       .map((action) => action.emits.kind),
   )
   return [
@@ -2696,9 +2940,9 @@ function borrowedFrom(kind: number, owner: ResolvedManifest, creators: readonly 
 }
 
 /** Every borrowed creation, resolved as the owner's actions are, with its declaring app named. */
-function borrowedActions(kind: number, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedAction[] {
-  return borrowedFrom(kind, owner, creators).flatMap((creator) =>
-    resolveActions(creator.manifest, kind, {}).map((action) => ({
+function borrowedActions(target: ActionTarget, owner: ResolvedManifest, creators: readonly ResolvedManifest[]): ResolvedAction[] {
+  return borrowedFrom(target, owner, creators).flatMap((creator) =>
+    resolveActions(creator.manifest, target, {}).map((action) => ({
       ...action,
       declaredBy: { address: creator.address, ...(creator.manifest.name ? { appName: creator.manifest.name } : {}) },
     })),
@@ -2709,27 +2953,34 @@ function borrowedActions(kind: number, owner: ResolvedManifest, creators: readon
  * The manifest to build an action with — the object's own, or the one named by
  * the action's {@link ResolvedAction.declaredBy} (MAN-8).
  *
- * `declaredBy` omitted, or naming the owner, is exactly {@link resolveManifest}.
+ * `declaredBy` omitted, or naming the owner, is exactly {@link resolveReading}.
  * Otherwise the answer is that manifest **only if resolving the object would
  * have offered the action from it** — the same sweep, the same filtering — and
  * null if not. So a caller cannot act on a Folder with an arbitrary manifest by
  * naming its address; it can only act with one this module found declaring a
  * creation there. The manifest returned holds only those creations.
+ *
+ * `namedType` is a `30852`'s type ({@link ForeignObject.namedType}), read with the pointer: the file's address and type
+ * as it is now, never an old address beside a new type (SPEC §6.15). It picks the app, and {@link buildActionEvent}
+ * takes the same type. Left out, the answer is the shared reading a signal has, and all it can build is a comment, which
+ * is written the same on every file.
  */
 export async function resolveActingManifest(
   pointer: AddressPointer,
   declaredBy: string | undefined,
   query: QueryFn,
   cache?: ProjectionCache,
+  namedType?: string,
 ): Promise<ResolvedManifest | null> {
   // A Folder's built-in needs no sweep, so a refused one must not cost it
   // (INT-12). Asked before the owner, whose address is the same section and
   // whose manifest only draws: every Folder action is the creator's.
   if (pointer.kind === KIND_CHANNEL_METADATA && declaredBy === FOLDER_ACTIONS_ADDRESS) return FOLDER_CREATOR
-  const owner = await resolveManifest(pointer, query, cache)
+  const owner = await resolveReading(pointer, query, cache, namedType)
   if (!owner || !declaredBy || declaredBy === owner.address) return owner
-  const creators = await creatorsOn(pointer.kind, query, cache)
-  return borrowedFrom(pointer.kind, owner, creators).find((creator) => creator.address === declaredBy) ?? null
+  const target: ActionTarget = { kind: pointer.kind, namedType }
+  const creators = await creatorsOn(target, query, cache)
+  return borrowedFrom(target, owner, creators).find((creator) => creator.address === declaredBy) ?? null
 }
 
 /** Replay change events into current field values. Last write wins per field. */
@@ -3128,12 +3379,12 @@ function foldSaid(
   // for a highlight, the one named type drawn (THEJ-1).
   // Only title and word: `about`, `decider` and `status` are always changes
   // (TYPES.md), so a first record cannot name a decider it never tags.
-  // Another named type's are its title and summary (TYPES.md, e.g. `osnova.artifact`): its text is always a change.
+  // An app's own type says any of its fields there, a stage or a person among them, each with its stage (§6.2).
   if (root?.kind === KIND_NAMED_FILE) {
-    const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES
     for (const t of root.tags) {
-      if (t[0] !== 'set' || !firstValues.includes(t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
-      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id }
+      if (t[0] !== 'set' || !isFirstValueOf(root, t[1]) || typeof t[2] !== 'string' || t[1] in fields) continue
+      const stage = t[2] !== '' ? stageTagOf(root, t[1]) : undefined
+      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(undefined), id: root.id, ...(stage ? { stage } : {}) }
     }
   }
   return fields
@@ -3195,9 +3446,10 @@ function foldOf(events: SignedEvent[], address: string, manifest: Manifest, root
   const records = foldRuleOf(manifest)
   // A converted file's changes are on every form it has had (§6.15): the convert itself is on the form it left.
   const targets = new Set(forms ?? [address])
+  const about = targets.size === 1 ? carrying(events, records.targetTag, [...targets][0]!) : events
   return foldChanges(
     manifest.records
-      ? events.filter((e) => e.kind === records.changeKind && targets.has(tagValue(e, records.targetTag) ?? ''))
+      ? about.filter((e) => e.kind === records.changeKind && targets.has(tagValue(e, records.targetTag) ?? ''))
       : [],
     records,
     root,
@@ -3302,7 +3554,7 @@ function archiveOf(
   const folders = targetFolders(root)
   let last: SignedEvent | undefined
   let archived: string | undefined
-  for (const change of changes) {
+  for (const change of carrying(changes, rule.targetTag, address)) {
     // The target is the first target tag, as every other fold reads it: a
     // change archiving one file must not archive another it also mentions.
     if (change.kind !== rule.changeKind || tagValue(change, rule.targetTag) !== address) continue
@@ -3471,8 +3723,11 @@ export const MIN_ACTION_DESCRIPTION = 40
  * independent declarations and fixing them one round-trip at a time is a poor
  * trade for a producer. At most one is reported per declaration: a description
  * that restates its label is told that, not also that it is short.
+ *
+ * `vocabularies` is the manifest's own, so a list of choices it does not carry
+ * is named; {@link manifestActionProblems} passes it. Left out, that is not checked.
  */
-export function actionProblems(declared: unknown): string[] {
+export function actionProblems(declared: unknown, vocabularies?: Manifest['vocabularies']): string[] {
   if (typeof declared !== 'object' || declared === null || Array.isArray(declared)) {
     return ['an action must be an object declaring at least id, label and description.']
   }
@@ -3558,6 +3813,39 @@ export function actionProblems(declared: unknown): string[] {
   } else if (emits?.listed === true && !creates && emits.kind !== KIND_DELETION) {
     problems.push(`${name} declares listed on an action that neither creates nor deletes, so no team command follows it.`)
   }
+  const targets = targetsNamedBy(action as { appliesTo?: unknown })
+  for (const { name: named, problem } of targets) {
+    if (problem) problems.push(`${name} applies to "${named}", which ${problem}.`)
+  }
+  const shapes = targets.map(({ name: named, target }) => ({ named, shape: actionShapeOf(declared, target.kind, { vocabularies }) }))
+  const formless = emits ? shapes.filter(({ shape }) => !shape) : []
+  if (formless.length) {
+    problems.push(
+      `${name} is none of the forms an action takes on ${formless.map(({ named }) => named).join(', ')}: a change to a file's field, a comment, a new file, or a file's delete. No consumer offers it.`,
+    )
+  }
+  /*
+    A value no consumer knows is one it shows and never offers (SPEC §7.3), so
+    the app's own people see a field they cannot change and nothing says why.
+  */
+  const required = (action as { input?: { required?: unknown } }).input?.required
+  const values: [string, unknown, string][] = shapes.some(({ shape }) => shape === 'creation')
+    ? Object.entries(properties ?? {}).map(([property, spec]) => [
+        `"${property}"`,
+        spec,
+        Array.isArray(required) && required.includes(property) ? 'and it is required, so no consumer offers the action' : 'so a consumer leaves it out',
+      ])
+    : shapes.some(({ shape }) => shape === 'change' || shape === 'comment')
+      ? [['its input', input, 'so no consumer offers the action']]
+      : []
+  for (const [where, spec, outcome] of values) {
+    const reason = unknownValueOf(spec, vocabularies ?? {})
+    if (reason === 'kind-of-value') {
+      problems.push(`${name} declares ${where} as ${JSON.stringify((spec as { type?: unknown }).type)}, and the kinds of value are "string" and "pubkey", ${outcome}.`)
+    } else if (reason === 'choices' && vocabularies !== undefined) {
+      problems.push(`${name} takes ${where} from ${JSON.stringify((spec as { enum?: unknown }).enum)}, a vocabulary the manifest does not carry, ${outcome}.`)
+    }
+  }
   const formats: [string, unknown, boolean][] = [
     // A scalar format means something on a change only: a comment's body is
     // marker text, and a deletion takes no value.
@@ -3581,6 +3869,37 @@ export function actionProblems(declared: unknown): string[] {
   }
 
   return problems
+}
+
+/**
+ * {@link actionProblems} for every action of a manifest, and what only the whole manifest shows: a list of choices it
+ * does not carry, an id two actions share, and a name in `appliesTo` the manifest does not open. An action is picked by
+ * its id alone (SPEC §7.3), so of two with one id, on two types of one app included, only the first is ever offered. And
+ * only a creation is offered on a file another app opens, so a change to a type spelt wrong is offered nowhere.
+ */
+export function manifestActionProblems(manifest: {
+  actions?: unknown
+  vocabularies?: Manifest['vocabularies']
+  projections?: Record<string, unknown>
+}): string[] {
+  const actions: unknown[] = Array.isArray(manifest.actions) ? manifest.actions : []
+  const ids = actions.map((action) => (action as { id?: unknown } | null)?.id).filter((id) => typeof id === 'string')
+  const shared = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))]
+  return [
+    ...actions.flatMap((action) => actionProblems(action, manifest.vocabularies ?? {})),
+    ...actions.flatMap((action) =>
+      targetsNamedBy((action ?? {}) as { appliesTo?: unknown })
+        .filter(({ name, target, problem }) => {
+          const shape = problem ? undefined : actionShapeOf(action, target.kind, manifest)
+          return shape && shape !== 'creation' && !Object.hasOwn(manifest.projections ?? {}, name)
+        })
+        .map(({ name }) => `${JSON.stringify((action as { id?: unknown }).id)} applies to "${name}", which this manifest does not open. Only a new file is offered on another app's files, so no consumer offers it there.`),
+    ),
+    ...actions
+      .filter((action) => targetsNamedBy((action ?? {}) as { appliesTo?: unknown }).length === 0)
+      .map((action) => `${JSON.stringify((action as { id?: unknown } | null)?.id)} has no appliesTo, so it is offered on no file. Name what it is for, as in your projections.`),
+    ...shared.map((id) => `${JSON.stringify(id)} is the id of more than one action, and an action is picked by its id alone. Give each its own.`),
+  ]
 }
 
 export function pickWidget<T extends string>(
@@ -4101,6 +4420,12 @@ export interface ForeignObject {
    * opens it (PRO-24), and absent when that app declares none.
    */
   noun?: string
+  /**
+   * No app the workspace added opens files of this type (SPEC §7.11): the object is its title, summary, type and
+   * conversation, with no `openUrl` and no action on a field. A page says "No app here opens this file." Absent when
+   * an app opens it, and when nobody could tell: a list of apps not heard draws nothing at all.
+   */
+  unclaimed?: true
   /** Named single slots: title, subtitle, status. */
   slots: Record<string, ResolvedSlot>
   /** Repeating slots, e.g. `meta`. */
@@ -4146,6 +4471,8 @@ export interface ForeignObject {
   openUrl?: string
   /** What the owning app says we may do to this object. */
   actions: ResolvedAction[]
+  /** The fields it says can be changed that this library can only show ({@link ShownOnlyField}). Absent when there are none. */
+  shownOnly?: ShownOnlyField[]
   /**
    * Names and faces for every pubkey this object shows (FEE-1).
    *
@@ -4356,6 +4683,8 @@ function buildObject(args: {
   address?: string
   /** {@link ForeignObject.changes}, where the caller asked for them. */
   changes?: ObjectChange[]
+  /** {@link ResolvedManifest.unclaimed} of the reading. */
+  unclaimed?: true
 }): ForeignObject {
   const { root, pointer, manifest, projection, folded } = args
   const shape = args.shape ?? kindShapeOf(manifest, projection, pointer.kind)
@@ -4384,6 +4713,7 @@ function buildObject(args: {
     }
   }
   const deleted = folded[DELETED_FIELD]
+  const offered = bare ? { actions: [] } : actionsOfFile(manifest, projection, root, folded)
   // What every object carries; the rest is set below only where it applies, one
   // by one and not spread in: a workspace's read builds a thousand of these.
   const object: ForeignObject = {
@@ -4402,7 +4732,7 @@ function buildObject(args: {
     parentRef: parentRefOf(manifest, pointer.kind, root, folded, shape.parent),
     folder: writeFolderOf(root),
     scopedTo: tagValue(root, 'h'),
-    actions: bare ? [] : actionsOfFile(manifest, projection, root, folded),
+    actions: offered.actions,
     viaRecommendation: args.viaRecommendation,
     changedAt,
     changedBy,
@@ -4413,6 +4743,7 @@ function buildObject(args: {
     // detail, and the widget's job is to draw a link, not to know the spec.
     object.openUrl = args.webTemplate?.replace('<bech32>', naddr)
   }
+  if (offered.shownOnly) object.shownOnly = offered.shownOnly
   const namedType = namedTypeOf(root)
   if (namedType) object.namedType = namedType
   if (isHighlight(root)) {
@@ -4429,6 +4760,7 @@ function buildObject(args: {
     object.fields = fields
   }
   if (args.changes) object.changes = args.changes
+  if (args.unclaimed) object.unclaimed = true
   return object
 }
 
@@ -4451,8 +4783,9 @@ function actionsOfFile(
   projection: Projection,
   root: SignedEvent,
   folded: Record<string, { value: string; format?: ContentFormat }>,
-): ResolvedAction[] {
-  const held: Record<string, string> = {}
+): Pick<ForeignObject, 'actions' | 'shownOnly'> {
+  // No prototype: a field is named by the listing, and one called `constructor` holds nothing.
+  const held: Record<string, string> = Object.create(null)
   // The built-in subtitle too, or a summary seeded at creation shows on the
   // card while `summarize` offers a blank to edit (SPEC §6.12).
   for (const spec of Object.values(withDefaultSubtitle(projection.slots, root.kind)).flat()) {
@@ -4463,9 +4796,15 @@ function actionsOfFile(
     const raw = field ? rawSlotValue(spec, root, folded, false)?.value : undefined
     if (field && raw !== undefined) held[field] = raw
   }
-  return resolveActions(manifest, root.kind, folded).map((action) =>
+  const shown: ShownOnlyField[] = []
+  const actions = resolveActions(manifest, { kind: root.kind, namedType: namedTypeOf(root) }, folded, shown).map((action) =>
     action.current === undefined && action.field ? { ...action, current: held[action.field] } : action,
   )
+  // One the app also offers in a way this library knows can be changed after all.
+  const shownOnly = shown
+    .filter(({ field }) => !actions.some((action) => action.field === field))
+    .map((one) => ({ ...one, current: one.current ?? held[one.field] }))
+  return { actions, ...(shownOnly.length ? { shownOnly } : {}) }
 }
 
 /**
@@ -4529,7 +4868,7 @@ export async function resolveForeignEvent(
   // needs when no recommendation exists. The pointer's `author` is a hint and
   // may disagree with the event; the event wins, because it is the thing.
   // A named-type file resolves by its type: a signal as built in, another type by the app claiming it (SPEC §6.1).
-  const resolved = await resolveManifest(
+  const resolved = await resolveReading(
     { kind: root.kind, pubkey: root.pubkey, identifier: '', relays: pointer.relays },
     query,
     cache,
@@ -4555,6 +4894,7 @@ export async function resolveForeignEvent(
     // the event rather than at nothing. A bare id is upgraded to an `nevent`
     // carrying what we now know, which is more than the caller had.
     nevent: encodeNevent({ id: root.id, relays: pointer.relays, pubkey: root.pubkey, kind: root.kind }),
+    unclaimed: resolved.unclaimed,
   })
 
   const people = await (lookupPeople ?? peopleViaRelay(query))(pubkeysIn(object))
@@ -4583,10 +4923,11 @@ export async function resolveForeignObject(
 ): Promise<ForeignObject | null> {
   const pointer = addressPointerOf(naddr)
   if (!pointer) return null
-  const resolved = await resolveManifest(pointer, query, cache, options.namedType)
+  const resolved = await resolveReading(pointer, query, cache, options.namedType)
   if (!resolved) return null
   const plan = planObject(naddr, pointer, resolved, depth, forms)
   if (!plan) return null
+  const target = targetOpened(pointer.kind, options.namedType)
 
   // Beside the object's own read, not after it: the sweep is cached, and cold
   // it would otherwise add a round trip to every resolve that pays for it.
@@ -4596,20 +4937,20 @@ export async function resolveForeignObject(
   const [read, opened, creators, files] = await Promise.all([
     query(plan.filters),
     openedEvents([plan], query, !options.withoutText),
-    creatorsOrNone(pointer.kind, query, cache),
+    creatorsOrNone(target, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA
       ? folderFilesOf(pointer.identifier, query, lookupPeople, cache)
       : undefined,
   ])
   // A file that changed type opens as what it is now, by the address of any form it has had (§6.15), with the
   // conversation of every form: read again as its current form, naming them all. Only a converted file pays for it.
-  const converted = forms ? undefined : formsOfOpened(plan.address, opened)
+  const converted = forms ? undefined : formsOfOpened(plan.address, opened, formChangesOf(opened))
   if (converted) {
     const [kind, pubkey, ...d] = converted[0].split(':')
     const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays: pointer.relays ?? [] })
     return resolveForeignObject(current, query, lookupPeople, depth, cache, options, converted)
   }
-  const answered = [...read, ...opened]
+  const answered = eachOnce([...read, ...opened])
   const followUp = childChangeFilters(plan, answered)
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : []
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache)
@@ -4618,7 +4959,7 @@ export async function resolveForeignObject(
     // Not a signal: read again as its own type, by the app that claims it (SPEC §6.1). Only such a file pays the
     // second read; one of a type nobody claims stays unread.
     const type = assembled.namedType
-    if (!type || options.namedType || !(await resolveManifest(pointer, query, cache, type))) return null
+    if (!type || options.namedType || !(await resolveReading(pointer, query, cache, type))) return null
     return resolveForeignObject(naddr, query, lookupPeople, depth, cache, { ...options, namedType: type }, forms)
   }
   if (assembled.object.unreachable) return assembled.object
@@ -4629,7 +4970,7 @@ export async function resolveForeignObject(
     (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
     withAbout([assembled.object], query),
   ])
-  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files)
+  const object = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(target, resolved, creators)), files)
   // Opened without its text: what it says was not read, as the pooled read marks it (APP-11).
   return options.withoutText && plan.opened ? textUnread([object])[0]! : object
 }
@@ -4690,6 +5031,8 @@ export async function resolveForeignObjects(
   /** See {@link ProjectionCache}. Omitting it still reads each app's manifest once per call. */
   cache?: ProjectionCache,
   options: ArchiveReadOptions = {},
+  /** By reference, a converted file's forms, current first, once a first read found them (§6.15); callers leave it out. */
+  formsOf?: ReadonlyMap<string, readonly string[]>,
 ): Promise<Record<string, ForeignObject | null>> {
   const results: Record<string, ForeignObject | null> = {}
   const asked: { reference: string; pointer: AddressPointer }[] = []
@@ -4703,19 +5046,25 @@ export async function resolveForeignObjects(
   // One manifest per app, never per object — the reason `conversationsOf`
   // groups the same way. A cache would share these too, but a caller without
   // one should not pay per object for what every object of an app shares.
+  // A type an app claims by name is opened by the app its author recommends for it first (`resolveClaimedType`), so
+  // each author has an answer of their own; an Artifact's reading is built in, one for everyone.
+  const keyOf = (pointer: AddressPointer) =>
+    pointer.kind === KIND_NAMED_FILE && options.namedType && options.namedType !== ARTIFACT_TYPE
+      ? typeKey(options.namedType, pointer.pubkey)
+      : manifestKeyOf(pointer)
   const byApp = new Map<string, AddressPointer>()
-  for (const { pointer } of asked) byApp.set(manifestKeyOf(pointer), pointer)
+  for (const { pointer } of asked) byApp.set(keyOf(pointer), pointer)
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache, options.namedType)
       if (resolved) manifests.set(key, resolved)
     }),
   )
 
   const plans = asked.flatMap(({ reference, pointer }) => {
-    const resolved = manifests.get(manifestKeyOf(pointer))
-    const plan = resolved && planObject(reference, pointer, resolved, 0)
+    const resolved = manifests.get(keyOf(pointer))
+    const plan = resolved && planObject(reference, pointer, resolved, 0, formsOf?.get(reference))
     return plan ? [{ reference, plan }] : []
   })
   if (plans.length === 0) return results
@@ -4743,10 +5092,10 @@ export async function resolveForeignObjects(
   const [read, opened, creatorLists, fileLists] = await Promise.all([
     queryChunked(filters, query),
     openedEvents(plans.map(({ plan }) => plan), query, !options.withoutText),
-    Promise.all(kinds.map((kind) => creatorsOrNone(kind, query, cache))),
+    Promise.all(kinds.map((kind) => creatorsOrNone(targetOpened(kind, options.namedType), query, cache))),
     Promise.all(folders.map((folder) => folderFilesOf(folder, query, lookupPeople, cache))),
   ])
-  const events = [...read, ...opened]
+  const events = eachOnce([...read, ...opened])
   const creatorsByKind = new Map(kinds.map((kind, i) => [kind, creatorLists[i]]))
   const filesByFolder = new Map(folders.map((folder, i) => [folder, fileLists[i]]))
 
@@ -4785,19 +5134,23 @@ export async function resolveForeignObjects(
       query,
     ),
   ])
-  // A named-type file that is not a signal is read again as its own type, by the app that claims it (SPEC §6.1).
-  const ownTypes = assembled.filter(({ built }) => built.otherType && built.namedType)
-  const asOwnType = new Map(
-    await Promise.all(
-      ownTypes.map(
-        async ({ reference, built }) =>
-          [reference, await resolveForeignObject(reference, query, lookupPeople, 0, cache, { ...options, namedType: built.namedType })] as const,
-      ),
-    ),
+  // A named-type file that is not a signal is read again as its own type, by the app that claims it (SPEC §6.1): the
+  // files of one type together, as one read per file was ~100 requests on a Desk naming 40 of them (PEE-109).
+  const ownTypes = new Map<string, string[]>()
+  for (const { reference, built } of assembled) {
+    // Already read as a type and not of it: no reading, as the single form answers.
+    if (!built.otherType || !built.namedType || options.namedType) continue
+    ownTypes.set(built.namedType, [...(ownTypes.get(built.namedType) ?? []), reference])
+  }
+  const asOwnType: Record<string, ForeignObject | null> = Object.assign(
+    {},
+    ...(await Promise.all(
+      [...ownTypes].map(([namedType, ofType]) => resolveForeignObjects(ofType, query, lookupPeople, cache, { ...options, namedType }, formsOf)),
+    )),
   )
   for (const { reference, plan, built } of assembled) {
     if (built.otherType) {
-      results[reference] = asOwnType.get(reference) ?? null
+      results[reference] = asOwnType[reference] ?? null
       continue
     }
     if (built.object.unreachable) {
@@ -4812,28 +5165,32 @@ export async function resolveForeignObjects(
     const object = withFiles(
       withBorrowed(
         withPeople(built, own),
-        borrowedActions(plan.pointer.kind, plan.resolved, creatorsByKind.get(plan.pointer.kind) ?? []),
+        borrowedActions(targetOpened(plan.pointer.kind, options.namedType), plan.resolved, creatorsByKind.get(plan.pointer.kind) ?? []),
       ),
       plan.pointer.kind === KIND_CHANNEL_METADATA ? filesByFolder.get(plan.pointer.identifier) : undefined,
     )
     // Opened without its text: what it says was not read, as a list read's (APP-11).
     results[reference] = options.withoutText && plan.opened ? textUnread([object])[0]! : object
   }
-  // A file that changed type is what it is now, by the address of any form it had (§6.15): each one is read again
-  // as its current form, with every form's conversation, as resolveForeignObject reads it. Only a converted file pays.
+  // A file that changed type is what it is now, by the address of any form it had (§6.15): read again as its current
+  // form, with every form's conversation, as resolveForeignObject reads it — all of them in one more batch. One read
+  // per file was ~100 requests on a Desk naming 37 issues made from To-dos, and every other read waited (PEE-109).
+  const formChanges = formChangesOf(opened)
   const converted = plans.flatMap(({ reference, plan }) => {
-    const forms = formsOfOpened(plan.address, opened)
-    return forms ? [{ reference, forms, relays: plan.pointer.relays ?? [] }] : []
+    const forms = formsOf?.has(reference) ? undefined : formsOfOpened(plan.address, opened, formChanges)
+    if (!forms) return []
+    const [kind, pubkey, ...d] = forms[0].split(':')
+    const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays: plan.pointer.relays ?? [] })
+    return [{ reference, current, forms }]
   })
-  await Promise.all(
-    converted.map(async ({ reference, forms, relays }) => {
-      const [kind, pubkey, ...d] = forms[0].split(':')
-      const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(':'), relays })
-      const object = await resolveForeignObject(current, query, lookupPeople, 0, cache, options, forms)
-      // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
-      results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
-    }),
-  )
+  if (converted.length === 0) return results
+  const formsOfCurrent = new Map(converted.map(({ current, forms }) => [current, forms]))
+  const objects = await resolveForeignObjects([...formsOfCurrent.keys()], query, lookupPeople, cache, options, formsOfCurrent)
+  for (const { reference, current } of converted) {
+    const object = objects[current] ?? null
+    // Asked without text, it reads as the batch's others do: what it says was not read (APP-11).
+    results[reference] = object && options.withoutText && !object.unreachable ? textUnread([object])[0]! : object
+  }
   return results
 }
 
@@ -5024,6 +5381,7 @@ export function projectEvents(
       shape: shapeOf(manifest, root.kind),
       address,
       changes: lines,
+      unclaimed: resolved.unclaimed,
     })
     if (objectForms) object.forms = objectForms
     if (!options.remember) return object
@@ -5150,21 +5508,27 @@ export async function resolveForeignRoots(
     movedInAddressesOf(named, childFilter, resolved.manifest.records).filter((address) => !held.has(address)),
   )
   const moved = movedIn.flatMap((address) => addressPointerOf(address) ?? [])
-  const childEvents = [...answered, ...(moved.length ? await queryChunked(listReadFilters(moved), query) : [])]
-  const all = projectEvents(events, (pointer) => manifests.get(manifestKeyOf(pointer)))
+  const [childEvents, byType] = await Promise.all([
+    moved.length ? queryChunked(listReadFilters(moved), query).then((more) => [...answered, ...more]) : answered,
+    // A 30852 is asked for by its kind alone; its type is in the first record just read (an Artifact is not a signal).
+    namedTypeReadings(answered, query, cache),
+  ])
+  const all = projectEvents(events, (pointer) => readingOf(pointer, byType, manifests))
   // The children's own first records came back too; only the files asked for are answers.
   const projected = lists.length ? all.filter((object) => !!object.address && pointers.has(object.address)) : all
+  // The moves only find who moved in; each child folds from its list read alone. Pooled once, for every parent.
+  const pooled = [...answered, ...named]
   for (const { childFilter, resolved, address } of lists) {
     const parent = projected.find((object) => object.address === address)
     if (!parent) continue
     const children = childrenFrom({
-      // The moves only find who moved in; each child folds from its list read alone.
-      events: [...answered, ...named],
+      events: pooled,
       childFilter,
       manifest: resolved.manifest,
       webTemplate: resolved.webTemplate,
       viaRecommendation: resolved.viaRecommendation,
       childChanges: childEvents,
+      unclaimedBy: resolved.unclaimed && (await unclaimedAmong(childFilter.kind, childEvents, query, cache)),
     })
     if (children) {
       parent.children = textUnread(children)
@@ -5176,7 +5540,7 @@ export async function resolveForeignRoots(
   if (options.archivedWith) {
     const manifestOf = (object: ForeignObject) => {
       const pointer = object.address ? addressPointerOf(object.address) : undefined
-      return pointer ? manifests.get(manifestKeyOf(pointer))?.manifest : undefined
+      return pointer ? readingOf(pointer, byType, manifests)?.manifest : undefined
     }
     await markArchivedParents(
       objects.map((object) => ({ object, manifest: manifestOf(object) })),
@@ -5201,6 +5565,18 @@ function childListsOf(
     if (!childFilter || !FILE_KINDS.includes(childFilter.kind)) return []
     return [{ address: `${pointer.kind}:${pointer.pubkey}:${pointer.identifier}`, resolved, childFilter }]
   })
+}
+
+/** The authors among `events` whose files of `kind` no app here opens, for a plain parent's children. */
+async function unclaimedAmong(kind: number, events: readonly SignedEvent[], query: QueryFn, cache?: ProjectionCache): Promise<Set<string>> {
+  const authors = [...new Set(events.filter((e) => e.kind === kind).map((e) => e.pubkey))]
+  const plain = await Promise.all(
+    authors.map(async (pubkey) => {
+      const reading = await resolveReading({ kind, pubkey, identifier: '', relays: [] }, query, cache).catch(() => null)
+      return reading?.unclaimed ? [pubkey] : []
+    }),
+  )
+  return new Set(plain.flat())
 }
 
 /**
@@ -5239,13 +5615,13 @@ export async function markTopicsArchivedWith(
 }
 
 /**
- * {@link resolveManifest}'s answer for many files' apps at once, remembered
+ * {@link resolveReading}'s answer for many files' apps at once, remembered
  * in `cache`: one request, the `kind:31990` claims per kind and every
  * author's `kind:31989` recommendation in one filter, where a resolve each
  * asks two requests per `kind:pubkey`. Each answer is the one
  * {@link resolveManifestUncached} gives from the same events; a
  * recommendation naming a manifest that no claim of its kind carries is left
- * to `resolveManifest`, which reads it by its address. A key `cache` already
+ * to `resolveReading`, which reads it by its address. A key `cache` already
  * holds is not asked, and the built-in kinds never are. The query is sent
  * before the first `await`, so a caller gathering requests holds it at once.
  * @internal readYourTopics'.
@@ -5269,7 +5645,14 @@ export async function seedManifests(pointers: Iterable<AddressPointer>, query: Q
     handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache),
     handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache),
   ])
-  const events = manifests.complete && recommended.complete ? [...manifests.events, ...recommended.events] : await query([...claims, ...recommendations])
+  let events: SignedEvent[]
+  if (manifests.complete && recommended.complete) events = [...manifests.events, ...recommended.events]
+  else {
+    const asked = await askManifests([...claims, ...recommendations], query)
+    // No list in the answer is nothing to remember: each resolve asks its own question.
+    if (!asked.listed) return
+    events = [...asked.manifests, ...asked.answered.filter((e) => e.kind === KIND_HANDLER_RECOMMENDATION)]
+  }
   const addressOf = (event: SignedEvent) => `${event.kind}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`
   for (const [key, pointer] of wanted) {
     const kind = String(pointer.kind)
@@ -5292,7 +5675,7 @@ export async function seedManifests(pointers: Iterable<AddressPointer>, query: Q
       if (manifest) answer = { manifest, address: manifestAddr, viaRecommendation: true, webTemplate: webTemplate(copy, 'naddr') }
     }
     if (answer === undefined) {
-      answer = null
+      answer = plainReadingOf(pointer.kind)
       for (const candidate of claimed) {
         const manifest = parseManifest(candidate)
         if (manifest?.projections?.[kind]) {
@@ -5332,7 +5715,7 @@ function listReadFilters(pointers: Iterable<AddressPointer>): Record<string, unk
 
 /** Whether `events` hold the first record `pointer` names: what a list read answered. */
 function listedIn(events: readonly SignedEvent[], pointer: AddressPointer): boolean {
-  return events.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
+  return versionsOf(events, pointer).length > 0
 }
 
 /**
@@ -5376,7 +5759,7 @@ async function manifestsOf(pointers: Iterable<AddressPointer>, query: QueryFn, c
   for (const pointer of pointers) byApp.set(manifestKeyOf(pointer), pointer)
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -5396,27 +5779,56 @@ export async function projectListedFiles(events: readonly SignedEvent[], query: 
     if (identifier !== undefined) pointers.push({ kind: event.kind, pubkey: event.pubkey, identifier, relays: [] })
   }
   if (pointers.length === 0) return []
-  // A named-type file other than a signal is drawn by the app claiming its type, once per type and author (SPEC §6.1);
-  // one of a type nobody claims is not drawn.
+  const [manifests, byType] = await Promise.all([manifestsOf(pointers, query, cache), namedTypeReadings(events, query, cache)])
+  return textUnread(projectEvents(events, (pointer) => readingOf(pointer, byType, manifests)))
+}
+
+/** A file's reading: its named type's when it has one, else its kind's. */
+function readingOf(
+  pointer: AddressPointer,
+  byType: (pointer: AddressPointer) => ResolvedManifest | null | undefined,
+  manifests: ReadonlyMap<string, ResolvedManifest>,
+): ResolvedManifest | undefined {
+  const typed = byType(pointer)
+  return typed === undefined ? manifests.get(manifestKeyOf(pointer)) : (typed ?? undefined)
+}
+
+/**
+ * How each named-type file among `events` other than a signal is drawn: an Artifact built in, another type by the app
+ * claiming it, or plainly when none does, once per type and author (SPEC §7.11). The lookup answers `null` for one that
+ * is not drawn (who claims it is unknown, or it is on no list), and `undefined` for any other file, which its kind's
+ * reading draws.
+ */
+async function namedTypeReadings(
+  events: readonly SignedEvent[],
+  query: QueryFn,
+  cache?: ProjectionCache,
+): Promise<(pointer: AddressPointer) => ResolvedManifest | null | undefined> {
   const typeOfFile = new Map<string, string>()
+  const describing = new Map<string, SignedEvent>()
   for (const event of events) {
-    const type = namedTypeOf(event)
-    if (type && type !== HIGHLIGHT_TYPE) typeOfFile.set(`${event.pubkey}:${tagValue(event, 'd') ?? ''}`, type)
+    const type = event.kind === KIND_NAMED_FILE ? namedTypeOf(event) : undefined
+    if (!type || type === HIGHLIGHT_TYPE) continue
+    const file = `${event.pubkey}:${tagValue(event, 'd') ?? ''}`
+    typeOfFile.set(file, type)
+    if (tagValue(event, 'of') !== undefined) describing.set(file, event)
   }
   const claimed = new Map<string, ResolvedManifest | null>()
-  const [manifests] = await Promise.all([
-    manifestsOf(pointers, query, cache),
-    ...[...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
+  await Promise.all(
+    [...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(':')[0]!)))].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
-      claimed.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
-    }),
-  ])
-  return textUnread(
-    projectEvents(events, (pointer) => {
-      const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : undefined
-      return type ? (claimed.get(typeKey(type, pointer.pubkey)) ?? undefined) : manifests.get(manifestKeyOf(pointer))
+      // A claim that cannot be read leaves that type's files undrawn, never the rest of the read.
+      const resolved = await resolveReading({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type).catch(() => null)
+      claimed.set(key, resolved)
     }),
   )
+  return (pointer) => {
+    const file = `${pointer.pubkey}:${pointer.identifier}`
+    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(file) : undefined
+    if (!type) return undefined
+    const reading = claimed.get(typeKey(type, pointer.pubkey))
+    return reading && !onNoList(describing.get(file), reading) ? reading : null
+  }
 }
 
 /**
@@ -5476,7 +5888,7 @@ export async function resolveParents(
   const manifests = new Map<string, Manifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved.manifest)
     }),
   )
@@ -5502,10 +5914,7 @@ export async function resolveParents(
 
   for (const { reference, pointer } of drawn) {
     const manifest = manifests.get(manifestKeyOf(pointer))!
-    const root = events
-      .filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
-      .sort(byOrder)
-      .at(-1)
+    const root = newestOf(events, pointer)
     if (!root) continue
     const folded = foldOf(events, pointerToAddress(pointer), manifest, root)
     results[reference] = parentRefOf(manifest, pointer.kind, root, folded) ?? null
@@ -5749,7 +6158,7 @@ async function walkArchivedAbove(
         if (!own && !theirOwn.has(walk.at)) {
           theirOwn.set(
             walk.at,
-            resolveManifest(pointer, query, cache).then(
+            resolveReading(pointer, query, cache).then(
               (r) => r?.manifest,
               () => (pointer.kind === KIND_BARE_FILE ? bareFileManifest().manifest : undefined),
             ),
@@ -5781,10 +6190,7 @@ async function walkArchivedAbove(
     const events = [...listed, ...plain, ...(await readUnlisted(unanswered.map((address) => addressPointerOf(address)!), query))]
     const read = new Map<string, { archive?: Archive; parent?: string; manifest?: Manifest }>()
     for (const [index, { key, address, pointer, manifest }] of ancestors.entries()) {
-      const root = events
-        .filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)
-        .sort(byOrder)
-        .at(-1)
+      const root = newestOf(events, pointer)
       // Not readable here: the walk ends, and nothing above it is claimed.
       if (!root) continue
       const parent = manifest?.projections?.[String(pointer.kind)]
@@ -5923,27 +6329,47 @@ const KIND_PROJECT_FILE = 30850
 /** The kinds a file's form may be: every file kind but a project's, which takes no other form (§6.15). */
 const FORM_KINDS_OF_FILES = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT_FILE)
 
+/** A change that converted a file: the form it names, and the one it left. */
+interface FormChange {
+  form: string
+  left?: string
+}
+
+/** Every conversion in an open read's answer, by the file's id. */
+function formChangesOf(opened: readonly SignedEvent[]): Map<string, FormChange[]> {
+  const byId = new Map<string, FormChange[]>()
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
+    const id = form === undefined ? undefined : fileIdOf(form)
+    if (form === undefined || id === undefined) continue
+    byId.set(id, [...(byId.get(id) ?? []), { form, left: tagValue(e, 'a') }])
+  }
+  return byId
+}
+
 /**
  * The forms of the opened file at `address`, its current one first, when the
  * open read's answer holds more than one (§6.15); `undefined` for a file with
  * one form, which is every file that never converted.
  */
-function formsOfOpened(address: string, opened: readonly SignedEvent[]): string[] | undefined {
+function formsOfOpened(
+  address: string,
+  opened: readonly SignedEvent[],
+  /** {@link formChangesOf} `opened`, once for every file asked about. */
+  formChanges: ReadonlyMap<string, readonly FormChange[]>,
+): string[] | undefined {
   // `fileIdFormOf` answers the four base types only, and a To-do is a `30852`.
   const id = FORM_KINDS_OF_FILES.includes(Number(address.split(':', 1)[0])) ? fileIdOf(address) : undefined
   if (!id || !isFileId(id)) return undefined
   // A form counts once a `form` change names it, or leaves it; a first record none names is ignored by readers (§6.15).
   const named = new Set<string>()
-  for (const e of opened) {
-    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === 'set' && t[1] === 'form')?.[2] : undefined
-    if (form === undefined || fileIdOf(form) !== id) continue
+  for (const { form, left } of formChanges.get(id) ?? []) {
     named.add(form)
-    const left = tagValue(e, 'a')
     if (left) named.add(left)
   }
   if (named.size === 0) return undefined
   const roots = new Map<string, SignedEvent>()
-  for (const e of opened) {
+  for (const e of carrying(opened, 'd', id)) {
     const at = `${e.kind}:${e.pubkey}:${id}`
     if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue(e, 'd') === id && named.has(at)) roots.set(at, e)
   }
@@ -6117,7 +6543,8 @@ function unreadType(address: string, naddr: string, pointer: AddressPointer): Fo
  */
 function assembleObject(
   plan: ObjectPlan,
-  answered: SignedEvent[],
+  /** The answer, {@link eachOnce}: shared by every card of a set, so never copied per card. */
+  events: SignedEvent[],
   childChanges: SignedEvent[] = [],
   childOwners: Set<string> = new Set(),
   /** {@link ArchiveReadOptions}' `archivedChildren`. */
@@ -6125,12 +6552,8 @@ function assembleObject(
 ): AssembledObject {
   const { naddr, pointer, address, resolved, projection, commentKinds, childFilter, openUrl } = plan
   const { manifest, viaRecommendation } = resolved
-  const seen = new Set<string>()
-  const events = answered.filter((e) => !seen.has(e.id) && !!seen.add(e.id))
 
-  const root = events.find(
-    (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
-  )
+  const root = versionsOf(events, pointer)[0]
   if (!root) {
     // We know which app owns this and how it would be drawn; we just cannot see
     // the object. Say so rather than returning null and looking like a typo.
@@ -6177,9 +6600,15 @@ function assembleObject(
 
     Then narrowed to §6.4's *comment* strength (CON-15): the `a` tag is also the
     index of a mention, and a mention is not this object's discussion. See
-    `isCommentOn` (`@estiva-app/conversation`) for the per-kind rule.
+    `isCommentOn` (`@estiva-app/conversation`) for the per-kind rule. Every event
+    it can list names the object by an `A`, an `a`, or the file's id in an `O`.
   */
-  const comments = events
+  const forms = plan.forms ?? [address]
+  const id = fileIdOf(forms[0]!)
+  const comments = eachOnce([
+    ...forms.flatMap((form) => [...carrying(events, 'A', form), ...carrying(events, 'a', form)]),
+    ...(id === undefined ? [] : carrying(events, 'O', id)),
+  ])
     .filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds))
     .sort(byOrder)
     .map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }))
@@ -6194,6 +6623,7 @@ function assembleObject(
     webTemplate: resolved.webTemplate,
     comments,
     archived: archiveOf(events, address, archiveRuleOf(manifest), root),
+    unclaimed: resolved.unclaimed,
   })
   // Who wrote a converted file is its first form's author (§6.15, §11.8), never whoever wrote the form it shows now.
   const firstForm = plan.forms && firstFormOf(events, plan.forms)
@@ -6226,6 +6656,7 @@ function assembleObject(
     childOwners,
     archivedChildren,
     childrenListed: plan.childrenOpened,
+    unclaimedBy: resolved.unclaimed && childOwners,
   })
 
   return { object, ...(children ? { children } : {}) }
@@ -6505,8 +6936,8 @@ function movedInAddressesOf(
 ): string[] {
   if (!childFilter.movedIn || !records) return []
   const prefix = `${childFilter.kind}:`
-  const targets = events
-    .filter((e) => e.kind === records.changeKind && hasTagValue(e, MOVED_TO_TAG, childFilter.parent))
+  const targets = carrying(events, MOVED_TO_TAG, childFilter.parent)
+    .filter((e) => e.kind === records.changeKind)
     .map((e) => tagValue(e, records.targetTag))
     .filter((address): address is string => !!address && address.startsWith(prefix))
   return [...new Set(targets)]
@@ -6537,6 +6968,8 @@ function childrenFrom(args: {
   archivedChildren?: boolean
   /** `childChanges` is the children's list read ({@link ObjectPlan.childrenOpened}): a child it left out is not drawn. */
   childrenListed?: boolean
+  /** Whose children no app here opens: a plain parent's reading draws them all, and an app may still open their kind. */
+  unclaimedBy?: ReadonlySet<string>
 }): ForeignObject[] | undefined {
   const {
     events,
@@ -6548,6 +6981,7 @@ function childrenFrom(args: {
     childOwners = new Set(),
     archivedChildren = false,
     childrenListed = false,
+    unclaimedBy,
   } = args
   if (childFilter === undefined) return undefined
   if (childFilter === null) return []
@@ -6562,7 +6996,7 @@ function childrenFrom(args: {
   // newest version of each, and only those not already found as created here.
   const movedIn = new Set(movedInAddressesOf(events, childFilter, manifest.records).filter((a) => !createdAddresses.has(a)))
   const movedInRoots = new Map<string, SignedEvent>()
-  for (const event of childChanges) {
+  for (const event of movedIn.size === 0 ? [] : childChanges) {
     const address = event.kind === childFilter.kind ? childAddressOf(event) : undefined
     if (!address || !movedIn.has(address)) continue
     const current = movedInRoots.get(address)
@@ -6594,7 +7028,8 @@ function childrenFrom(args: {
         it was found, not proof that it is still here.
     */
     // Read by the list read, which leaves out a deleted child and one that is not the reader's: not drawn, rather than drawn from its first record.
-    if (childrenListed && !childChanges.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address)) return []
+    const listed = carrying(childChanges, 'd', tagValue(event, 'd') ?? '')
+    if (childrenListed && !listed.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address)) return []
     const folded = address ? foldOf(childChanges, address, manifest, event) : {}
     if (movedBy && folded[movedBy] && folded[movedBy].value !== childFilter.parent) return []
     if (address && movedIn.has(address) && folded[movedBy!]?.value !== childFilter.parent) return []
@@ -6615,6 +7050,7 @@ function childrenFrom(args: {
         folded,
         ownsKind: childOwners.has(event.pubkey),
         archived,
+        ...(unclaimedBy?.has(event.pubkey) ? { unclaimed: true as const } : {}),
       }),
     ]
   })
@@ -6647,17 +7083,17 @@ async function childOwnersOf(
   cache?: ProjectionCache,
 ): Promise<Set<string>> {
   const { childFilter, resolved } = plan
-  if (!childFilter || resolveActions(resolved.manifest, childFilter.kind, {}).length === 0) return new Set()
+  if (!childFilter || resolveActions(resolved.manifest, { kind: childFilter.kind }, {}).length === 0) return new Set()
   const movedIn = new Set(movedInAddressesOf(answered, childFilter, resolved.manifest.records))
   const authors = new Set([
     ...childRootsOf(answered, childFilter).map((e) => e.pubkey),
-    ...childChanges
+    ...(movedIn.size === 0 ? [] : childChanges)
       .filter((e) => e.kind === childFilter.kind && movedIn.has(childAddressOf(e) ?? ''))
       .map((e) => e.pubkey),
   ])
   const owners = await Promise.all(
     [...authors].map(async (pubkey) => {
-      const owner = await resolveManifest({ kind: childFilter.kind, pubkey, identifier: '', relays: [] }, query, cache).catch(
+      const owner = await resolveReading({ kind: childFilter.kind, pubkey, identifier: '', relays: [] }, query, cache).catch(
         () => null,
       )
       return owner?.address === resolved.address ? [pubkey] : []
@@ -6668,8 +7104,8 @@ async function childOwnersOf(
 
 /** The child roots a `list` filter asked for, picked back out of a pooled answer on its own criteria. */
 function childRootsOf(events: SignedEvent[], childFilter: NonNullable<ReturnType<typeof childFilterFor>>): SignedEvent[] {
-  return events
-    .filter((e) => e.kind === childFilter.kind && hasTagValue(e, childFilter.via, childFilter.parent))
+  return carrying(events, childFilter.via, childFilter.parent)
+    .filter((e) => e.kind === childFilter.kind)
     .sort(byOrder)
 }
 
@@ -6712,7 +7148,7 @@ function childChangeFilters(plan: ObjectPlan, answered: SignedEvent[]): Record<s
   const records = resolved.manifest.records
   // Children kept in order are read by the list read whether or not their app folds anything.
   if (!childFilter || (!records && !plan.childrenOpened)) return []
-  if (!answered.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier)) {
+  if (versionsOf(answered, pointer).length === 0) {
     return []
   }
   const created = childRootsOf(answered, childFilter).flatMap((e) => childAddressOf(e) ?? [])
@@ -6802,8 +7238,10 @@ function buildChildObject(args: {
   ownsKind?: boolean
   /** The child's own archive, for a child kept archived (`archivedChildren`). */
   archived?: Archive
+  /** {@link ResolvedManifest.unclaimed} of the reading. */
+  unclaimed?: true
 }): ForeignObject {
-  const { root, manifest, projection, webTemplate, viaRecommendation, nevent, folded = {}, ownsKind = false, archived } = args
+  const { root, manifest, projection, webTemplate, viaRecommendation, nevent, folded = {}, ownsKind = false, archived, unclaimed } = args
   const identifier = tagValue(root, 'd')
   const addressable = identifier !== undefined
   const pointer: AddressPointer = {
@@ -6853,11 +7291,12 @@ function buildChildObject(args: {
     // See the note above: nothing can be declared to act on a regular event, and an event read by its id
     // (`nevent`) may be an older version of its file, its changes unread, so it is offered none either.
     // A child drawn through an app that does not own its kind gets none: they are not its owner's (`childOwnersOf`).
-    actions: addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : [],
+    ...(addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : { actions: [] }),
     viaRecommendation,
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
     ...(archived ? { archived } : {}),
+    ...(unclaimed ? { unclaimed } : {}),
   }
 }
 
@@ -7131,7 +7570,7 @@ function containmentFor(
 
   for (const action of manifest.actions ?? []) {
     if (action.emits.toAddressOf !== 'self') continue
-    if (!asArray(action.appliesTo).includes(String(containerKind))) continue
+    if (!actionAppliesTo(action, { kind: containerKind })) continue
     return { childKind: action.emits.kind, linkTag: action.emits.setTag ?? 'a' }
   }
   return null
@@ -7631,7 +8070,8 @@ function buildCreationEvent(args: {
     return `"${declared.label}" takes a form: ${Object.keys(properties).join(', ')}.`
   }
 
-  const allowed = Object.keys(properties)
+  // The form's fields, as `resolveActions` offers them: one whose value this library does not know is never written.
+  const allowed = Object.keys(properties).filter((name) => !unknownValueOf(properties[name], args.vocabularies))
   for (const name of Object.keys(value)) {
     if (!allowed.includes(name)) {
       return `"${name}" is not a field of "${declared.label}" — it takes ${allowed.join(', ')}.`
@@ -7758,8 +8198,9 @@ export interface ActionEventArgs {
   address: string
   /**
    * The type of a named-type file (`kind:30852`), the `k` of its first
-   * record: a change to one says it in `K` (§6.2), and its address does not
-   * carry it. Not needed for the four base kinds.
+   * record: it says which of the app's actions are this file's (§7.3), a change
+   * says it in `K` (§6.2), and the address does not carry it. Only a comment is
+   * built without it. Not needed for the four base kinds.
    */
   type?: string
   /** Author of the object — needed for NIP-22's `P`/`p` tags. */
@@ -7853,8 +8294,9 @@ export interface ActionEventArgs {
  */
 export function buildActionEvent(args: ActionEventArgs): UnsignedActionEvent | string {
   const declared = args.manifest.actions?.find((a) => a.id === args.actionId)
-  if (declared && marksDeleted(declared, args)) return buildOneActionEvent(args)
-  if (declared?.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
+  // One that is no action is answered there, with a sentence, before anything reads what it emits.
+  if (!declared || !actionFormOf(declared, args.kind, args.manifest) || marksDeleted(declared, args)) return buildOneActionEvent(args)
+  if (declared.emits.listed === true && (declared.emits.kind === KIND_DELETION || isCreationAction(declared))) {
     return `"${declared.label}" is followed by a team command, so it is built with buildActionEvents.`
   }
   return buildOneActionEvent(args)
@@ -7944,18 +8386,22 @@ function buildOneActionEvent(args: ActionEventArgs): UnsignedActionEvent | strin
   const declared = manifest.actions?.find((a) => a.id === actionId)
   if (!declared) return `This app does not offer "${actionId}".`
 
-  const appliesTo = Array.isArray(declared.appliesTo) ? declared.appliesTo : [declared.appliesTo]
-  if (!appliesTo.includes(String(kind))) {
-    return `"${declared.label}" does not apply to a kind ${kind}.`
+  if (kind === KIND_NAMED_FILE && args.type === undefined) {
+    // A file whose type the caller did not pass: nothing says this action is for it. A comment is written the same on
+    // every file and names no type, so it needs none.
+    if (!appliesToANamedType(declared) || actionShapeOf(declared, kind, manifest) !== 'comment') {
+      return `"${declared.label}" was not saved: this file's type is not known.`
+    }
+  } else if (!actionAppliesTo(declared, { kind, namedType: args.type })) {
+    return kind === KIND_NAMED_FILE ? `"${declared.label}" is not an action for ${args.type}.` : `"${declared.label}" does not apply to a kind ${kind}.`
   }
+  if (!actionFormOf(declared, kind, manifest)) return `"${declared.label}" can’t be done from here.`
 
   // A `kind:5` Delete on a file kept in order: built as its `deleted` change, `true`, whatever the confirm passed (§7.3).
   if (marksDeleted(declared, args)) {
     if (replyTo) return `"${declared.label}" is not a comment, so it cannot reply to one.`
     if (args.prev === undefined) return `"${declared.label}" follows the file's last delete or restore, or its first record: pass its prev.`
     if (!records) return 'That app does not say how its records are written.'
-    // A file's change is a `kind:1851` (§6.2): never the kind a listing names, which could be a `kind:5` again or a profile.
-    if (records.changeKind !== KIND_FILE_CHANGE) return `"${declared.label}" is written as a kind ${KIND_FILE_CHANGE} change, which that app does not say it writes.`
     const asChange: ManifestAction = { ...declared, emits: { kind: KIND_FILE_CHANGE, field: DELETED_FIELD }, input: { type: 'string' } }
     return buildOneActionEvent({
       ...args,
@@ -8868,7 +9314,7 @@ async function countLiveChildren(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -9253,7 +9699,7 @@ export async function resolveFolderContents(
   const manifests = new Map<string, ResolvedManifest>()
   await Promise.all(
     [...byApp].map(async ([key, pointer]) => {
-      const resolved = await resolveManifest(pointer, query, cache)
+      const resolved = await resolveReading(pointer, query, cache)
       if (resolved) manifests.set(key, resolved)
     }),
   )
@@ -9318,7 +9764,7 @@ export async function resolveFolderContents(
       ),
     ].map(async (key) => {
       const [type, pubkey] = typeOfKey(key)
-      claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
+      claimedTypes.set(key, await resolveReading({ kind: KIND_NAMED_FILE, pubkey, identifier: '', relays: [] }, query, cache, type))
     }),
   )
   // A team listed in this one; a DM listed here is still never looked after.
@@ -9348,9 +9794,7 @@ export async function resolveFolderContents(
   // Whose app reads a parent outside this listing: its child's, when that app draws it.
   const manifestByAddress = new Map<string, Manifest>()
   for (const { address, pointer } of pointers) {
-    const root = events.find(
-      (e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue(e, 'd') === pointer.identifier,
-    )
+    const root = versionsOf(events, pointer)[0]
     // A named-type file is drawn by the app claiming its type; a signal only when asked for (above).
     const type = namedTypeOf(root)
     const resolved =
@@ -9363,8 +9807,8 @@ export async function resolveFolderContents(
           : type
             ? (claimedTypes.get(typeKey(type, pointer.pubkey)) ?? undefined)
             : undefined
-    // No app claims this kind, so there is no projection to draw it with.
-    if (!resolved) continue
+    // Whose type it is could not be read, or it is no file: no projection to draw it with.
+    if (!resolved || onNoList(root, resolved)) continue
     const projection = resolved.manifest.projections?.[String(pointer.kind)]
     if (!projection) continue
     // The disclosure rule. Absent, not "unavailable".
@@ -9372,7 +9816,7 @@ export async function resolveFolderContents(
 
     const records = foldRuleOf(resolved.manifest)
     const folded = foldChanges(
-      events.filter((e) => e.kind === records.changeKind && hasTagValue(e, records.targetTag, address)),
+      carrying(events, records.targetTag, address).filter((e) => e.kind === records.changeKind),
       records,
       root,
     )
@@ -9431,6 +9875,7 @@ export async function resolveFolderContents(
         folded,
         viaRecommendation: resolved.viaRecommendation,
         webTemplate: resolved.webTemplate,
+        unclaimed: resolved.unclaimed,
       }),
     })
   }

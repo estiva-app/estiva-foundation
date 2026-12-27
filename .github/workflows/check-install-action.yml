@@ -6,12 +6,9 @@ name: check install action
 # the repository's own workspace, twice: once as the jobs that miss the cache
 # see it, and once as the jobs that hit it.
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths: ['.github/actions/install/**', '.github/workflows/check-install-action.yml']
-  pull_request:
-    paths: ['.github/actions/install/**', '.github/workflows/check-install-action.yml']
+  workflow_call:
 
 concurrency:
   group: check-install-action-${{ github.ref }}

@@ -26,6 +26,7 @@ import {
   KIND_BARE_FILE,
   KIND_CHANNEL_METADATA,
 } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const KIND_MESSAGE = 9
 
@@ -34,7 +35,7 @@ const TALK_APP = 'a'.repeat(64)
 const LEDGER_APP = 'b'.repeat(64)
 const STAGING = 'c'.repeat(64)
 const PERSON = 'd'.repeat(64)
-const BOOK = 30870
+const BOOK = 30842
 const ENTRY = 30871
 const FOLDER = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const OTHER_FOLDER = '0e2f4c1a-5b6d-4e7f-8a9b-0c1d2e3f4a5b'
@@ -51,7 +52,8 @@ const event = (partial) => ({
   ...partial,
 })
 
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const query = async (filters) => {
     calls.push(filters)
@@ -361,7 +363,7 @@ test('only a creation of the declaring app’s own kind is borrowed', async () =
   */
   const ledger = ledgerManifest(LEDGER_APP, [
     { id: 'rename-folder', label: 'Rename', description: 'x', effect: 'writes', appliesTo: String(KIND_CHANNEL_METADATA), emits: { kind: 1851, field: 'name' }, input: { type: 'string' } },
-    { id: 'make-note', label: 'New note', description: 'x', effect: 'writes', appliesTo: String(KIND_CHANNEL_METADATA), emits: { kind: 30999 }, input: { type: 'object', properties: { title: { type: 'string' } } } },
+    { id: 'make-note', label: 'New note', description: 'x', effect: 'writes', appliesTo: String(KIND_CHANNEL_METADATA), emits: { kind: 30850 }, input: { type: 'object', properties: { title: { type: 'string' } } } },
     { id: 'archive-folder', label: 'Archive', description: 'x', effect: 'destructive', appliesTo: String(KIND_CHANNEL_METADATA), emits: { kind: 5 } },
   ])
   const { query } = countingRelay([talk, ledger, folder()])

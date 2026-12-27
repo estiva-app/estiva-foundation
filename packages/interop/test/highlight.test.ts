@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { buildActionEvent, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveManifest } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const TEAM = '7b32200c-e4c0-4216-b79a-8490fc05e0bd'
 const AGENT = 'a'.repeat(64)
@@ -75,7 +76,8 @@ function app(aspect: string, web: string, extra: Partial<SignedEvent> = {}): Sig
 }
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false
@@ -169,20 +171,21 @@ describe('a Journal entry resolves with no app claiming it', () => {
     assert.equal(found[ENTRY]?.noun, 'decision')
   })
 
-  it('leaves any other named type unresolved, as before', async () => {
+  it('reads any other named type plainly while no app claims it, never as a highlight', async () => {
     const invoice = event({ kind: 30852, tags: [['d', OTHER_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'INV-7']] })
-    assert.equal(await resolveForeignObject(INVOICE, relay([invoice])), null)
+    assert.equal((await resolveForeignObject(INVOICE, relay([invoice])))?.noun, 'invoice')
     const both = await resolveForeignObjects([INVOICE, ENTRY], relay([invoice, ...decision()]))
-    assert.equal(both[INVOICE], null)
+    assert.deepEqual([both[INVOICE]?.noun, both[INVOICE]?.unclaimed], ['invoice', true])
     assert.equal(both[ENTRY]?.noun, 'decision')
   })
 
-  it('draws a highlight linked by its event id, and no other named type', async () => {
+  it('draws a highlight linked by its event id, and another named type plainly', async () => {
     const [root, change] = decision()
     const invoice = event({ kind: 30852, tags: [['d', OTHER_ID], ['k', 'acme.invoice'], ['h', TEAM], ['set', 'title', 'INV-7']] })
     const events = [root!, change!, invoice]
     assert.equal((await resolveForeignEvent(root!.id, relay(events)))?.noun, 'decision')
-    assert.equal(await resolveForeignEvent(invoice.id, relay(events)), null)
+    const other = await resolveForeignEvent(invoice.id, relay(events))
+    assert.deepEqual([other?.noun, other?.slots.title?.value, other?.unclaimed], ['invoice', 'INV-7', true])
   })
 
   it('reads no manifest that claims 30852', async () => {

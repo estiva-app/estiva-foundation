@@ -4,9 +4,6 @@ name: check interop
 # `protocol` must not run `ui`'s jsdom tests, or a flaky UI test becomes a
 # blocked wire-format release.
 #
-# Known cost of `paths`: a PR touching no package never runs this job, so it
-# cannot be a *required* check that must report success.
-#
 # This file arrived late. `interop` was published through 0.6.0 with no check
 # workflow at all, so its suite ran on nobody's machine but the author's, and
 # `release` publishes on a tag without running tests. Four releases went out
@@ -14,14 +11,9 @@ name: check interop
 # never given one, and nothing reported its absence — a PR against it showed
 # "no checks", which reads like a repo that does not gate rather than a gap.
 
+# Called by gate.yml; .github/scripts/gate.mjs holds the paths this applies to.
 on:
-  push:
-    branches: [main]
-    paths:
-      ['packages/interop/**', 'packages/conversation/**', 'packages/protocol/**', '.github/workflows/check-interop.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
-  pull_request:
-    paths:
-      ['packages/interop/**', 'packages/conversation/**', 'packages/protocol/**', '.github/workflows/check-interop.yml', 'tsconfig.base.json', 'tsconfig.base.test.json']
+  workflow_call:
 
 concurrency:
   group: check-interop-${{ github.ref }}

@@ -953,3 +953,58 @@ describe('reconcile (NIP-77)', () => {
     assert.deepEqual(await outcome, { ok: true, need: [id(5)], have: [id(1)] })
   })
 })
+
+// What a read on the live connection tells the page's open tally about itself
+// (record a-page-open-timing-also-carries-its-slowest-relay-request).
+describe('the open tally hears what kind of relay request waits', () => {
+  const KEY = Symbol.for('estiva.open-tally')
+  function listen() {
+    const heard: { kind: string; ask: unknown; ended: boolean }[] = []
+    ;(globalThis as Record<symbol, unknown>)[KEY] = {
+      waiting(kind: string, ask: unknown) {
+        const entry = { kind, ask, ended: false }
+        heard.push(entry)
+        return () => {
+          entry.ended = true
+        }
+      },
+    }
+    return heard
+  }
+  const unlisten = () => delete (globalThis as Record<symbol, unknown>)[KEY]
+
+  it('a subscription asked before the socket is live says so, with the kinds its filters name and no other part of them', async () => {
+    const heard = listen()
+    try {
+      const h = harness()
+      h.relay.subscribe([{ kinds: [9, 1059], '#h': ['plantedteam'] }, { kinds: [30851], authors: ['plantedauthor'] }], () => {})
+      const s = await reachLive(h)
+      h.relay.subscribe([{ kinds: [7] }], () => {})
+      const relay = heard.filter((x) => x.kind === 'relay')
+      assert.deepEqual(relay[0]?.ask, { lane: 'live', beforeLive: true, kinds: [9, 1059, 30851] })
+      assert.deepEqual(relay[1]?.ask, { lane: 'live', beforeLive: false, kinds: [7] })
+      assert.doesNotMatch(JSON.stringify(heard), /planted/)
+      const subId = s.sentOf('REQ')[0]?.[1] as string
+      s.deliver(['EOSE', subId])
+      assert.equal(relay[0]?.ended, true)
+    } finally {
+      unlisten()
+    }
+  })
+
+  it('a catch-up says it is one, and whether the socket was live when it was asked', async () => {
+    const heard = listen()
+    try {
+      const h = harness()
+      void h.relay.reconcile({ kinds: [9], '#h': ['plantedteam'] }, [])
+      await reachLive(h)
+      void h.relay.reconcile({ kinds: [1111] }, [])
+      const relay = heard.filter((x) => x.kind === 'relay')
+      assert.deepEqual(relay[0]?.ask, { lane: 'catch-up', beforeLive: true, kinds: [9] })
+      assert.deepEqual(relay[1]?.ask, { lane: 'catch-up', beforeLive: false, kinds: [1111] })
+      assert.doesNotMatch(JSON.stringify(heard), /planted/)
+    } finally {
+      unlisten()
+    }
+  })
+})

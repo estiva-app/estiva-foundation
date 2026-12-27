@@ -223,7 +223,8 @@ describe('topics come newest activity first', () => {
     const activity = await readTopicActivity(query, topics, { nowSeconds: NOW, times })
     // No more requests than the read makes without keeping comments (one a level: three with this relay; 0.95.0 made five), each comment filter one page.
     assert.ok(calls.length <= 3, `${calls.length} requests`)
-    for (const f of calls.flat()) if ((f.kinds as number[]).includes(1111)) assert.ok(typeof f.limit === 'number' && f.limit <= 2, JSON.stringify(f))
+    // Never every comment of a file: each filter is a page (a wide one keeps each file's own newest, 2335526f).
+    for (const f of calls.flat()) if ((f.kinds as number[]).includes(1111)) assert.ok(typeof f.limit === 'number' && f.limit <= 1_000, JSON.stringify(f))
     assert.equal(activity.at.get(WIDGETS), T0 + 90)
     assert.deepEqual(activity.comments?.get(PAGE)?.map((e) => e.content), ['on the page'])
     assert.deepEqual(activity.comments?.get(PROJECT)?.map((e) => e.content), ['on the project'])
@@ -232,25 +233,25 @@ describe('topics come newest activity first', () => {
     assert.equal(activity.comments?.has(SUBSUBPAGE), false)
   })
 
-  it('asks one request a level of files under the listed ones, each holding every target still open, however many targets', async () => {
-    // 70 more topics, each with a message: with the three above, a filter for each in the first request.
+  it('asks many topics in a few wide filters, and a busy topic among them hides none of the others', async () => {
+    // 70 more topics, each with a message. One filter each made 70 relay statements (2335526f: 925 for Miky, 6–11 s).
     const more: ActivityTopic[] = Array.from({ length: 70 }, (_, i) => ({ address: `30840:${MIKY}:more-${i}-d`, createdAt: T0, folder: TEAM, files: [] }))
     const messages = more.map((topic, i) => message(topic.address, T0 + 100 + i))
+    // The first one is busy: 1,200 newer messages fill the shared filter's page on their own.
+    const busy = Array.from({ length: 1_200 }, (_, i) => message(more[0]!.address, T0 + 5_000 + i))
     // Widgets' newest changes are tidying: its last real one is three pages back, asked beside the levels below.
     const tidy = [0, 1, 2].map((i) => change(WIDGETS, `order:f${i}`, `a${i}`, T0 + 300 + i))
     const real = change(WIDGETS, 'summary', 'What Widgets is about', T0 + 250)
     // Two levels under the listed page: read only once the level above is.
     const deep = event({ kind: 1111, created_at: T0 + 30, tags: [['A', SUBSUBPAGE], ['h', LEAF_TEAM]] })
-    const { query, calls, times } = relayOver([...fileRoots, ...messages, ...tidy, real, deep], more)
+    const { query, calls, times } = relayOver([...fileRoots, ...messages, ...busy, ...tidy, real, deep], more)
     const activity = await readTopicActivity(query, [...topics, ...more], { nowSeconds: NOW, times })
-    // Level 0 and every first page; level 1, the found issue's and subpage's first pages and Widgets' second;
-    // level 2, the found sub-subpage's first page and Widgets' third. Before 0.96.0: eight.
-    assert.ok(calls.length <= 3, `${calls.length} requests`)
-    const widest = Math.max(...calls.map((filters) => filters.length))
-    assert.ok(widest >= topics.length + more.length, `${widest} filters in the widest request`)
+    const statements = calls.reduce((sum, filters) => sum + filters.length, 0)
+    assert.ok(statements < 40, `${statements} filters in ${calls.length} requests`)
+    assert.equal(activity.at.get(more[0]!.address), T0 + 5_000 + 1_199)
     assert.equal(activity.at.get(WIDGETS), T0 + 250)
     assert.equal(activity.at.get(TESTING), T0 + 30)
-    for (const [i, topic] of more.entries()) assert.equal(activity.at.get(topic.address), T0 + 100 + i)
+    for (const [i, topic] of more.entries()) if (i > 0) assert.equal(activity.at.get(topic.address), T0 + 100 + i)
   })
 
   it('an event dated ahead of the reader is taken at the reader\'s clock, so it cannot pin a topic first', async () => {

@@ -26,6 +26,7 @@ import {
 import { buildLevelChange, buildMembershipChange, buildMutedEvent, memberField, serializeMutedBlob } from '@estiva-app/conversation'
 import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
 import { timesOver } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const ME = 'a'.repeat(64)
 const THEM = 'b'.repeat(64)
@@ -152,7 +153,8 @@ const matches = (e: SignedEvent, f: Filter) => {
  * first record and current fields, a deleted file left out. Every request is
  * kept, as it was asked.
  */
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const calls: Filter[][] = []
   const query = async (filters: Record<string, unknown>[]) => {
     calls.push(filters as Filter[])
@@ -185,14 +187,6 @@ async function readTheLongWay(events: SignedEvent[], muted: ReadonlySet<string> 
   return { topics: yours, at: new Map(yours.map((t) => [t.address, activity.at.get(t.address)])), calls }
 }
 
-/**
- * The topics readTopics also answers: it reads them by the list read, which leaves a deleted one out, while the
- * lean read reads a deleted topic plain and hands it back marked deleted.
- */
-const standing = (topics: readonly ReadTopic[]) => topics.filter((t) => !t.object.deleted)
-const standingAt = (read: { topics: readonly ReadTopic[]; at: ReadonlyMap<string, number | undefined> }) =>
-  new Map(standing(read.topics).map((t) => [t.address, read.at.get(t.address)]))
-
 /** What both reads must agree on, topic by topic. */
 const drawn = (topic: ReadTopic) => ({
   address: topic.address,
@@ -213,14 +207,14 @@ describe('readYourTopics', () => {
     const events = [...world, mutedList([addressOf(echo)])]
     const lean = await readYourTopics(relay(events).query, ME, { decrypt, nowSeconds: NOW, times: relay(events).times })
     const long = await readTheLongWay(events, new Set([addressOf(echo)]))
-    // In it, made or added or a level chosen; not archived, muted, a space, left, or somebody else's.
+    // In it, made or added or a level chosen; not deleted, archived, muted, a space, left, or somebody else's.
     // Alpha and bravo both last moved by the comment on the issue (alpha lists its project): equal, by address.
     assert.deepEqual(
       lean.topics.map((t) => t.address),
-      [india, alpha, bravo, kilo, juliet].map(addressOf),
+      [india, alpha, bravo, juliet].map(addressOf),
     )
-    assert.deepEqual(standing(lean.topics).map(drawn), long.topics.map(drawn))
-    assert.deepEqual(standingAt(lean), long.at)
+    assert.deepEqual(lean.topics.map(drawn), long.topics.map(drawn))
+    assert.deepEqual(lean.at, long.at)
     assert.deepEqual([...(lean.muted ?? [])], [addressOf(echo)])
     // The viewer is in bravo by somebody else's change naming them, with what it lists resolved.
     const b = lean.topics.find((t) => t.address === addressOf(bravo))!
@@ -236,14 +230,37 @@ describe('readYourTopics', () => {
     assert.equal(lean.muted, undefined)
     assert.ok(lean.topics.some((t) => t.address === addressOf(foxtrot)))
     assert.ok(lean.topics.some((t) => t.address === addressOf(echo)))
-    assert.deepEqual(standing(lean.topics).map(drawn), long.topics.map(drawn))
-    assert.deepEqual(standingAt(lean), long.at)
+    assert.deepEqual(lean.topics.map(drawn), long.topics.map(drawn))
+    assert.deepEqual(lean.at, long.at)
+  })
+
+  it('says every topic a team marks as its own, one you are not in too, and with none of yours (PEE-127)', async () => {
+    // Hotel is somebody else's: never among yours, but a link to it still draws as a team's topic.
+    const marks = signed({ pubkey: RELAY, created_at: T0 + 1, kind: 30890, tags: [['d', TEAM], ['a', addressOf(foxtrot), '', 'space'], ['a', addressOf(hotel), '', 'space'], ['a', addressOf(alpha)]], content: '' })
+    const events = [...world, marks]
+    const lean = await readYourTopics(relay(events).query, ME, { decrypt, nowSeconds: NOW, times: relay(events).times })
+    assert.ok(!lean.topics.some((t) => t.address === addressOf(hotel)))
+    assert.deepEqual([...(lean.spaces ?? [])].sort(), [addressOf(foxtrot), addressOf(hotel)].sort())
+    const nobodys = [hotel, marks]
+    const none = await readYourTopics(relay(nobodys).query, ME, { decrypt, nowSeconds: NOW, times: relay(nobodys).times })
+    assert.deepEqual(none.topics, [])
+    assert.deepEqual([...(none.spaces ?? [])], [addressOf(hotel)])
   })
 
   it('leaves out a topic archived with its project, and keeps one under an open project', async () => {
     const lean = await readYourTopics(relay([...world]).query, ME, { decrypt, nowSeconds: NOW, times: relay([...world]).times })
     assert.ok(!lean.topics.some((t) => t.address === addressOf(delta)))
     assert.ok(lean.topics.some((t) => t.address === addressOf(india)), 'a topic under an open project stays')
+  })
+
+  it('leaves out a topic you deleted, and gives it back once it is restored (PEE-125)', async () => {
+    const gone = relay([...world])
+    const lean = await readYourTopics(gone.query, ME, { decrypt, nowSeconds: NOW, times: gone.times })
+    assert.ok(!lean.topics.some((t) => t.address === addressOf(kilo)))
+    assert.ok(!lean.at.has(addressOf(kilo)))
+    const back = relay([...world, change(kilo, 'deleted', '', T0 + 18)])
+    const restored = await readYourTopics(back.query, ME, { decrypt, nowSeconds: NOW, times: back.times })
+    assert.ok(restored.topics.some((t) => t.address === addressOf(kilo)))
   })
 
   it('by the list read, never asks for a parent project’s every change to see it archived', async () => {
@@ -283,8 +300,8 @@ describe('readYourTopics: the requests it makes', () => {
     const lean = await readYourTopics(query, ME, { decrypt, nowSeconds: NOW, times })
     const long = await readTheLongWay(events, new Set())
     assert.equal(lean.topics.length, 12)
-    assert.deepEqual(standing(lean.topics).map(drawn), long.topics.map(drawn))
-    assert.deepEqual(standingAt(lean), long.at)
+    assert.deepEqual(lean.topics.map(drawn), long.topics.map(drawn))
+    assert.deepEqual(lean.at, long.at)
     for (const request of calls) {
       const lists = request.filter((f) => f.fields).length
       assert.ok(lists === 0 || lists === request.length, 'a list read goes alone')

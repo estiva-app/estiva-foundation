@@ -23,6 +23,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObject, resolveForeignObjects, createProjectionCache } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const GARDENER = 'a'.repeat(64)
 const HELPER = 'c'.repeat(64)
@@ -42,7 +43,8 @@ const event = (partial) => ({
 })
 
 /** The fake relay, plus every set of filters it was asked. */
-function countingRelay(events) {
+function countingRelay(given) {
+  const events = withAppList(given)
   const calls = []
   const query = async (filters) => {
     calls.push(filters)
@@ -101,6 +103,36 @@ const change = (target, field, value, by = GARDENER) =>
   event({ kind: 1851, pubkey: by, tags: [['a', target], ['f', field], ['v', value]] })
 
 const titles = (card) => card.children.map((c) => c.slots.title.value)
+
+describe('cards drawn together', () => {
+  /** How often building `beds` cards from one answer reads the tags of one of its events: a change of the first plant. */
+  async function readsOfOneChange(beds) {
+    const names = [...Array(beds)].map((_, i) => `bed${i}`)
+    const events = [manifestOf(GARDEN)]
+    for (const name of names) {
+      events.push(bed(name), plant(`${name}-a`, name), plant(`${name}-b`, name), change(plantAddress(`${name}-b`), 'stage', 'flowering'))
+    }
+    const watched = change(plantAddress('bed0-a'), 'stage', 'fruiting')
+    const { tags } = watched
+    let reads = 0
+    let relayReading = false
+    Object.defineProperty(watched, 'tags', { enumerable: true, get: () => (relayReading || reads++, tags) })
+    const { query } = countingRelay([...events, watched])
+    const cards = await resolveForeignObjects(names.map(bedAddress), async (filters) => {
+      relayReading = true
+      const answered = await query(filters)
+      relayReading = false
+      return answered
+    })
+    assert.deepEqual(cards[bedAddress('bed0')].children.map((c) => c.slots.stage.value), ['fruiting', 'flowering'])
+    assert.equal(Object.values(cards).filter((card) => card.children.length === 2).length, beds)
+    return reads
+  }
+
+  test('do not walk the whole answer again for each card and child (EVE-10)', async () => {
+    assert.equal(await readsOfOneChange(60), await readsOfOneChange(2), 'sixty cards read an event of one of them as often as two do')
+  })
+})
 
 describe('a child moved to another parent', () => {
   test('is not on its old parent’s card, and is on neither card once moved to none', async () => {
@@ -254,7 +286,7 @@ describe('a child moved in (FOL-45)', () => {
   test('carries its own app’s actions, and a move naming a child that never came back costs no lookup', async () => {
     // LTX-2 review: a child’s actions are offered once its author’s kind resolves to the card’s app; that lookup
     // is asked only for a root the relay returned, since a move naming this parent is anyone’s to write.
-    const staged = { ...GARDEN, actions: [{ id: 'stage', label: 'Stage', appliesTo: String(PLANT), emits: { kind: 1851, field: 'stage' }, input: { type: 'string' } }] }
+    const staged = { ...GARDEN, actions: [{ id: 'comment', label: 'Comment', appliesTo: String(PLANT), emits: { kind: 1111, scope: 'address' }, input: { type: 'string' } }] }
     const STRANGER = 'd'.repeat(64)
     const events = [manifestOf(staged), bed('east'), bed('west'), plant('basil', 'east')]
     events.push(move(plantAddress('basil'), bedAddress('west'), HELPER))
@@ -262,7 +294,7 @@ describe('a child moved in (FOL-45)', () => {
     const relay = countingRelay(events)
     const west = await resolveForeignObject(bedAddress('west'), relay.query)
     assert.deepEqual(titles(west), ['basil'])
-    assert.deepEqual(west.children[0].actions.map((a) => a.field), ['stage'])
+    assert.deepEqual(west.children[0].actions.map((a) => a.id), ['comment'])
     const askedOf = relay.calls.flat().filter((f) => f.kinds?.includes(31989)).flatMap((f) => f.authors ?? [])
     assert.ok(!askedOf.includes(STRANGER), 'no manifest lookup for the author of a child that never came back')
   })

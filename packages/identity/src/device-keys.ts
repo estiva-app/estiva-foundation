@@ -26,7 +26,11 @@ import {
   type DeviceSignerTransport,
   type FrameHost,
 } from './device-signer.js'
+import type { ComeBack } from './client.js'
+import { watchForReturn } from './come-back.js'
 import { deviceFirst, type DeviceFirst, type Nip44Fetch } from './device-first.js'
+import { online } from './page-wake.js'
+import { SignerNoAnswer } from './signer.js'
 import type { KeyValueStore } from './shell.js'
 
 declare const URL: {
@@ -60,6 +64,20 @@ export interface DeviceKeysOptions {
    * says the reason and roughly when, never the key, the content or who.
    */
   onLost?: (lost: Error) => void
+  /**
+   * Why this page could not sign on the device, for the app's error reports (PEEKS-26): the signer stayed silent and
+   * a request failed (`DeviceSignerSilent`), or the key does not open on devices and the page signs through Estiva
+   * ID (`SigningThroughEstivaId`). Each has its own name, so a reporter that drops repeats keeps both. The error says
+   * the reason only, never the key, the content or who. Once per page per reason, but a silence is told again, as the
+   * same error, when the signer next answers, a refusal included: told while the network was away, the first was lost.
+   */
+  onSignerReport?: (report: Error) => void
+  /**
+   * The signer says the person is not signed in to Estiva ID on this browser
+   * (or holds another person's key): end the app's own sign-in now, without
+   * renewing its token, and show its sign-in screen (SPEC §4.3, §4.4).
+   */
+  onSignedOut?: () => void
   /** For tests. */
   now?: () => number
   fetch?: Nip44Fetch
@@ -71,7 +89,12 @@ export interface DeviceKeys {
   decrypt(ciphertext: string, token: string): Promise<string>
   /** The Continue card's address while a request waits on the key; `null` when none does. */
   lockedUrl(): string | null
-  /** Called whenever {@link lockedUrl} changes. Returns the unsubscribe. */
+  /**
+   * Whether a request has met silence and the signer is being asked again: a screen still loading says it is waiting
+   * (PEEKS-26). False again once every such request is answered or has failed.
+   */
+  signerSilent(): boolean
+  /** Called whenever {@link lockedUrl} or {@link signerSilent} changes. Returns the unsubscribe. */
   subscribe(listener: () => void): () => void
   /**
    * Safari (and every browser on iPhone) keeps an app's frame storage apart from
@@ -84,11 +107,14 @@ export interface DeviceKeys {
   /** Signed out from the app: the key is expected to be gone, so a later lock is no loss. Only on that click. */
   forgetKeyAnswered(): void
   /**
-   * On the app's sign-in screen: load the signer once, so on Safari, where the
-   * key sits in the app's own frame storage, a sign-out of Estiva ID also wipes
-   * it there (its first check hears the sign-in ended). Returns the cleanup.
+   * On the app's sign-in screen. Returns the cleanup.
+   *
+   * - The app goes back by itself once the person it was open for is signed in again here ({@link watchForReturn}),
+   *   when `back` says who that was (`EstivaIdClient.comeBack`).
+   * - On Safari, where the key sits in the app's own frame storage, loading the signer also wipes it there after a
+   *   sign-out of Estiva ID: its first check hears the sign-in ended.
    */
-  checkWhileSignedOut(): () => void
+  checkWhileSignedOut(back?: ComeBack): () => void
 }
 
 /** Coarse enough to say nothing about the person, fine enough to tell a restart from Safari's 7-day limit. */
@@ -129,7 +155,16 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     if (locked === url) return
     if (url !== null && !isOurs(url)) return
     locked = url
-    for (const listener of listeners) listener()
+    tellListeners()
+  }
+  function tellListeners(): void {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch {
+        // One screen's failure never stands between the others, or a request, and the key.
+      }
+    }
   }
 
   const keyOpensInFrame = () => opensInFrame(options.userAgent())
@@ -164,6 +199,15 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     setLocked(url)
   }
 
+  // Told before the sign-in goes: after it the app has nothing to send a report with.
+  const onSignedOut =
+    options.onSignedOut &&
+    (() => {
+      tellSilenceAgain()
+      options.onSignedOut?.()
+    })
+
+  let silent = false
   let made: DeviceSigner | undefined
   function signerHere(): DeviceSigner | undefined {
     if (made) return made
@@ -173,6 +217,12 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       onLocked: lockedHere,
       // Only once every request that met the lock has its answer: another request finishing says nothing about the key.
       onUnlocked: unlockedHere,
+      // The signer's own check found the sign-in gone: the app hears it now, not at its next read (8f51dd07).
+      ...(onSignedOut ? { onSignedOut } : {}),
+      onSilent: (now) => {
+        silent = now
+        tellListeners()
+      },
     })
     return made
   }
@@ -187,7 +237,31 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
       signViaEstivaId: options.signViaEstivaId,
       ...(options.waiting ? { waiting: options.waiting } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(onSignedOut ? { onSignedOut } : {}),
+      onNoAnswer: () => {
+        if (unanswered) return
+        unanswered = named('DeviceSignerSilent', 'device signer did not answer')
+        // With no network nothing can be sent: the report waits for the signer's next answer.
+        if (online()) report(unanswered)
+      },
+      onFallback: (why) => {
+        // A page the signer does not answer on (a preview, a local build) is meant to: nothing to report.
+        if (why === 'not_on_device')
+          report(named('SigningThroughEstivaId', 'signing through Estiva ID: key not on devices'))
+      },
     }))
+
+  /** This page's first silence, and whether it was told again once the signer answered. */
+  let unanswered: Error | undefined
+  let toldAgain = false
+  const named = (name: string, reason: string): Error => Object.assign(new Error(reason), { name })
+  function report(error: Error): void {
+    try {
+      options.onSignerReport?.(error)
+    } catch {
+      // Reporting never stands between the person and the page.
+    }
+  }
 
   /** A note in the app's own storage that the key answered here: a lock after it, with no sign-out since, means Safari lost it. */
   function noteAnswered(): void {
@@ -198,20 +272,32 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
     }
   }
 
-  const answered = <T>(answer: Promise<T>): Promise<T> =>
-    answer.then((result) => {
+  /** The signer answered, if only to refuse: a silence before it is told again, now that the report can go out. */
+  function tellSilenceAgain(): void {
+    if (!unanswered || toldAgain) return
+    toldAgain = true
+    report(unanswered)
+  }
+
+  const answered = <T>(answer: Promise<T>): Promise<T> => {
+    answer.then(tellSilenceAgain, (error: unknown) => {
+      if (!(error instanceof SignerNoAnswer)) tellSilenceAgain()
+    })
+    return answer.then((result) => {
       noteAnswered()
       // An answer the key gave proves it open, even if the signer has not yet retried a held request (a frame
       // that missed the tap's word does so at its next check): the card goes now. A refusal proves nothing.
       if (!keys().viaEstivaId) unlockedHere()
       return result
     })
+  }
 
   return {
     sign: (unsigned, token, expectedPubkey) => answered(keys().sign(unsigned, token, expectedPubkey)),
     encrypt: (plaintext, token) => answered(keys().encrypt(plaintext, token)),
     decrypt: (ciphertext, token) => answered(keys().decrypt(ciphertext, token)),
     lockedUrl: () => locked,
+    signerSilent: () => silent,
     subscribe(listener) {
       listeners.add(listener)
       return () => {
@@ -227,7 +313,18 @@ export function deviceKeys(options: DeviceKeysOptions): DeviceKeys {
         // No storage.
       }
     },
-    checkWhileSignedOut() {
+    checkWhileSignedOut(back) {
+      if (options.signerAnswersHere() && back?.person()) {
+        return watchForReturn({
+          back,
+          openSigner: (onSignedIn) =>
+            deviceSigner({
+              transport: options.transport ? options.transport() : frameTransport(origin, options.frames),
+              onLocked: () => {}, // Nothing this signer is asked needs the key.
+              onSignedIn,
+            }),
+        })
+      }
       // Elsewhere the key sits in Estiva ID's own storage, which its sign-out wipes itself: no extra load.
       if (!options.signerAnswersHere() || !keyOpensInFrame()) return () => {}
       const frame = options.frames.createFrame()

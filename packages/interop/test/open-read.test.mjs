@@ -19,6 +19,7 @@ import * as interop from '../dist/index.js'
 
 const { resolveForeignObject, resolveForeignObjects, filesOf } = interop
 import { timesOver } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const OWNER = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -71,7 +72,8 @@ const plain = (events) => async (filters) =>
  * A relay with §6.13's read: a request is all `fields` or none, and a deleted file is left out. Its query carries the
  * times read (`withTimes`) unless `times` is false.
  */
-const opening = (events, { times = true } = {}) => {
+const opening = (given, { times = true } = {}) => {
+  const events = withAppList(given)
   const asked = []
   const timesRead = timesOver(events)
   const read = async (filters) => {

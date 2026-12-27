@@ -82,7 +82,9 @@ export {
   type RenewalHandlers,
   type RenewalSchedule,
   type Renewal,
+  type ComeBack,
   SignInError,
+  SignedInAsSomeoneElse,
   createEstivaId,
 } from './client.js'
 
@@ -105,6 +107,7 @@ export {
   type FrameHost,
   DEVICE_ANSWER_MS,
   DEVICE_LOAD_MS,
+  DEVICE_RETRY_MS,
   DEVICE_STALL_MS,
   DeviceSignerRefused,
   DeviceSignerSignedOut,
@@ -127,6 +130,16 @@ export {
   type DeviceFirstOptions,
   type Nip44Fetch,
   Nip44Refused,
+  Nip44SignedOut,
+  SignedOutOfEstivaId,
   deviceFirst,
+  signedOutOfEstivaId,
   statusForReason,
 } from './device-first.js'
+export {
+  type SignedOutPageOptions,
+  SIGNED_OUT_PAGE_LIMIT_MS,
+  SIGNED_OUT_PAGE_MARKER,
+  runSignedOutPage,
+} from './signed-out-page.js'
+export { SIGN_OUT_NOTE, isStartingOver, leaveSignOutNote, signOutNote, signOutNoteCookie, watchSignOutNote, type WatchedPage } from './sign-out-note.js'

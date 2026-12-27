@@ -36,6 +36,7 @@ import {
   CLOSED_WIDGETS,
 } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const SIGNER = 'c'.repeat(64)
@@ -120,7 +121,8 @@ const events: SignedEvent[] = [
   }),
 ]
 
-function relay(all: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const all = withAppList(given)
   return async (filters: Record<string, unknown>[]) => {
     const out: SignedEvent[] = []
     for (const filter of filters) {

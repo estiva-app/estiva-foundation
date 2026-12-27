@@ -15,6 +15,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveForeignObject, buildActionEvent, stageTagFor } from '../dist/index.js'
+import { withAppList } from './appList.ts'
 
 const AUTHOR = 'a'.repeat(64)
 const PROJECT = 30850
@@ -60,7 +61,7 @@ const manifest = (actions, extra) =>
 
 const object = event({ kind: PROJECT, tags: [['d', 'p1'], ['title', 'A project']] })
 
-const relay = (events) => async (filters) =>
+const relay = (given, events = withAppList(given)) => async (filters) =>
   events.filter((e) =>
     filters.some((f) => {
       if (f.kinds && !f.kinds.includes(e.kind)) return false

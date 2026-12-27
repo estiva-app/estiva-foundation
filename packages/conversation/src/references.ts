@@ -74,6 +74,8 @@ export interface ReferenceCandidate {
    * priority — after every row that is not, on an equal match (Miky, 2026-10-03).
    */
   archived?: boolean
+  /** A team marks this topic as its own: the app draws its row with a #. Set by `referenceFiles`, never by a source of rows. */
+  space?: boolean
   /** When it was written or last read, in seconds — newer first within a tier. */
   at?: number
 }

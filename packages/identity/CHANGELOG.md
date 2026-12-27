@@ -1,5 +1,47 @@
 # @estiva-app/identity
 
+## 0.15.0 — 2026-12-23
+
+- An app on its sign-in screen goes back by itself once the person it was open for is signed in again on this browser, after one tap in any app (PEEKS-32; SPEC §4.4). Pass `client.comeBack(() => returnTo)` to `deviceKeys().checkWhileSignedOut(back)` on that screen, except for a reason a sign-in cannot clear (`isRecoverable`). It asks the signer who is signed in when the screen appears, when the tab is looked at again, and when the signer says unasked that somebody signed in (`{ result: "signed_in" }` with no id, SPEC §4.3). It leaves with `prompt=none`, for that person only, and not again after a return that failed until there is a new sign-in or a click. Without the argument nothing changes.
+- `createEstivaId`: whom the app was open for is kept under `<keyPrefix>.openFor` once the sign-in ends (`clearSession`, a refused renewal). `beginSignOut` removes it, and `<keyPrefix>.returnAs` in the per-tab store. An app that clears its storage for a sign-out elsewhere must remove both too, so that nothing of the person stays and the app then waits for a click.
+- `completeSignIn` throws `SignedInAsSomeoneElse`, and keeps nothing, when an automatic return finds another person signed in. It carries `returnTo`: show the ordinary sign-in screen there, not a failure.
+- `deviceSigner`: `connect()` and `onSignedIn`.
+
+## 0.14.1 — 2026-12-23
+
+- `deviceSigner`, `deviceFirst` and `deviceKeys`: an encrypt or decrypt is one request to the signer, not two (PEEKS-22). Who is signed in is asked once per page and shared with signing, as SPEC §4.3 says; each encrypt and decrypt then names the app's own pubkey as the peer. An account switched in another tab is still signed out: the signer refuses a peer that is not its person (`peer_not_allowed`), and `encryptToSelf` and `decryptFromSelf` called with a pubkey report that as `DeviceSignerSignedOut`. Without a pubkey they ask who is signed in each time, as before.
+
+## 0.14.0 — 2026-12-23
+
+- `runSignedOutPage`: an app's own signed-out page, which the identity service sends the tab through at a sign-out, so a sign-out anywhere clears what this app keeps in the browser, open or closed (LEAFO-12; SPEC §4.4). It clears only when the identity service sent the tab, holds the tab for at most half a second (`SIGNED_OUT_PAGE_LIMIT_MS`), and always sends it back to `/logout/next`. The page carries `<meta name="signed-out-page" content="1">` (`SIGNED_OUT_PAGE_MARKER`), which the identity service reads before it sends the tab there.
+- `leaveSignOutNote`, `signOutNote`: a cookie on the domain the identity service shares with its apps, so an app a sign-out could not reach (it did not answer, or there was no network) learns of it as it opens and clears before it draws.
+- `watchSignOutNote`: the same for a page that is already open, or that the browser brings back; it clears and starts over within five seconds. An app that asks "Leave site?" checks `isStartingOver` first.
+
+## 0.13.1 — 2026-12-18
+
+- `deviceSigner`: "Try again" pressed while an older request still waits on a signer page that does not answer is signed once Estiva ID is back (PEEKS-26). It failed with the older request: requests shared the older one's check of who is signed in, and the new request was never given a page loaded after it was asked. Now a request made after a silence makes its own check, and one still silent when the loaded page has had its 15 s is sent to a new page. Each request still fails in its own time when nothing answers.
+- `deviceFirst`: each encrypt and decrypt compares the signer's person with the app's sign-in, from the answer it already asks for; the separate check before the first one is gone. `encryptToSelf` and `decryptFromSelf` take the pubkey to compare with as an optional second argument.
+
+## 0.13.0 — 2026-12-18
+
+- `deviceKeys`: `signerSilent()`, true while a request has met silence and is being asked again; `subscribe` hears each change. An app still loading says "Wait a moment…" on it (PEEKS-26). `deviceSigner` gains `onSilent` for the same.
+- `deviceKeys`: the two `onSignerReport` errors have their own names, `DeviceSignerSilent` and `SigningThroughEstivaId`: built on one line, the second was dropped as a repeat of the first. A silence is told when it happens, if the browser is online, and again, as the same error, when the signer next answers. With `@estiva-app/platform` 0.28.1, whose reporter sends an error again when its first report could not go out, a laptop that woke with no network still reports it.
+- `SignerNoAnswer` from a silent signer reads "Estiva ID did not answer. Try again.", for the screens that show an error's own words.
+
+## 0.12.0 — 2026-12-18
+
+- `deviceFirst` and `deviceKeys`: a signer that stays silent on an address it answers for fails the request with `SignerNoAnswer`, which the app shows as a failed load, and the page keeps asking the device (PEEKS-26; SPEC §4.3: silence is unreachable, never absent). Estiva ID's `/sign` and `/nip44/*` are asked only on an address the app's own list says the signer does not answer (a preview, a local build) and on `not_on_device`. A request that names no person, on a page whose sign-in has ended meanwhile, is refused as signed out (`SignedOutOfEstivaId`) where the signer answers.
+- `deviceSigner` and `frameTransport`: a request with no answer after 5 s (30 s if the signer has answered on this page) loads the signer's page again, in a new frame, and is sent again under a new id; it fails if the new page is silent too, 15 s after it loaded (`DEVICE_RETRY_MS`). The network or the tab coming back while a request has met silence, and the first request after a failure, ask a new page at once. A page holding a request that waits on the passkey tap is never loaded again. `DeviceSignerTransport.reload` is optional; without it silence is final at the first deadline, as before.
+- `deviceKeys`: `onSignerReport(error)`, once per page per reason, for the app's error reports: `device signer did not answer`, or `signing through Estiva ID: key not on devices`. The reason only, never the key, the content or who. `deviceFirst` gains `onNoAnswer` for the same.
+
+## 0.11.0 — 2026-12-17
+
+- `deviceSigner` and `deviceKeys`: `onSignedOut` is also called when the signer says **unasked** that the person is no longer signed in to Estiva ID on this browser — `{ error: "not_signed_in" }` with no id, sent when the signer's own check (the tab back in view, coming online, every few minutes) finds the sign-in gone (SPEC §4.3; 8f51dd07). An app with nothing to ask the signer, Leaf back in view, now shows its sign-in screen at once instead of at its next read. `frameTransport` passes a message without an id from the frame; any other such message is ignored. `onSignedOut` may be called more than once, and beside requests refused the same way: keep it idempotent.
+
+## 0.10.0 — 2026-12-17
+
+- `deviceFirst` and `deviceKeys`: the signer's "not signed in" (or another person's key) is now `SignedOutOfEstivaId` when signing and `Nip44SignedOut` when encrypting or decrypting, told apart with `signedOutOfEstivaId(error)`, and `onSignedOut` is called on each such answer. Both still carry the old names (`SignerTokenExpired`, `Nip44Refused` 401), so code that reads them as an ended sign-in keeps doing so. An app ends its sign-in on them **without renewing its token**: the token renews fine, because a refresh token lives with the sign-in on the server and not with the browser's cookie, so renewing and asking again only meets the same answer (SPEC §4.3; 77d13eb4).
+
 ## 0.9.0 — 2026-12-14
 
 - `deviceKeys`: what an app needs to sign and decrypt on the person's device, moved here from Peek so Ship and Leaf use the same (PEEKS-7). It makes the signer when first needed (only on a registered app's own address), keeps the Continue card's address while a request waits on the key (`lockedUrl`, `subscribe`), takes it away once the key answers, tells Safari's tap-in-the-app's-frame (`keyOpensInFrame`, `tapFrameUrl`), wipes Safari's frame copy on the sign-in screen (`checkWhileSignedOut`), and reports a key that answered here and was then lost, once per page (`onLost`, `forgetKeyAnswered` on sign-out).

@@ -521,6 +521,40 @@ test('the trail keeps the last ten steps, and a screen opened twice in a row onc
   assert.ok(!trail.some((step: { screen?: string }) => step.screen === '/app/desk'))
 })
 
+test('an error whose report could not go out is sent when it is told again, and a crash loop offline tries twice at most', async () => {
+  let offline = true
+  const tried: string[] = []
+  const { reporter } = harness({
+    fetch: async (_url: string, init: { body: string }) => {
+      tried.push(offline ? 'failed' : JSON.parse(init.body).error.message)
+      if (offline) throw new TypeError('Failed to fetch')
+      return { ok: true, status: 200 }
+    },
+  })
+  const crash = chromeCrash('x is not a function')
+  reporter.report(crash)
+  await flush()
+  offline = false
+  reporter.report(crash)
+  reporter.report(crash)
+  await flush()
+  assert.deepEqual(tried, ['failed', 'x is not a function'])
+
+  offline = true
+  tried.length = 0
+  const { reporter: looping } = harness({
+    fetch: async () => {
+      tried.push('failed')
+      throw new TypeError('Failed to fetch')
+    },
+  })
+  for (let i = 0; i < 20; i++) {
+    looping.report(crash)
+    await flush()
+  }
+  assert.equal(tried.length, 2)
+})
+
 test('a failed send is dropped and never throws into the page', async () => {
   const { reporter } = harness({
     fetch: async () => {

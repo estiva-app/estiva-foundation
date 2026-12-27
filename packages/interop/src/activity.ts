@@ -43,6 +43,7 @@ import { folderOf, KIND_MESSAGE, type QueryFn, type TimesFn } from './projection
 export type { TimesFn } from './projection.js'
 import { answeredByEach, answers, firstPages, nextPages, readAll, type ReadTopic } from './topics.js'
 import { fieldsSetBy } from './fields.js'
+import { newestPerValue, type ValueAsk } from './newestPerValue.js'
 import { LISTED_WATCH_REBUILD_MS, MAX_FILTERS_PER_REQ, openWhenKnown } from './listedConversations.js'
 
 const KIND_CHANGE = 1851
@@ -261,6 +262,47 @@ function filesUnder(parents: readonly string[]): FilesUnder {
   return walk
 }
 
+/**
+ * A tick's filters, sent so the relay runs few statements (2335526f). The relay
+ * runs one statement per filter, four at a time: a topic list naming 460 files
+ * asked about 925 one-value filters, 6–11 s for Miky on 21 Dec 2026. A filter
+ * that names one value of one tag and asks its newest few (`kinds`, the tag,
+ * `limit`, nothing else) goes with the others of its limit as wide filters
+ * ({@link newestPerValue}), and each still gets its own newest `limit`, so a
+ * busy file hides no quiet one. Any other filter (a page further back, the
+ * files under a listed one) is sent as it is, beside them.
+ */
+async function askTogether(query: QueryFn, filters: readonly Record<string, unknown>[]): Promise<SignedEvent[]> {
+  const byLimit = new Map<number, ValueAsk[]>()
+  const alone: Record<string, unknown>[] = []
+  for (const filter of filters) {
+    const ask = oneValueAsk(filter)
+    if (!ask) {
+      alone.push(filter)
+      continue
+    }
+    const limit = filter.limit as number
+    byLimit.set(limit, [...(byLimit.get(limit) ?? []), ask])
+  }
+  const pages = await Promise.all([
+    alone.length > 0 ? query(alone) : Promise.resolve([] as SignedEvent[]),
+    ...[...byLimit].map(([limit, asks]) => newestPerValue(query, asks, limit)),
+  ])
+  const byId = new Map<string, SignedEvent>()
+  for (const page of pages) for (const event of page) byId.set(event.id, event)
+  return [...byId.values()]
+}
+
+/** The {@link ValueAsk} a filter is, when it names one value of one tag and asks its newest few, and nothing else. */
+function oneValueAsk(filter: Record<string, unknown>): ValueAsk | null {
+  const keys = Object.keys(filter)
+  const tags = keys.filter((key) => key.startsWith('#'))
+  if (keys.length !== 3 || tags.length !== 1 || !Array.isArray(filter.kinds) || typeof filter.limit !== 'number') return null
+  const values = filter[tags[0]!]
+  if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== 'string') return null
+  return { tag: tags[0] as `#${string}`, value: values[0], kinds: filter.kinds as number[] }
+}
+
 /** One thing to find the newest counting event of: a filter, the file it is on, and the topics its answer is news for. */
 interface Probe {
   filter: Record<string, unknown>
@@ -281,14 +323,12 @@ interface Probe {
  * pages); then each tick the next level, the first page of each file the
  * level before found, and every target still open, from older events. A
  * target whose newest events are all tidying is asked again from older ones,
- * up to a few pages. No filter names a team (`#h`), the only values a relay
- * caps per request, so however many filters a tick holds it is one request:
- * a topic list with one level of files under it is about four.
+ * up to a few pages. A tick's one-value targets go out as a few wide filters
+ * ({@link askTogether}), each target still answered its own newest page.
  *
- * Measured 9 Nov 2026 on production over the 47 topics the agent can read
- * (Miky is in 24 of them): about 1.9 MB in 7 requests, 1 s. Most of it is the
- * newest text save of a file, which carries the whole text, and the roots of
- * the issues under listed projects.
+ * Measured 21 Dec 2026 on production over the 142 topics and 96 listed files
+ * the agent can read: 19 filters in 7 requests, 3.1 s, the slowest request
+ * 1.2 s (one filter a target: 1,114 filters, 8.6 s, the first request 7 s).
  *
  * `query` answers each filter as one request would, honouring `limit` and
  * `until` (the apps' viewer query does). A failed read rejects.
@@ -372,8 +412,7 @@ export async function readTopicActivity(
   const opened = (probes: readonly Probe[]): Open[] => probes.map((probe) => ({ probe, filter: { ...probe.filter, limit: FIRST_PAGE }, round: 0 }))
   let open = opened(first)
   while (under.asking.length > 0 || open.length > 0) {
-    const asked = [...under.asking, ...open.map((o) => o.filter)]
-    const events = await query(asked)
+    const events = await askTogether(query, [...under.asking, ...open.map((o) => o.filter)])
     const found = under.heard(events)
     // Parents come before their children in a level, so a page two levels down inherits its topics.
     for (const { parent, file, at: created } of found) {

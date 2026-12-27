@@ -8,9 +8,13 @@
  * and what to do when that signer is not there:
  *
  * - **`not_on_device`** (this person's key does not open on devices yet) and
- *   **no answer** (a preview or local address is no registered app): from then
- *   on this page asks Estiva ID, as it did before. Sticky for the page's life,
- *   so a missing signer costs one wait, not one per request.
+ *   **no signer** (the app's own address list says the signer does not answer
+ *   on this address: a preview or a local build): from then on this page asks
+ *   Estiva ID, as it did before. Sticky for the page's life.
+ * - **silence** from a signer that answers on this address: it is unreachable
+ *   for now (a laptop waking with no network, a slow sign-in check), never
+ *   absent. The request fails with {@link SignerNoAnswer}, which the app shows
+ *   as a failed load, and Estiva ID is never asked instead (PEEKS-26, SPEC §4.3).
  * - **signed out**: the app's sign-in has ended. Signing says so with
  *   {@link SignerTokenExpired}, which the app already meets on a `/sign` 401;
  *   decrypting with {@link Nip44Refused} 401.
@@ -40,6 +44,46 @@ export class Nip44Refused extends Error {
     super(message)
     this.name = 'Nip44Refused'
   }
+}
+
+/**
+ * The signer on the device says the person is not signed in to Estiva ID on
+ * this browser, or holds someone else's key (SPEC §4.3: the app treats its own
+ * sign-in as ended, §4.4).
+ *
+ * A {@link SignerTokenExpired} still, so code that reads an expired token as an
+ * ended sign-in keeps doing so, under the same name. It is not an expired
+ * token, though: the app's own token renews fine, because a refresh token lives
+ * with the sign-in on the server and not with the browser's cookie. Renewing
+ * and asking again only meets the same answer (77d13eb4, 17 Dec: Edge dropped
+ * Estiva ID's cookie overnight; Ship and Leaf said "Could not load" on every
+ * wake, and Peek renewed about 20 times a minute). Tell it apart with
+ * {@link signedOutOfEstivaId} and end the sign-in without renewing.
+ */
+export class SignedOutOfEstivaId extends SignerTokenExpired {
+  readonly signedOut = true
+  constructor() {
+    super()
+    this.message = 'Signed out of Estiva ID on this browser'
+  }
+}
+
+/** The same answer to an encrypt or decrypt: a 401 under the name the app already classifies on. */
+export class Nip44SignedOut extends Nip44Refused {
+  readonly signedOut = true
+  constructor() {
+    super(401, 'Signed out of Estiva ID on this browser')
+  }
+}
+
+/** Whether `error` is the signer's "not signed in" (or another person's key), on which an app ends its sign-in without renewing. */
+export function signedOutOfEstivaId(error: unknown): boolean {
+  // The marker too, not only instanceof: an app bundling two copies of this package gets the other copy's class.
+  return (
+    error instanceof SignedOutOfEstivaId ||
+    error instanceof Nip44SignedOut ||
+    (error instanceof Error && (error as { signedOut?: unknown }).signedOut === true)
+  )
 }
 
 /** The status Estiva ID's `/sign` and `/nip44/*` give for a reason the signer reports. */
@@ -75,8 +119,20 @@ export interface DeviceFirstOptions {
   fetch?: Nip44Fetch
   /** The pubkey this app's own sign-in holds, for what an app signs or decrypts without naming one. */
   pubkey?: () => string | undefined
-  /** Tells that this page now asks Estiva ID (once). */
+  /** Tells that this page now asks Estiva ID (once): the key is not on devices, or no signer answers on this address. */
   onFallback?: (why: 'not_on_device' | 'no_answer') => void
+  /**
+   * The signer on the device stayed silent, even after its page was loaded again, and a request failed (PEEKS-26).
+   * Called on each such failure; the app reports it once, by its reason and roughly when.
+   */
+  onNoAnswer?: () => void
+  /**
+   * The signer said the person is not signed in to Estiva ID on this browser
+   * (or holds another person's key): the app ends its own sign-in now and shows
+   * its sign-in screen (SPEC §4.3, §4.4). Called on each such answer, before the
+   * request rejects with {@link SignedOutOfEstivaId} or {@link Nip44SignedOut}.
+   */
+  onSignedOut?: () => void
 }
 
 export interface DeviceFirst {
@@ -89,22 +145,6 @@ export interface DeviceFirst {
 
 export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
   let fallen = false
-  let answered = false
-
-  // Whose key the signer holds is compared with the app's own sign-in once, before anything is encrypted or
-  // decrypted (SPEC §4.3): a person who switched accounts in another tab is signed out here, not read as someone else.
-  const checked = new Map<string, Promise<void>>()
-  const sameAsSignIn = (signer: DeviceSigner, pubkey: string): Promise<void> => {
-    let found = checked.get(pubkey)
-    if (!found) {
-      found = signer.getPublicKey().then((theirs) => {
-        if (theirs !== pubkey) throw new DeviceSignerSignedOut()
-      })
-      found.catch(() => checked.delete(pubkey))
-      checked.set(pubkey, found)
-    }
-    return found
-  }
 
   /** Whose sign-in this app holds: the caller's, else the event's, else the app's own. */
   const signedInAs = (given?: string): string | undefined => given || options.pubkey?.() || undefined
@@ -139,23 +179,25 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     const signer = device()
     if (!signer) return undefined
     try {
-      const result = await run(signer)
-      answered = true
-      return result
+      return await run(signer)
     } catch (error) {
       if (error instanceof DeviceSignerNotOnDevice) {
         fallBack('not_on_device')
         return undefined
       }
       if (error instanceof DeviceSignerNoAnswer) {
-        // Only a signer that never answered on this page is no signer for it (a preview, no registered app).
-        // One that has answered and then stalled is slow: asking Estiva ID now would show it what the person signs.
-        if (answered) throw new SignerNoAnswer()
-        fallBack('no_answer')
-        return undefined
+        // The app built this signer because it answers on this address: silence means unreachable, not absent.
+        // Asking Estiva ID now would have it sign and read for a person whose key is on this device (PEEKS-26).
+        options.onNoAnswer?.()
+        const unreachable = new SignerNoAnswer()
+        // A screen that shows an error's own words shows these.
+        unreachable.message = 'Estiva ID did not answer. Try again.'
+        throw unreachable
       }
-      answered = true
-      if (error instanceof DeviceSignerSignedOut) throw signedOut()
+      if (error instanceof DeviceSignerSignedOut) {
+        options.onSignedOut?.()
+        throw signedOut()
+      }
       if (error instanceof DeviceSignerRefused) throw refused(error)
       throw error
     }
@@ -188,11 +230,15 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     },
     async sign(unsigned, token, expectedPubkey) {
       const mine = signedInAs(expectedPubkey)
-      // No sign-in to compare with: Estiva ID signs as the token's person, which is what the app holds.
-      if (!mine) return options.signViaEstivaId(unsigned, token, expectedPubkey)
+      if (!mine) {
+        // No sign-in to compare with: the app has signed out while this was on its way. Where the signer answers,
+        // Estiva ID is not asked instead (PEEKS-26); where it does not, Estiva ID signs as the token's person.
+        if (device()) throw new SignedOutOfEstivaId()
+        return options.signViaEstivaId(unsigned, token, expectedPubkey)
+      }
       const signed = await onDevice(
         (signer) => signerFor(signer, mine).sign(unsigned),
-        () => new SignerTokenExpired(),
+        () => new SignedOutOfEstivaId(),
         (error) => new SignRefused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       return signed ?? options.signViaEstivaId(unsigned, token, expectedPubkey)
@@ -200,11 +246,9 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     async encrypt(plaintext, token) {
       const mine = signedInAs()
       const ciphertext = await onDevice(
-        async (signer) => {
-          if (mine) await sameAsSignIn(signer, mine)
-          return signer.encryptToSelf(plaintext)
-        },
-        () => new Nip44Refused(401, 'Signed out of Estiva ID'),
+        // Compared with the app's own sign-in (SPEC §4.3): a person who switched accounts in another tab is signed out.
+        (signer) => signer.encryptToSelf(plaintext, mine),
+        () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       if (ciphertext !== undefined) return ciphertext
@@ -213,11 +257,8 @@ export function deviceFirst(options: DeviceFirstOptions): DeviceFirst {
     async decrypt(ciphertext, token) {
       const mine = signedInAs()
       const plaintext = await onDevice(
-        async (signer) => {
-          if (mine) await sameAsSignIn(signer, mine)
-          return signer.decryptFromSelf(ciphertext)
-        },
-        () => new Nip44Refused(401, 'Signed out of Estiva ID'),
+        (signer) => signer.decryptFromSelf(ciphertext, mine),
+        () => new Nip44SignedOut(),
         (error) => new Nip44Refused(statusForReason(error.code), `The signer refused: ${error.code}`),
       )
       if (plaintext !== undefined) return plaintext

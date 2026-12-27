@@ -8,9 +8,10 @@
 */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects } from '../dist/index.js'
+import { createProjectionCache, resolveFolderContents, resolveForeignEvent, resolveForeignObject, resolveForeignObjects, resolveForeignRoots } from '../dist/index.js'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { withListRead } from './list-read.mjs'
+import { withAppList } from './appList.ts'
 
 const TEAM = '4fea760b-5ad6-4c6a-b6d3-c105181d9a30'
 const AGENT = 'a'.repeat(64)
@@ -74,7 +75,8 @@ function teamList(...addresses: string[]): SignedEvent {
 }
 
 type Filter = { ids?: string[]; kinds?: number[]; authors?: string[] } & Record<string, unknown>
-function relay(events: SignedEvent[]) {
+function relay(given: SignedEvent[]) {
+  const events = withAppList(given)
   const matches = (e: SignedEvent, filter: Filter) => {
     if (filter.ids && !filter.ids.includes(e.id)) return false
     if (filter.kinds && !filter.kinds.includes(e.kind)) return false
@@ -126,12 +128,80 @@ describe('an Artifact is read built in, and opens in the document app', () => {
     assert.equal(found[ARTIFACT]?.noun, 'artifact')
     assert.equal(found[SIGNAL]?.noun, 'decision')
   })
+
+  it('reads many Artifacts in as many requests as two, each with its own title (PEE-109)', async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const d = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+        return event({ kind: 30852, tags: [['d', d], ['k', 'osnova.artifact'], ['h', TEAM], ['set', 'title', `Page ${i}`]] })
+      })
+    const resolve = async (n: number) => {
+      const files = many(n)
+      const base = relay([leafListing(), ...files])
+      let requests = 0
+      const counted = (async (filters: Record<string, unknown>[]) => {
+        requests += 1
+        return base(filters)
+      }) as typeof base
+      const found = await resolveForeignObjects(files.map((f) => `30852:${AGENT}:${f.tags[0]![1]}`), Object.assign(counted, base))
+      assert.deepEqual(Object.values(found).map((o) => [o?.slots.title?.value, o?.appName]), files.map((_, i) => [`Page ${i}`, 'Leaf']))
+      return requests
+    }
+    assert.equal(await resolve(20), await resolve(2))
+  })
+
+  it('opens each file of a claimed type in the app its own author recommends, read together or alone (PEE-109)', async () => {
+    const other = 'b'.repeat(64)
+    const theirs = { ...invoice('acme.invoice', SIGNAL_ID), pubkey: other }
+    const recommends = (pubkey: string, app: string, name: string) =>
+      event({ kind: 31989, pubkey, tags: [['d', 'acme.invoice'], ['a', `31990:${app}:${name}`]] })
+    const [acme, bill] = ['e'.repeat(64), '9'.repeat(64)]
+    const events = [
+      claim('acme.invoice', 'Acme', acme), claim('acme.invoice', 'Bill', bill, 'bill.example'),
+      recommends(AGENT, acme, 'acme'), recommends(other, bill, 'bill'),
+      invoice(), theirs,
+    ]
+    const links = [INVOICE, `30852:${other}:${SIGNAL_ID}`]
+    for (const asked of [links, [...links].reverse()]) {
+      const found = await resolveForeignObjects(asked, relay(events))
+      assert.deepEqual(links.map((link) => found[link]?.appName), ['Acme', 'Bill'])
+      for (const link of links) assert.equal(found[link]?.openUrl, (await resolveForeignObject(link, relay(events)))?.openUrl)
+    }
+  })
+
+  it('reads as an Artifact on a card too, opening in Leaf, beside a signal read in the same card read (CLAUD-7)', async () => {
+    const found = await resolveForeignRoots([ARTIFACT, SIGNAL], relay([leafListing(), ...artifact(), signal()]))
+    const card = found.find((o) => o.address === ARTIFACT)
+    assert.equal(card?.noun, 'artifact')
+    assert.equal(card?.namedType, 'osnova.artifact')
+    assert.equal(card?.appName, 'Leaf')
+    assert.equal(card?.openUrl, `https://leaf.example/o/${card?.naddr}`)
+    assert.equal(found.find((o) => o.address === SIGNAL)?.noun, 'decision')
+  })
+
+  it('still reads the other cards when the claim of an outside type cannot be read', async () => {
+    const base = relay([leafListing(), ...artifact(), invoice()])
+    const failing = (async (filters: Record<string, unknown>[]) => {
+      if (filters.some((f) => (f.kinds as number[] | undefined)?.includes(31990) && JSON.stringify(f).includes('acme.invoice'))) throw new Error('relay busy')
+      return base(filters)
+    }) as typeof base
+    // As a search row's caller reads it: a rejected read draws nothing at all.
+    const found = await resolveForeignRoots([ARTIFACT, INVOICE], failing).catch(() => [])
+    assert.deepEqual(found.map((o) => o.address), [ARTIFACT])
+  })
+
+  it('reads a card of a type nobody claims plainly, never as a signal', async () => {
+    const found = await resolveForeignRoots([INVOICE], relay([leafListing(), invoice()]))
+    assert.deepEqual(found.map((o) => [o.noun, o.slots.title?.value, o.unclaimed, o.actions.map((a) => a.id)]), [['invoice', 'Invoice 42', true, ['comment']]])
+  })
 })
 
 describe('another type is read by the app that claims it by its name', () => {
-  it('leaves it unread when no app claims its type, or only another type', async () => {
-    assert.equal(await resolveForeignObject(INVOICE, relay([invoice()])), null)
-    assert.equal(await resolveForeignObject(INVOICE, relay([claim('acme.order'), invoice()])), null)
+  it('reads it plainly when no app claims its type, or only another type', async () => {
+    for (const stored of [[invoice()], [claim('acme.order'), invoice()]]) {
+      const found = await resolveForeignObject(INVOICE, relay(stored))
+      assert.deepEqual([found?.noun, found?.slots.title?.value, found?.unclaimed, found?.openUrl], ['invoice', 'Invoice 42', true, undefined])
+    }
   })
 
   it('opens an Artifact and a claimed type by one author each in its own app, through one cache', async () => {
@@ -162,10 +232,10 @@ describe("a team's files list an Artifact", () => {
     assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.appName, f.namedType]), [[ARTIFACT, 'UX review: sharing a page in Leaf', 'Leaf', 'osnova.artifact']])
   })
 
-  it('leaves out a type nobody claims, and one named by a kind number', async () => {
+  it('lists a type nobody claims plainly, and leaves out one named by a kind number', async () => {
     const NUMBERED = `30852:${AGENT}:f0f0f0f0-0000-4000-8000-000000000002`
     const { files } = await resolveFolderContents(TEAM, relay([teamList(INVOICE, NUMBERED), claim('30851', 'Ship'), invoice(), invoice('30851', 'f0f0f0f0-0000-4000-8000-000000000002')]))
-    assert.deepEqual(files.map((f) => f.address), [])
+    assert.deepEqual(files.map((f) => [f.address, f.slots.title?.value, f.unclaimed]), [[INVOICE, 'Invoice 42', true]])
   })
 
   it('still leaves a signal out, beside a listed Artifact', async () => {

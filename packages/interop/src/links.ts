@@ -26,11 +26,13 @@
 import { MAX_PARTS } from '@estiva-app/conversation'
 import { FILE_KINDS, fileIdFormOf, isFileId, naddrToAddr, partTag, valuesIn, type LinkResolver, type PartPointer, type RenderBlock } from '@estiva-app/protocol'
 import { matchObjectUrl, urlPatternsOf, type UrlPattern } from './objectUrl.js'
-import type { QueryFn } from './projection.js'
+import { askManifests, type QueryFn } from './projection.js'
 
 /** What one link names: an address or a message's event id, and the block when it links to one. */
 export interface LinkAnswer {
   value: string | null
+  /** No added app's shapes read the link: its host or its type word is nobody's, as a removed app's are. */
+  unread?: true
   block?: PartPointer
 }
 
@@ -46,9 +48,11 @@ export interface LinkReaderOptions {
   /** A read as the viewer. Throws when the relay could not be asked. */
   query: QueryFn
   /**
-   * The published manifests, `kind:31990` (§7.2). Omitted: one read of every
-   * manifest through `query`, kept for the reader's life and forgotten when it
-   * fails. An app that already holds them passes its own.
+   * The manifests of the apps the workspace added, `kind:31990` (§7.2).
+   * Omitted: one read of every manifest and the workspace's list through
+   * `query`, kept for the reader's life and forgotten when it fails. An app
+   * that already holds them passes its own, only those that count
+   * (`fromAddedApps`, `readAllManifests`): a link is read as they say.
    */
   manifests?: () => Promise<readonly { tags: string[][] }[]>
   /** How many times a failed read is said as a change, after 5, 10, 20… seconds. Default 3; 0 says none. */
@@ -66,6 +70,12 @@ export interface LinkReader {
   ask(urls: readonly string[]): Promise<void>
   /** What a link names, from what has come back: undefined until it has, and for nothing. A `LinkResolver`. */
   known: LinkResolver
+  /**
+   * {@link known} for the links of one message or comment, given its own tags: a link no added app's shapes read, its
+   * host or its type word a removed app's, names the file its sender recorded beside it ({@link linkNamedByTags}), so
+   * that file keeps its chip (SPEC §7.7). For a link an app's shapes do read, the answer is the reader's alone.
+   */
+  knownIn(tags: readonly (readonly string[])[]): LinkResolver
   /** The file and block a link to one block names, from what has come back. */
   knownBlock(url: string): PartPointer | undefined
   /** Whether a link's answer has come back, naming something or nothing. */
@@ -145,6 +155,49 @@ function openedAt(url: string, origins: ReadonlySet<string>): { address: string 
   return { address }
 }
 
+const ORIGIN_AND_PATH = /^(https:\/\/[^/?#@]+)(\/[^?#]*)/i
+/** Whether a host is written the one way a browser writes it: `ship.example:443` or `ship%2Eexample` is not. */
+function plainlyWritten(origin: string): boolean {
+  try {
+    return new URL(origin).origin === origin.toLowerCase()
+  } catch {
+    return false
+  }
+}
+/** A path every app writes for a file: `<type>/<slug>-<id>`, its slug left out or not (§7.7). */
+const FILE_PATH = /^\/[a-z0-9.-]+\/(?:[^/]*-)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/
+
+/**
+ * The file a link names by what its message recorded when it was sent, its `a` tags (§13.1): the one `a` whose id is
+ * the link's own, or the `naddr`'s address when an `a` names it. Undefined when the link carries no file's id, none
+ * of the tags is that file, or two are. The host is not looked at, and must never be opened from this answer.
+ */
+export function linkNamedByTags(url: string, tags: readonly (readonly string[])[]): string | undefined {
+  const [, origin, path] = ORIGIN_AND_PATH.exec(url.trim()) ?? []
+  // Another spelling of an added app's host would pass for a host of nobody's, and take the sender's word for its file.
+  if (!origin || !path || !plainlyWritten(origin)) return undefined
+  // A link to one message names the message, recorded as a `q`, never the file it is under.
+  if (/[?&]thread=/.test(url)) return undefined
+  const files = new Set(
+    tags.flatMap(([name, value]) => {
+      const [kind, pubkey, id] = name === 'a' && value ? value.split(':') : []
+      return FILE_KINDS.includes(Number(kind)) && /^[0-9a-f]{64}$/.test(pubkey ?? '') && isFileId(id ?? '') ? [value!] : []
+    }),
+  )
+  const naddr = NADDR_PATH.exec(path)?.[1]
+  if (naddr) {
+    try {
+      const address = naddrToAddr(naddr)
+      return files.has(address) ? address : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const id = FILE_PATH.exec(path)?.[1]
+  const named = id ? [...files].filter((address) => address.endsWith(`:${id}`)) : []
+  return named.length === 1 ? named[0] : undefined
+}
+
 /** NIP-89's handler information, where an app publishes its manifest and `urls` (§7.2). */
 const KIND_APP_HANDLER = 31990
 
@@ -155,7 +208,7 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
   let shapes: Promise<UrlPattern[]> | null = null
   const shapesOf = (): Promise<UrlPattern[]> => {
     if (shapes) return shapes
-    const read = (options.manifests ?? (() => query([{ kinds: [KIND_APP_HANDLER], limit: 500 }])))().then((manifests) => {
+    const read = (options.manifests ?? (async () => (await askManifests([{ kinds: [KIND_APP_HANDLER], limit: 500 }], query)).manifests))().then((manifests) => {
       const found = manifests.flatMap((manifest) => urlPatternsOf(manifest))
       for (const shape of found) {
         try {
@@ -199,7 +252,7 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
       return { value: authors.size === 1 && authors.has(pubkey!) ? opened.address : null }
     }
     const hit = matchObjectUrl(url, shapes)
-    if (!hit) return { value: null }
+    if (!hit) return { value: null, unread: true }
     if (hit.by === 'id') return { value: EVENT_ID.test(hit.identifier) ? hit.identifier.toLowerCase() : null }
     // A path on another app's host can read as several kinds (§7.7, LTX-6): ask under each addressable one.
     const kinds = (hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind]))?.filter((kind) => kind >= 30000 && kind < 40000)
@@ -255,6 +308,10 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
       if (waiting.some((url) => !known.has(url))) throw new Error('A link could not be asked about; asked again later.')
     },
     known: knownValue,
+    knownIn: (tags) => (url) => {
+      const answer = known.get(url)
+      return answer?.unread ? linkNamedByTags(url, tags) : (answer?.value ?? undefined)
+    },
     knownBlock,
     answered: (url) => known.has(url),
     changed(listener) {
