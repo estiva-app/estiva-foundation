@@ -183,10 +183,12 @@ describe('matchObjectUrl', () => {
 })
 
 describe('urlPatternsOf', () => {
-  it('reads the shapes off the manifest event, with the kind when given', () => {
+  it('reads the shapes off the manifest event, with the kind when given, else the kinds it handles', () => {
     const event = {
       tags: [
         ['d', 'app'],
+        ['k', '30850'],
+        ['k', 'acme.customer'],
         ['urls', 'https://ship.estiva.app/issue/<slug>-<d>', '30851'],
         ['urls', 'https://ship.estiva.app/project/<slug>-<d>'],
         ['web', 'https://ship.estiva.app/o/<bech32>', 'naddr'],
@@ -194,7 +196,7 @@ describe('urlPatternsOf', () => {
     }
     assert.deepEqual(urlPatternsOf(event), [
       { pattern: 'https://ship.estiva.app/issue/<slug>-<d>', kind: 30851 },
-      { pattern: 'https://ship.estiva.app/project/<slug>-<d>' },
+      { pattern: 'https://ship.estiva.app/project/<slug>-<d>', handles: [30850, 30852] },
     ])
   })
 

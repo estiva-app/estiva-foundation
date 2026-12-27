@@ -152,7 +152,16 @@ export interface UrlPattern {
    * production records at §7's acceptance.
    */
   kind?: number
+  /**
+   * On a shape that names no kind, the kinds its manifest declares it handles
+   * (its `k`; a type named by a word is a `30852`), which {@link urlPatternsOf}
+   * reads. A match carries them as {@link MatchedObjectUrl.asks}.
+   */
+  handles?: number[]
 }
+
+/** The kind of every file whose type is named by a word in its `k` (SPEC §6.1). Here and not from `projection`, which this file does not load. */
+const KIND_NAMED_FILE = 30852
 
 /**
  * The `urls` shapes a manifest event declares, on its own origin.
@@ -170,13 +179,14 @@ export interface UrlPattern {
  */
 export function urlPatternsOf(event: { tags: string[][] }): UrlPattern[] {
   const own = new Set(event.tags.filter((tag) => tag[0] === 'web' && tag[1]).map((tag) => originOfUrl(tag[1])))
+  const handles = [...new Set(event.tags.filter((tag) => tag[0] === 'k' && tag[1]).map((tag) => (/^\d+$/.test(tag[1]) ? Number(tag[1]) : KIND_NAMED_FILE)))]
   const out: UrlPattern[] = []
   for (const tag of event.tags) {
     if (tag[0] !== 'urls' || !tag[1]) continue
     const origin = originOfUrl(tag[1])
     if (origin === null || !own.has(origin)) continue
     const kind = tag[2] ? Number(tag[2]) : undefined
-    out.push({ pattern: tag[1], ...(Number.isInteger(kind) ? { kind } : {}) })
+    out.push({ pattern: tag[1], ...(Number.isInteger(kind) ? { kind } : { handles }) })
   }
   return out
 }
@@ -203,6 +213,14 @@ export interface MatchedObjectUrl {
    * word turns the link plain rather than taking it over.
    */
   kinds?: number[]
+  /**
+   * The kinds to resolve under when a shape that matched named none (SPEC
+   * §7.7): what its manifest handles, with every kind the other matching shapes
+   * name. `kind` and `kinds` are then absent. A lookup always names its kinds:
+   * a relay may refuse one that does not, as ours does. Absent when the shapes
+   * did not come from {@link urlPatternsOf}.
+   */
+  asks?: number[]
   /**
    * The object the path names, when the identity came from the query — the
    * topic a `?thread=<id>` link opens, read off `/topic/<slug>-<d>`. Absent
@@ -264,16 +282,16 @@ export function matchObjectUrl(url: string, patterns: UrlPattern[]): MatchedObje
   const target = splitUrl(url)
   if (!target) return null
   const origin = `${target.scheme}://${target.host}`
-  const shapes = patterns.flatMap(({ pattern, kind }) => {
+  const shapes = patterns.flatMap(({ pattern, kind, handles }) => {
     const shape = splitUrl(pattern)
-    return shape ? [{ shape, kind, own: `${shape.scheme}://${shape.host}` === origin }] : []
+    return shape ? [{ shape, kind, handles, own: `${shape.scheme}://${shape.host}` === origin }] : []
   })
   // A link on an origin no shape is written on names nothing, whatever its path.
   if (!shapes.some(({ own }) => own)) return null
 
   const onOwn: Candidate[] = []
   const elsewhere: Candidate[] = []
-  for (const { shape, kind, own } of shapes) {
+  for (const { shape, kind, handles, own } of shapes) {
     // A fragment route and a path route are different shapes, not one. Off its
     // own origin a shape matches only as a path route that names its kind: no
     // other app serves a fragment route, and a kindless shape would let any
@@ -322,7 +340,7 @@ export function matchObjectUrl(url: string, patterns: UrlPattern[]): MatchedObje
     const block = readBlock(shape.hash, target.hash)
     const match: MatchedObjectUrl = {
       ...(query ? { ...query, within: path } : path),
-      ...(kind === undefined ? {} : { kind }),
+      ...(kind !== undefined ? { kind } : handles ? { asks: handles } : {}),
       ...(block === undefined ? {} : { block }),
     }
     // A filled `<block>` breaks a tie, so an app that declares the block shape
@@ -359,7 +377,12 @@ function chosen(candidates: Candidate[]): MatchedObjectUrl | null {
   const same = candidates.map((c) => c.match).filter((match) => identityOf(match) === identityOf(first))
   const named: MatchedObjectUrl = { ...first }
   delete named.kind
-  if (same.some((match) => match.kind === undefined)) return named
+  delete named.asks
+  if (same.some((match) => match.kind === undefined)) {
+    // Every shape's kinds, so a second app's claim to the same path is asked beside the first's and never instead of it.
+    if (same.some((match) => match.kind === undefined && match.asks === undefined)) return named
+    return { ...named, asks: [...new Set(same.flatMap((match) => match.asks ?? [match.kind as number]))].sort((a, b) => a - b) }
+  }
   const kinds = [...new Set(same.map((match) => match.kind as number))].sort((a, b) => a - b)
   return kinds.length === 1 ? { ...named, kind: kinds[0] } : { ...named, kinds }
 }

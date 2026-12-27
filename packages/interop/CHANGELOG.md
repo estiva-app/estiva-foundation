@@ -6,6 +6,18 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.153.0 — 2026-12-27
+
+**A link of an app whose shape names no kind is read** (SPEC §7.7; ANE-3). `linkReader` asked the relay for such a link's id
+under every kind, which a relay may refuse, as ours does, so the link stayed plain in every app.
+
+- **Changed**: a shape that names no kind is asked under the kinds its own manifest handles (its `k`; a type named by a word
+  is a `30852`), as the SPEC says. When another matching shape names a kind, both are asked, so two apps claiming one path
+  leave the link plain. `linkReader` never sends a read that names no kind.
+- **Added**: `UrlPattern.handles`, which `urlPatternsOf` fills on such a shape, and `MatchedObjectUrl.asks`, the kinds to
+  ask when `kind` and `kinds` are absent. A shape that names a kind matches as before.
+- **Manifest**: nothing new to declare. A published shape without a kind now works where it did not.
+
 ## 0.152.0 — 2026-12-27
 
 **Every file takes comments, whether or not its app offers them** (SPEC §6.4, §7.3; ANE-2). A comment is the protocol's
