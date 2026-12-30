@@ -226,6 +226,8 @@ export interface EventSnapshot {
     compared: readonly SignedEvent[],
     askedAt: number,
   ): void
+  /** Let go of these events: the relay no longer returns them to this person, whatever question brought them. */
+  forget(ids: readonly string[]): void
   /** The kept plaintext of a ciphertext this copy holds, if any. */
   plaintextOf(content: string): string | undefined
   keepPlaintext(content: string, plaintext: string): void
@@ -1287,6 +1289,13 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
         const key = snapshotListKey(asked)
         if (key !== null) settleList(asked, key, fetched, gone, compared, askedAt)
       }
+    },
+    forget(ids) {
+      if (!loaded || closed) return
+      // Their questions are no longer answered whole: added back to the team, the person is asked them from the start.
+      forgetAnswersHolding(ids.flatMap((id) => events.get(id)?.event ?? []))
+      for (const id of ids) drop(id)
+      schedule()
     },
     plaintextOf(content) {
       const id = byContent.get(content)

@@ -540,7 +540,7 @@ test('a read is asked once from the copy, and never by an app that keeps no copy
 test('a reopen’s read is asked as before with nobody signed in, an empty copy, or a relay that cannot compare', async () => {
   const caughtUpAt = createCaughtUpAt({ storageKey: 'app.caughtUpAt', storage: () => pageStorage })
   let caughtUp = 0
-  const catchUp = { catchUpFromCopy: async () => (caughtUp++, { ok: true, events: [issue] }) } as unknown as CopyCatchUp
+  const catchUp = { catchUpFromCopy: async () => (caughtUp++, { ok: true, events: [issue] }), dropLostTeams: async () => ({ lost: [], again: false }) } as unknown as CopyCatchUp
   const reader = { canReconcile: () => true, reconcile: async () => ({}) } as unknown as LanedSocketReader
   const held = { answer: () => [] } as never
   const setup = (me: string | null, copyHeld: unknown, speaks: boolean) =>

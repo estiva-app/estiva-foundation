@@ -595,3 +595,120 @@ describe('a reopen asks first what is new, and compares in full after (THE-22)',
     assert.ok(!(copy.held(asked[0] as SnapshotFilter)?.map((e) => e.id))?.includes(deleted.id))
   })
 })
+
+describe('what the copy holds of a team the person is out of leaves it (LEAFO-7)', () => {
+  const roster = (team: string, ...members: string[]) => event(39002, [['d', team], ...members.map((member) => ['p', member])], 5_000)
+  const about = (team: string, access: string) => event(39000, [['d', team], [access]], 5_000)
+  /** A page's text, which a reopen asks for only when the page itself is opened. */
+  const text = (team: string) => event(1851, [['a', `30842:${ME}:page-of-${team}`], ['field', 'description'], ['h', team]], 1_000)
+  const textOf = (page: SignedEvent) => ({ kinds: [1851], '#a': [page.tags[0][1]] })
+  const mine = text('mine')
+  const lost = text('lost')
+  const open = text('open')
+  const front = text('front')
+  const relayNow = [mine, open, front, roster('mine', ME), roster('lost', 'b'.repeat(64)), roster('open'), roster('front'), about('lost', 'private'), about('open', 'public'), about('front', 'private')]
+  const held = () => copyHolding([mine, lost, open, front].map(textOf), [mine, lost, open, front])
+  const catchUp = () => createCopyCatchUp({ speaksNip77: () => true })
+
+  it('drops a lost private team’s page text, which no question of the reopen covers, and keeps every page still readable', async () => {
+    const copy = await held()
+    const relay = fakeRelay(relayNow)
+
+    const left = await catchUp().dropLostTeams(copy, { ...options(relay), member: ME })
+
+    assert.deepEqual(left, { lost: ['lost'], again: false })
+    assert.deepEqual(copy.held({ kinds: [1851] })?.map((e) => e.id).sort(), [mine, open, front].map((e) => e.id).sort())
+  })
+
+  it('drops a lost team’s listing and the reactions in it, which name no team, and keeps those of the person’s own', async () => {
+    const listings = ['lost', 'mine'].map((team) => event(30890, [['d', team]], 1_000))
+    const reactions = [lost, mine].map((to) => event(7, [['e', to.id]], 1_000))
+    const everything = [lost, mine, ...listings, ...reactions]
+    const copy = await copyHolding([{ kinds: [7, 1851, 30890] }], everything)
+    const relay = fakeRelay([mine, listings[1], reactions[1], ...relayNow.filter((e) => e.kind >= 39000)])
+    await catchUp().dropLostTeams(copy, { ...options(relay), member: ME })
+    const left = new Set(copy.held({})?.map((e) => e.id))
+    assert.deepEqual(everything.filter((e) => left.has(e.id)), [mine, listings[1], reactions[1]])
+  })
+
+  it('names a team another question had emptied before the refused comparison was made again', async () => {
+    const copy = await copyHolding([textOf(lost)], [lost])
+    const relay = fakeRelay(relayNow)
+    const { dropLostTeams } = catchUp()
+    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
+      'ids' in asked[0] ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: [], again: true })
+    copy.forget([lost.id])
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), member: ME }), { lost: ['lost'], again: false })
+  })
+
+  it('drops the text of a lost team the relay says nothing else about', async () => {
+    const copy = await copyHolding([textOf(lost)], [lost])
+    assert.deepEqual(await catchUp().dropLostTeams(copy, { ...options(fakeRelay([roster('lost', 'b'.repeat(64))])), member: ME }), { lost: ['lost'], again: false })
+    assert.deepEqual(copy.held({ kinds: [1851] }) ?? [], [])
+  })
+
+  it('compares nothing by id for someone still in every team, or out of an open one only', async () => {
+    const copy = await copyHolding([mine, open].map(textOf), [mine, open])
+    const relay = fakeRelay(relayNow)
+
+    assert.deepEqual(await catchUp().dropLostTeams(copy, { ...options(relay), member: ME }), { lost: [], again: false })
+    assert.deepEqual(relay.reconciled.filter((filter) => 'ids' in filter), [])
+  })
+
+  it('drops nothing while the relay refuses to say who is in the teams, asks no more in its 5 s window, and drops once it answers', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+    const copy = await held()
+    const relay = fakeRelay(relayNow)
+    const { dropLostTeams } = catchUp()
+    const refused = mock.fn(async () => ({ ok: false, events: [], reason: 'rate-limited: quota exceeded' }))
+
+    const whileRefused = () => dropLostTeams(copy, { ...options(relay), ask: refused, member: ME })
+    assert.deepEqual(await whileRefused(), { lost: [], again: true })
+    const asked = refused.mock.callCount()
+    assert.deepEqual(await whileRefused(), { lost: [], again: true })
+    assert.equal(refused.mock.callCount(), asked)
+    assert.equal(copy.held({ kinds: [1851] })?.length, 4)
+
+    t.mock.timers.tick(5_000)
+
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), member: ME }), { lost: ['lost'], again: false })
+    assert.equal(copy.held({ kinds: [1851] })?.length, 3)
+  })
+
+  it('a refused comparison is waited out once, and one refused twice leaves the text for the next ask', async () => {
+    const copy = await held()
+    const relay = fakeRelay(relayNow)
+    const { dropLostTeams } = catchUp()
+    let refusals = 2
+    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
+      'ids' in asked[0] && refusals-- > 0 ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
+
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: [], again: true })
+    refusals = 1
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: ['lost'], again: false })
+  })
+
+  it('names the team whose pages left even when the relay refused to say about another', async () => {
+    const many = Array.from({ length: 500 }, (_, i) => event(30842, [['d', `p${i}`], ['h', 'lost']], 1_000 + i))
+    const other = text('other')
+    const copy = await copyHolding([{ kinds: [30842], '#h': ['lost'] }, textOf(other)], [...many, other])
+    const relay = fakeRelay([roster('lost'), roster('other'), about('lost', 'private'), about('other', 'private')])
+    let compared = 0
+    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
+      'ids' in asked[0] && ++compared > 1 ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
+
+    assert.deepEqual(await catchUp().dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: ['lost'], again: true })
+  })
+
+  it('a list that held a lost team’s pages is asked from the start again, so someone added back sees them all', async () => {
+    const pages = ['mine', 'lost'].map((team) => event(30842, [['d', `page-${team}`], ['h', team]], 1_000))
+    const both = { kinds: [30842], '#h': ['mine', 'lost'] }
+    const copy = await copyHolding([both], pages)
+    await catchUp().dropLostTeams(copy, { ...options(fakeRelay([pages[0], ...relayNow])), member: ME })
+
+    const back = fakeRelay([...pages, roster('mine', ME), roster('lost', ME)])
+    // `null`: the caller asks it whole, as on a first open, not only for what is newer than its last answer.
+    assert.equal(await catchUp().catchUpFromCopy(copy, [both], { ...options(back), quickSince: () => 5_000, later: () => {}, member: ME }), null)
+  })
+})

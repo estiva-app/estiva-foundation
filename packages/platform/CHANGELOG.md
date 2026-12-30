@@ -1,5 +1,22 @@
 # @estiva-app/platform
 
+## 0.40.0 — 2026-12-30
+
+- A reopen drops what the copy holds of a private team the person is no longer in, whatever question brought it
+  (LEAFO-7). A comparison drops only what the asked question covers, and nobody asks a lost team's page again: its text
+  stayed on the device through every reopen, and its old link drew it for about 0.6 s (Leaf, production, 30 Dec). Now
+  `createCopyReads` asks the rosters first, once a page load, and compares the rest by event id, so the relay says what
+  goes; a team open to the whole company is left alone. An app that uses `createCopyReads` needs no change. New:
+  `CopyReadsSetup.lostTeams(teams)`, for what else the app keeps of them; `CopyCatchUp.dropLostTeams`; and
+  `EventSnapshot.forget(ids)`
+  (why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/someone-you-remove-loses-access-at-once.md).
+  An app that draws from the copy before the relay has answered still draws a lost page once, when it is the first thing
+  opened since: holding it back is the app's choice.
+- A roster that could not be read is read again by a question 5 s later, the relay's window, instead of counting as "not a
+  member" until the page is loaded again.
+- `createSpeaksNip77()`: whether the relay compares, remembered on the device, so a reopen does not wait for the relay's
+  document (0.8–1.3 s). It is Ship's, moved here for Leaf.
+
 ## 0.39.0 — 2026-12-27
 
 - New entry `@estiva-app/platform/kept-page`: an app keeps its own page and code on the device and opens from them, so a

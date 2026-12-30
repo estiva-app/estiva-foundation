@@ -58,7 +58,7 @@ function reads(engine: CopyCatchUp['catchUpFromCopy'], setup: Partial<Parameters
   const held = { answer: () => [issue] } as never
   const made = createCopyReads({
     copy: { toCatchUp: async () => held, isOpen: () => true, keep: (_filters, events) => void kept.push(events) },
-    catchUp: { catchUpFromCopy: engine } as CopyCatchUp,
+    catchUp: { catchUpFromCopy: engine, dropLostTeams: async () => ({ lost: [], again: false }) } as unknown as CopyCatchUp,
     caughtUpAt: memory(),
     reader: () => readerThat(() => same),
     me: () => ME,
@@ -298,4 +298,55 @@ test('a set the copy holds in part answers each item it holds; a lone miss and a
   assert.deepEqual(await allOrEach(['a', 'lacked', 'b'], read, missed), { a: 'held', b: 'held' })
   await assert.rejects(allOrEach(['lacked'], read, missed), missed)
   await assert.rejects(allOrEach(['a', 'broken'], read, missed), /a bug/)
+})
+
+test('the app is told once a page load of the teams the person is out of, and asked again only when the relay could not say, once its window has passed', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+  const said = [{ lost: ['one'], again: true }, { lost: ['two'], again: false }, { lost: ['never-asked'], again: false }]
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async () => said.shift()! } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  const read = async () => {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+  }
+  await read()
+  await read()
+  assert.deepEqual(told, [['one']])
+  t.mock.timers.tick(5_000)
+  await read()
+  t.mock.timers.tick(60_000)
+  await read()
+  assert.deepEqual(told, [['one'], ['two']])
+})
+
+test('another copy opened in the same page load has its lost teams dropped too', async () => {
+  const copies = [{ answer: () => [issue] }, { answer: () => [issue] }] as never[]
+  let opened = 0
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    copy: { toCatchUp: async () => copies[opened]!, isOpen: () => true, keep: () => {} },
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async (held: never) => ({ lost: [`lost-${copies.indexOf(held)}`], again: false }) } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  for (; opened < 2; opened += 1) {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+  }
+  assert.deepEqual(told, [['lost-0'], ['lost-1']])
+})
+
+test('another person’s copy open by the time the teams are known: the app is told nothing', async () => {
+  let open = true
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    copy: { toCatchUp: async () => ({ answer: () => [issue] }) as never, isOpen: () => open, keep: () => {} },
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async () => ((open = false), { lost: ['lost-team'], again: false }) } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  await made.catchUp(RELAY, [filter], async () => whole)
+  await settle()
+  assert.deepEqual(told, [])
 })
