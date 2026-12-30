@@ -10,8 +10,10 @@
   `CopyReadsSetup.lostTeams(teams)`, for what else the app keeps of them; `CopyCatchUp.dropLostTeams`; and
   `EventSnapshot.forget(ids)`
   (why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/someone-you-remove-loses-access-at-once.md).
-- A roster that could not be read is read again by the next question, instead of counting as "not a member" until the
-  page is loaded again.
+  An app that draws from the copy before the relay has answered still draws a lost page once, when it is the first thing
+  opened since: holding it back is the app's choice.
+- A roster that could not be read is read again by a question 5 s later, the relay's window, instead of counting as "not a
+  member" until the page is loaded again.
 - `createSpeaksNip77()`: whether the relay compares, remembered on the device, so a reopen does not wait for the relay's
   document (0.8–1.3 s). It is Ship's, moved here for Leaf.
 
