@@ -1,5 +1,15 @@
 # @estiva-app/platform
 
+## 0.41.0 — 2026-12-30
+
+- A comparison the relay refuses for the person's allowance is made again in the relay's next window, for up to 30 s,
+  where a second refusal used to download the whole question: megabytes, just when the relay had said to hold back
+  (LEAFO-7). Only for a read the screen already shows from the copy, on its first answer of a page load, and for the
+  comparison in the background: a view with nothing drawn yet, a live change, and who is in which team are read plainly
+  after the second refusal, as before. Every app that uses `createCopyReads` gets it unchanged.
+- New: `CopyReadsSetup.outOfTeams(teams)`, the private teams whose roster no longer names the person, told before the
+  relay has compared their pages, so an app stops drawing them at once. `CopyCatchUp.dropLostTeams` takes it as `out`.
+
 ## 0.40.0 — 2026-12-30
 
 - A reopen drops what the copy holds of a private team the person is no longer in, whatever question brought it

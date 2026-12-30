@@ -16,13 +16,17 @@
 import type { SignedEvent } from '@estiva-app/protocol'
 import type { TimedOutcome } from './catch-up.js'
 import type { CaughtUpAt } from './caught-up-at.js'
-import { isList, quickable, ROSTERS_AGAIN_MS, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
+import { isList, MEMBERSHIP_KINDS, quickable, ROSTERS_AGAIN_MS, type CatchUpFromCopyOptions, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
 import { askClock, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 import type { ReadLane } from './read-pacer.js'
 import type { LanedSocketReader } from './socket-reader.js'
 
 /** A question answered quickly on a reopen is compared in full this long after, in the background, by default. */
 export const COMPARE_AFTER_MS = 20_000
+
+/** How long a refused comparison is made again before its question is asked whole: six of the relay's 5 s windows. */
+export const REFUSED_WAIT_MS = 30_000
+const REFUSED_AGAIN_MS = 1_000
 
 /** The read over HTTP, not kept in the copy: what a catch-up asks for what is new and fetches by id. */
 export type PlainRead = (filters: Record<string, unknown>[]) => Promise<SignedEvent[]>
@@ -63,6 +67,12 @@ export interface CopyReadsSetup {
   speaksNip77?(relayUrl: string): boolean | Promise<boolean>
   /** What the copy held of these teams is gone, the person being out of them: the app forgets what else it kept of them. */
   lostTeams?(teams: string[]): void
+  /**
+   * The private teams whose roster no longer names the person, the whole list each time: the app draws nothing of theirs
+   * from the copy, a page they may still read included, which comes with the relay's own answer. Told before the relay
+   * has compared their pages, which it can refuse to do for some seconds.
+   */
+  outOfTeams?(teams: string[]): void
   /** A full comparison after a quick answer changed what the screen drew: it reads again. */
   changedLater?(): void
   /** {@link COMPARE_AFTER_MS} by default. */
@@ -103,21 +113,31 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   }
 
   /** List comparisons on the way or still standing, by the question and the versions the copy held for it. */
-  const lists = new Map<string, { outcome: Promise<TimedOutcome>; until: number }>()
+  const lists = new Map<string, { outcome: Promise<TimedOutcome>; until: number; waits: boolean }>()
 
-  function compare(relayUrl: string, me: string, lane: ReadLane, filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome> {
+  function compare(
+    relayUrl: string,
+    me: string,
+    lane: ReadLane,
+    filter: SnapshotFilter,
+    held: readonly { id: string; created_at: number }[],
+    mayWait: () => boolean,
+  ): Promise<TimedOutcome> {
     const reader = setup.reader()
-    const once = (): Promise<TimedOutcome> =>
+    const ask = (): Promise<TimedOutcome> =>
       reader?.reconcile ? reader.reconcile(relayUrl, filter, held, me, { lane }) : Promise.resolve({ ok: false, reason: 'unsupported', message: 'no socket reader' })
+    const waits = mayWait() && !saysWhoMayRead(filter)
+    const once = () => (waits ? waitedOut(ask, mayWait) : ask())
     if (!listStandsMs || !isList(filter)) return once()
     const now = Date.now()
     for (const [old, entry] of lists) if (entry.until <= now) lists.delete(old)
     const key = JSON.stringify([setup.writes?.() ?? 0, relayUrl, me, lane, questionOf(filter), held.map((event) => `${event.id}@${event.created_at}`).sort()])
     const joined = lists.get(key)
-    if (joined) return joined.outcome
+    // Not one still waiting out refusals, for a read that may not.
+    if (joined && (waits || !joined.waits || joined.until < Infinity)) return joined.outcome
     // Reused, it still says what the relay said when it was asked.
     const askedAt = askClock()
-    const entry = { outcome: once().then((outcome): TimedOutcome => ({ ...outcome, askedAt })), until: Infinity }
+    const entry = { outcome: once().then((outcome): TimedOutcome => ({ ...outcome, askedAt })), until: Infinity, waits }
     lists.set(key, entry)
     const forget = () => {
       if (lists.get(key) === entry) lists.delete(key)
@@ -127,6 +147,37 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
       else forget()
     }, forget)
     return entry.outcome
+  }
+
+  /**
+   * A comparison refused for the person's allowance is made again in the relay's next window, and the one after, instead
+   * of the question being asked whole: that is megabytes, and what the relay just said to hold back (LEAFO-7). Only for
+   * a read whose answer is on screen from the copy meanwhile ({@link drawnMeanwhile}), or one in the background. The
+   * reader waits out the pause itself before it sends.
+   */
+  async function waitedOut(ask: () => Promise<TimedOutcome>, mayWait: () => boolean): Promise<TimedOutcome> {
+    const from = Date.now()
+    for (;;) {
+      const outcome = await ask()
+      if (outcome.ok || !/quota exceeded|socket paused/.test(outcome.message)) return outcome
+      // In other words than the relay's: the catch-up waits and compares once more on a refusal for the allowance.
+      if (!mayWait() || Date.now() - from >= REFUSED_WAIT_MS) return { ok: false, reason: 'unsupported', message: 'refused for too long' }
+      await new Promise<void>((done) => void timers.setTimeout(done, REFUSED_AGAIN_MS))
+    }
+  }
+
+  /** The questions the relay has answered on this page load, for the open copy: asked again, something changed just now. */
+  const answeredHere = new Set<string>()
+  let answeredOf: EventSnapshot | undefined
+
+  /**
+   * Whether the screen already shows this read from the copy: its first answer on this page load, which the copy has
+   * for every question. A view opened for the first time shows nothing yet, and a live change is waited for.
+   */
+  function drawnMeanwhile(held: EventSnapshot, filters: Record<string, unknown>[]): boolean {
+    if (answeredOf !== held) answeredHere.clear()
+    answeredOf = held
+    return !filters.some((filter) => answeredHere.has(JSON.stringify(questionOf(filter)))) && held.answer(filters as SnapshotFilter[]) !== null
   }
 
   const canCompare = (relayUrl: string, me: string): boolean => {
@@ -164,25 +215,44 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   let checked: EventSnapshot | undefined
   /** When a read asks for them again, the relay having refused to say for every team. */
   let checkAgainAt = Infinity
+  /** The teams already dropped from it: a try made again finds only the rest. */
+  let gone: string[] = []
+  /** Whether the app was told of teams the relay had not yet said everything about. */
+  let hiding = false
 
   /** Who is in which team is asked first, and what the copy holds of a team the person is out of goes (LEAFO-7). */
   async function dropLostTeams(relayUrl: string, held: EventSnapshot, ask: CopyAsk, me: string): Promise<void> {
     if (checked === held && Date.now() < checkAgainAt) return
+    if (checked !== held) {
+      if (hiding || gone.length) setup.outOfTeams?.([])
+      gone = []
+      hiding = false
+    }
     checked = held
     checkAgainAt = Infinity
+    const options: CatchUpFromCopyOptions = {
+      relayUrl,
+      reconcile: (filter, ids) => compare(relayUrl, me, 'click', filter, ids, () => copy.isOpen(held)),
+      ask: (asking) => ask(asking, 'click'),
+      keep: (asked, events, at) => {
+        if (copy.isOpen(held)) copy.keep(asked, events, at)
+      },
+      member: me,
+    }
     const { lost, again } = await catchUp
-      .dropLostTeams(held, {
-        relayUrl,
-        reconcile: (filter, ids) => compare(relayUrl, me, 'click', filter, ids),
-        ask: (asking) => ask(asking, 'click'),
-        keep: (asked, events, at) => {
-          if (copy.isOpen(held)) copy.keep(asked, events, at)
-        },
-        member: me,
+      .dropLostTeams(held, options, (teams) => {
+        if (checked === held) hiding = true
+        if (copy.isOpen(held)) setup.outOfTeams?.([...gone, ...teams])
       })
       .catch(() => ({ lost: [], again: true }))
     if (again && checked === held) checkAgainAt = Date.now() + ROSTERS_AGAIN_MS
+    if (checked === held) gone = [...gone, ...lost]
     if (lost.length && copy.isOpen(held)) setup.lostTeams?.(lost)
+    // The others are drawn again: the relay returned everything the copy holds of them, or names the person again.
+    if (hiding && !again && checked === held) {
+      hiding = false
+      if (copy.isOpen(held)) setup.outOfTeams?.(gone)
+    }
   }
 
   async function caughtUp(
@@ -195,9 +265,10 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     inFull = false,
   ): Promise<CopyCatchUpAnswer | null> {
     const askedAt = Math.floor(Date.now() / 1000)
+    const drawn = inFull || drawnMeanwhile(held, filters)
     const answer = await catchUp.catchUpFromCopy(held, filters, {
       relayUrl,
-      reconcile: (filter, ids) => compare(relayUrl, me, lane(), filter, ids),
+      reconcile: (filter, ids) => compare(relayUrl, me, lane(), filter, ids, () => drawn && copy.isOpen(held)),
       ask: (asking) => ask(asking, lane()),
       keep: (asked, events, at) => {
         if (copy.isOpen(held)) copy.keep(asked, events, at)
@@ -208,6 +279,7 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
       later: (answered) =>
         void timers.setTimeout(() => void compareAfter(relayUrl, held, answered, ask, me).catch(() => {}), compareAfterMs),
     })
+    if (answer?.ok && answeredOf === held) for (const filter of filters) answeredHere.add(JSON.stringify(questionOf(filter)))
     if (answer?.ok && copy.isOpen(held)) noteAnswered(relayUrl, me, filters, askedAt)
     return answer
   }
@@ -246,6 +318,14 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     catchUp: catchUpAnswer,
     noteAnswered,
   }
+}
+
+/**
+ * Rosters and team listings: small, and what hides a lost team, which every quick question waits for. Refused, they are
+ * read plainly after the catch-up's own second try, not up to 30 s later.
+ */
+function saysWhoMayRead(filter: SnapshotFilter): boolean {
+  return Array.isArray(filter.kinds) && filter.kinds.length > 0 && filter.kinds.every((kind) => MEMBERSHIP_KINDS.has(kind as number))
 }
 
 /** A filter as a question: its keys and its lists are sets on the relay, whatever order they are put in. */
