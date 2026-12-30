@@ -620,6 +620,34 @@ describe('what the copy holds of a team the person is out of leaves it (LEAFO-7)
     assert.deepEqual(copy.held({ kinds: [1851] })?.map((e) => e.id).sort(), [mine, open, front].map((e) => e.id).sort())
   })
 
+  it('drops a lost team’s listing and the reactions in it, which name no team, and keeps those of the person’s own', async () => {
+    const listings = ['lost', 'mine'].map((team) => event(30890, [['d', team]], 1_000))
+    const reactions = [lost, mine].map((to) => event(7, [['e', to.id]], 1_000))
+    const everything = [lost, mine, ...listings, ...reactions]
+    const copy = await copyHolding([{ kinds: [7, 1851, 30890] }], everything)
+    const relay = fakeRelay([mine, listings[1], reactions[1], ...relayNow.filter((e) => e.kind >= 39000)])
+    await catchUp().dropLostTeams(copy, { ...options(relay), member: ME })
+    const left = new Set(copy.held({})?.map((e) => e.id))
+    assert.deepEqual(everything.filter((e) => left.has(e.id)), [mine, listings[1], reactions[1]])
+  })
+
+  it('names a team another question had emptied before the refused comparison was made again', async () => {
+    const copy = await copyHolding([textOf(lost)], [lost])
+    const relay = fakeRelay(relayNow)
+    const { dropLostTeams } = catchUp()
+    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
+      'ids' in asked[0] ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: [], again: true })
+    copy.forget([lost.id])
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), member: ME }), { lost: ['lost'], again: false })
+  })
+
+  it('drops the text of a lost team the relay says nothing else about', async () => {
+    const copy = await copyHolding([textOf(lost)], [lost])
+    assert.deepEqual(await catchUp().dropLostTeams(copy, { ...options(fakeRelay([roster('lost', 'b'.repeat(64))])), member: ME }), { lost: ['lost'], again: false })
+    assert.deepEqual(copy.held({ kinds: [1851] }) ?? [], [])
+  })
+
   it('compares nothing by id for someone still in every team, or out of an open one only', async () => {
     const copy = await copyHolding([mine, open].map(textOf), [mine, open])
     const relay = fakeRelay(relayNow)

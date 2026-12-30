@@ -47,6 +47,7 @@ class Browser {
   whenStored = () => undefined as void
   /** The browser is closed while a release is being stored: from this file on, nothing more happens. */
   closedAt: string | null = null
+  private whenClosed = () => undefined as void
   stores = new Map<string, Map<string, Response>>()
   tabs = new Map<string, { url: string; at: string; runs: boolean; shows: string; reloads: number }>()
   private worker: { text: string; on: Record<string, Listener> } | null = null
@@ -60,7 +61,7 @@ class Browser {
       return {
         match: async (asked: string | { url: string }) => store.get(pathOf(asked))?.clone(),
         put: async (key: string, value: Response) => {
-          if (this.closedAt === key) return new Promise<void>(() => undefined)
+          if (this.closedAt === key) return this.whenClosed(), new Promise<void>(() => undefined)
           if (this.full && name.startsWith('kept-page:')) throw new DOMException('no room', 'QuotaExceededError')
           store.set(key, value)
         },
@@ -112,8 +113,10 @@ class Browser {
       addEventListener: (type: string, listener: Listener) => (on[type] = listener),
     }
     new Function('self', text)(scope)
+    const closed = new Promise<void>((reached) => (this.whenClosed = reached))
     const installed = this.fire(on, 'install').then(() => true, () => false)
-    if (this.closedAt) return settle()
+    // Not before the storing got there: a file's sum is taken on another thread, however long a busy machine needs.
+    if (this.closedAt) return closed.then(settle)
     if (!(await installed)) return
     this.whenStored()
     this.worker = { text, on }

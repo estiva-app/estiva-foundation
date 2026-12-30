@@ -80,6 +80,8 @@ const RELAY_HISTORY_CAP = 500
 */
 const KIND_ROSTER = 39002
 const KIND_TEAM = 39000
+/** What a team lists: names its team by `d`, never by `h`. */
+const KIND_LISTING = 30890
 
 /**
  * What the relay refused is not asked again sooner than this: it counts a person's allowance over 5 s, and a reopen's
@@ -93,6 +95,8 @@ interface Session {
   rosterChecks: Map<string, Promise<boolean | undefined>>
   /** When a roster that could not be read is asked again. */
   rosterAgainAt: Map<string, number>
+  /** The ids held of each team when a person's lost teams were first looked for. */
+  heldAtFirst: Map<string, Map<string, string[]>>
   records: CatchUpRecord[]
   speaks(relayUrl: string): boolean | Promise<boolean>
 }
@@ -160,41 +164,68 @@ const IDS_COMPARED = 500
  *
  * The relay decides what goes: it returns what the person may still read, such as a page they were named on. A team
  * open to the whole company is not compared, since leaving one takes nothing away.
- *
  */
 async function dropLostTeams(session: Session, copy: EventSnapshot, options: CatchUpFromCopyOptions): Promise<LostTeams> {
   await copy.ready
-  const byTeam = new Map<string, SignedEvent[]>()
-  for (const event of copy.held({}) ?? [])
-    for (const team of teamsOf({}, [event])) {
-      const held = byTeam.get(team)
-      if (held) held.push(event)
-      else byTeam.set(team, [event])
-    }
-  if (!byTeam.size || !options.member) return { lost: [], again: false }
+  const byTeam = heldByTeam(copy.held({}) ?? [])
+  if (!options.member) return { lost: [], again: false }
+  // What the first try found: a question of the reopen may drop a team's events before a refused try is made again.
+  const person = `${options.relayUrl} ${options.member}`
+  const first = session.heldAtFirst.get(person) ?? new Map([...byTeam].map(([team, events]) => [team, events.map(({ id }) => id)]))
+  session.heldAtFirst.set(person, first)
+  const all = [...new Set([...first.keys(), ...byTeam.keys()])]
+  if (!all.length) return { lost: [], again: false }
   const full: CatchUpFromCopyOptions = { ...options, quickSince: undefined, later: undefined }
-  const named = await rostersNaming(session, copy, [...byTeam.keys()], options.member, full)
+  const named = await rostersNaming(session, copy, all, options.member, full)
   let again = [...named.values()].includes(undefined)
-  const out = [...byTeam.keys()].filter((team) => named.get(team) === false)
+  const out = all.filter((team) => named.get(team) === false)
   if (!out.length) return { lost: [], again }
   const about = [{ kinds: [KIND_TEAM], '#d': out }]
   const teams = (await catchUpInFull(session, copy, about, full)) ?? (await askAndKeep(full, about))
   if (!teams.ok) return { lost: [], again: true }
   const closed = out.filter((team) => !newestOf(teams.events, KIND_TEAM, team)?.tags.some((tag) => tag[0] === 'public'))
-  const held = [...new Map(closed.flatMap((team) => byTeam.get(team)!).map((event) => [event.id, event])).values()]
-  const gone = new Set<string>()
+  const held = [...new Map(closed.flatMap((team) => byTeam.get(team) ?? []).map((event) => [event.id, event])).values()]
   for (let i = 0; i < held.length; i += IDS_COMPARED) {
     const compared = held.slice(i, i + IDS_COMPARED).map(({ id, created_at }) => ({ id, created_at }))
     const compare = () => options.reconcile({ ids: compared.map(({ id }) => id) }, compared)
     let outcome = await compare()
     if (!outcome.ok && /quota exceeded/.test(outcome.message)) outcome = await compare()
-    if (!outcome.ok) again = true
-    else {
-      copy.forget(outcome.have)
-      for (const id of outcome.have) gone.add(id)
-    }
+    if (outcome.ok) copy.forget(outcome.have)
+    else again = true
   }
-  return { lost: closed.filter((team) => byTeam.get(team)!.some((event) => gone.has(event.id))), again }
+  const left = new Set((copy.held({}) ?? []).map(({ id }) => id))
+  const lost = closed.filter((team) => first.get(team)?.some((id) => !left.has(id)))
+  // Each is named once.
+  for (const team of lost) first.delete(team)
+  return { lost, again }
+}
+
+/**
+ * The events held of each team: those that name it (`h`), and with them what names no team of its own: the team's
+ * listing (`d`), and an event about one of them (a reaction, by `e` or `a`).
+ */
+function heldByTeam(events: SignedEvent[]): Map<string, SignedEvent[]> {
+  const byTeam = new Map<string, SignedEvent[]>()
+  const teamsAt = new Map<string, string[]>()
+  const teamless: SignedEvent[] = []
+  for (const event of events) {
+    const teams = teamsOf({}, [event])
+    if (!teams.length) teamless.push(event)
+    for (const team of teams) {
+      if (!byTeam.has(team)) byTeam.set(team, [])
+      byTeam.get(team)!.push(event)
+    }
+    teamsAt.set(event.id, teams)
+    teamsAt.set(`${event.kind}:${event.pubkey}:${event.tags.find((tag) => tag[0] === 'd')?.[1] ?? ''}`, teams)
+  }
+  for (const event of teamless) {
+    const about = event.tags.flatMap(([name, value]) => {
+      if (name === 'e' || name === 'a') return teamsAt.get(value) ?? []
+      return name === 'd' && event.kind === KIND_LISTING ? [value] : []
+    })
+    for (const team of new Set(about)) byTeam.get(team)?.push(event)
+  }
+  return byTeam
 }
 
 /** The teams a question's answer belongs to: those it names, and those of the events the copy holds for it. */
@@ -268,7 +299,7 @@ export interface CopyCatchUp {
 }
 
 export function createCopyCatchUp(setup: CopyCatchUpSetup): CopyCatchUp {
-  const session: Session = { rosterChecks: new Map(), rosterAgainAt: new Map(), records: [], speaks: setup.speaksNip77 }
+  const session: Session = { rosterChecks: new Map(), rosterAgainAt: new Map(), heldAtFirst: new Map(), records: [], speaks: setup.speaksNip77 }
   return {
     catchUpFromCopy: (copy, filters, options) => catchUpFromCopy(session, copy, filters, options),
     dropLostTeams: (copy, options) => dropLostTeams(session, copy, options),

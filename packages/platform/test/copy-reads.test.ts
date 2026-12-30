@@ -322,6 +322,22 @@ test('the app is told once a page load of the teams the person is out of, and as
   assert.deepEqual(told, [['one'], ['two']])
 })
 
+test('another copy opened in the same page load has its lost teams dropped too', async () => {
+  const copies = [{ answer: () => [issue] }, { answer: () => [issue] }] as never[]
+  let opened = 0
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    copy: { toCatchUp: async () => copies[opened]!, isOpen: () => true, keep: () => {} },
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async (held: never) => ({ lost: [`lost-${copies.indexOf(held)}`], again: false }) } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  for (; opened < 2; opened += 1) {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+  }
+  assert.deepEqual(told, [['lost-0'], ['lost-1']])
+})
+
 test('another person’s copy open by the time the teams are known: the app is told nothing', async () => {
   let open = true
   const told: string[][] = []
