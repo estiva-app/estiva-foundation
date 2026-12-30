@@ -217,6 +217,8 @@ await copy.clear() // at sign-out
 
 `createCopyReads` brings a reopen's reads up to date from it (set as the
 relay's `catchUp`), and `copyFirst` asks one read of the copy once a page load.
+The first of those reads in a page load also drops what the copy holds of a private team the person is out of; the
+app forgets what else it kept of it in `lostTeams`.
 
 ### A screen as it was last seen
 
@@ -328,10 +330,11 @@ times `createCaughtUpAt` keeps on the device), and the full comparisons follow
 in the background through the app's `later`.
 
 ```ts
-import { createCaughtUpAt, createCopyCatchUp, createSocketReader, relaySpeaksNip77 } from '@estiva-app/platform'
+import { createCaughtUpAt, createCopyCatchUp, createSocketReader, createSpeaksNip77 } from '@estiva-app/platform'
 
 const caughtUpAt = createCaughtUpAt({ storageKey: 'ship.caughtUpAt', storage: () => localStorage })
-const copyCatchUp = createCopyCatchUp({ speaksNip77: async (url) => url === RELAY && relaySpeaksNip77(await info()) })
+const speaksNip77 = createSpeaksNip77({ relayUrl: () => RELAY, read: info, storageKey: 'ship.relaySpeaksNip77', storage: () => localStorage })
+const copyCatchUp = createCopyCatchUp({ speaksNip77 })
 const reader = createSocketReader({ getClient, currentPubkey, budget, httpBudget, pacing: SHIP_PACING })
 
 const answer = await copyCatchUp.catchUpFromCopy(copy, filters, {

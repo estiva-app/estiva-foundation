@@ -195,6 +195,7 @@ export {
   type CopyReadsSetup,
   type PlainRead,
 } from './copy-reads.js'
+export { createSpeaksNip77, type SpeaksNip77Options } from './speaks-nip77.js'
 export { allOrEach } from './copy-set.js'
 export {
   createErrorReporter,

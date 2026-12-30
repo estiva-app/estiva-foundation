@@ -79,15 +79,17 @@ const RELAY_HISTORY_CAP = 500
   still names the person. Every other question waits for its comparison, as before.
 */
 const KIND_ROSTER = 39002
+const KIND_TEAM = 39000
 
 /** What one app's catch-ups keep for its page load. */
 interface Session {
-  /** Each team's roster compared this page load, by relay, person and team: whether it still names them. */
-  rosterChecks: Map<string, Promise<boolean>>
+  /** Each team's roster compared this page load, by relay, person and team: whether it still names them, `undefined` when it could not be read. */
+  rosterChecks: Map<string, Promise<boolean | undefined>>
   records: CatchUpRecord[]
   speaks(relayUrl: string): boolean | Promise<boolean>
 }
 
+/** The teams whose roster names the person: one that could not be read counts as not naming them. */
 async function stillMember(
   session: Session,
   copy: EventSnapshot,
@@ -95,6 +97,18 @@ async function stillMember(
   member: string,
   options: CatchUpFromCopyOptions,
 ): Promise<Set<string>> {
+  const named = await rostersNaming(session, copy, teams, member, options)
+  return new Set(teams.filter((team) => named.get(team)))
+}
+
+/** Whether each team's roster names the person, compared once a page load; `undefined` for one that could not be read. */
+async function rostersNaming(
+  session: Session,
+  copy: EventSnapshot,
+  teams: string[],
+  member: string,
+  options: CatchUpFromCopyOptions,
+): Promise<Map<string, boolean | undefined>> {
   const { rosterChecks } = session
   const keyOf = (team: string) => `${options.relayUrl} ${member} ${team}`
   const unchecked = teams.filter((team) => !rosterChecks.has(keyOf(team)))
@@ -107,23 +121,73 @@ async function stillMember(
       }
       return answer
     })()
-    for (const team of unchecked)
-      rosterChecks.set(
-        keyOf(team),
-        compared.then(
-          (answer) =>
-            answer.ok &&
-            answer.events
-              .filter((event) => event.kind === KIND_ROSTER && event.tags.some((tag) => tag[0] === 'd' && tag[1] === team))
-              .sort(byRelayOrder)
-              .slice(0, 1)
-              .some((roster) => roster.tags.some((tag) => tag[0] === 'p' && tag[1] === member)),
-          () => false,
-        ),
+    for (const team of unchecked) {
+      const key = keyOf(team)
+      const check = compared.then(
+        (answer) => (answer.ok ? !!newestOf(answer.events, KIND_ROSTER, team)?.tags.some((tag) => tag[0] === 'p' && tag[1] === member) : undefined),
+        () => undefined,
       )
+      rosterChecks.set(key, check)
+      // Refused, or not reached: the next question asks again.
+      void check.then((named) => {
+        if (named === undefined && rosterChecks.get(key) === check) rosterChecks.delete(key)
+      })
+    }
   }
-  const named = await Promise.all(teams.map(async (team) => [team, await rosterChecks.get(keyOf(team))!] as const))
-  return new Set(named.filter(([, yes]) => yes).map(([team]) => team))
+  return new Map(await Promise.all(teams.map(async (team) => [team, await rosterChecks.get(keyOf(team))!] as const)))
+}
+
+/** The newest event of `kind` that is `team`'s own (`d`). */
+const newestOf = (events: SignedEvent[], kind: number, team: string): SignedEvent | undefined =>
+  events.filter((event) => event.kind === kind && event.tags.some((tag) => tag[0] === 'd' && tag[1] === team)).sort(byRelayOrder)[0]
+
+/** Events named in one comparison: as many ids as one filter fetches. */
+const IDS_COMPARED = 500
+
+/**
+ * What the copy holds of a team the person is out of, compared with the relay by its events' ids, whatever question
+ * brought each (LEAFO-7). A comparison of a question drops only what that question covers, and nobody asks a lost
+ * team's page again: its text stayed on the device, and its old link drew it before the relay had answered.
+ *
+ * The relay decides what goes: it returns what the person may still read, such as a page they were named on. A team
+ * open to the whole company is not compared, since leaving one takes nothing away.
+ *
+ * The teams something left for, or `null` when the relay could not say, to ask again.
+ */
+async function dropLostTeams(session: Session, copy: EventSnapshot, options: CatchUpFromCopyOptions): Promise<string[] | null> {
+  await copy.ready
+  const byTeam = new Map<string, SignedEvent[]>()
+  for (const event of copy.held({}) ?? [])
+    for (const team of teamsOf({}, [event])) {
+      const held = byTeam.get(team)
+      if (held) held.push(event)
+      else byTeam.set(team, [event])
+    }
+  if (!byTeam.size || !options.member) return []
+  const full: CatchUpFromCopyOptions = { ...options, quickSince: undefined, later: undefined }
+  const named = await rostersNaming(session, copy, [...byTeam.keys()], options.member, full)
+  const unread = [...named.values()].includes(undefined)
+  const out = [...byTeam.keys()].filter((team) => named.get(team) === false)
+  if (!out.length) return unread ? null : []
+  const about = [{ kinds: [KIND_TEAM], '#d': out }]
+  const teams = (await catchUpInFull(session, copy, about, full)) ?? (await askAndKeep(full, about))
+  if (!teams.ok) return null
+  const closed = out.filter((team) => !newestOf(teams.events, KIND_TEAM, team)?.tags.some((tag) => tag[0] === 'public'))
+  const held = [...new Map(closed.flatMap((team) => byTeam.get(team)!).map((event) => [event.id, event])).values()]
+  const gone = new Set<string>()
+  let refused = false
+  for (let i = 0; i < held.length; i += IDS_COMPARED) {
+    const compared = held.slice(i, i + IDS_COMPARED).map(({ id, created_at }) => ({ id, created_at }))
+    const compare = () => options.reconcile({ ids: compared.map(({ id }) => id) }, compared)
+    let outcome = await compare()
+    if (!outcome.ok && /quota exceeded/.test(outcome.message)) outcome = await compare()
+    if (!outcome.ok) refused = true
+    else {
+      copy.forget(outcome.have)
+      for (const id of outcome.have) gone.add(id)
+    }
+  }
+  return refused || unread ? null : closed.filter((team) => byTeam.get(team)!.some((event) => gone.has(event.id)))
 }
 
 /** The teams a question's answer belongs to: those it names, and those of the events the copy holds for it. */
@@ -182,6 +246,11 @@ export interface CopyCatchUp {
    * Otherwise the answer to all of `filters`: caught up where the copy holds enough, asked where it does not.
    */
   catchUpFromCopy(copy: EventSnapshot, filters: Record<string, unknown>[], options: CatchUpFromCopyOptions): Promise<Answer | null>
+  /**
+   * Drops what the copy holds of a team the person is out of, when the relay no longer returns it. The teams something
+   * left for, or `null` when the relay could not say.
+   */
+  dropLostTeams(copy: EventSnapshot, options: CatchUpFromCopyOptions): Promise<string[] | null>
   /** Every read caught up on this page, for a probe (Peek's `window.__catchUps()`). */
   catchUps(): CatchUpTally
 }
@@ -190,6 +259,7 @@ export function createCopyCatchUp(setup: CopyCatchUpSetup): CopyCatchUp {
   const session: Session = { rosterChecks: new Map(), records: [], speaks: setup.speaksNip77 }
   return {
     catchUpFromCopy: (copy, filters, options) => catchUpFromCopy(session, copy, filters, options),
+    dropLostTeams: (copy, options) => dropLostTeams(session, copy, options),
     catchUps() {
       const { records } = session
       const total = { reads: records.length, reconciled: 0, asked: 0, fetched: 0, dropped: 0, plain: 0 }

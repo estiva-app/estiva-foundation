@@ -58,7 +58,7 @@ function reads(engine: CopyCatchUp['catchUpFromCopy'], setup: Partial<Parameters
   const held = { answer: () => [issue] } as never
   const made = createCopyReads({
     copy: { toCatchUp: async () => held, isOpen: () => true, keep: (_filters, events) => void kept.push(events) },
-    catchUp: { catchUpFromCopy: engine } as CopyCatchUp,
+    catchUp: { catchUpFromCopy: engine, dropLostTeams: async () => [] } as unknown as CopyCatchUp,
     caughtUpAt: memory(),
     reader: () => readerThat(() => same),
     me: () => ME,
@@ -298,4 +298,32 @@ test('a set the copy holds in part answers each item it holds; a lone miss and a
   assert.deepEqual(await allOrEach(['a', 'lacked', 'b'], read, missed), { a: 'held', b: 'held' })
   await assert.rejects(allOrEach(['lacked'], read, missed), missed)
   await assert.rejects(allOrEach(['a', 'broken'], read, missed), /a bug/)
+})
+
+test('the app is told once a page load of the teams the person is out of, and asked again only when the relay could not say', async () => {
+  const said: (string[] | null)[] = [null, ['lost-team'], ['never-asked']]
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async () => said.shift()! } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  for (let read = 0; read < 4; read += 1) {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+  }
+  assert.deepEqual(told, [['lost-team']])
+  assert.equal(said.length, 1)
+})
+
+test('another person’s copy open by the time the teams are known: the app is told nothing', async () => {
+  let open = true
+  const told: string[][] = []
+  const { made } = reads(async () => whole, {
+    copy: { toCatchUp: async () => ({ answer: () => [issue] }) as never, isOpen: () => open, keep: () => {} },
+    catchUp: { catchUpFromCopy: async () => whole, dropLostTeams: async () => ((open = false), ['lost-team']) } as unknown as CopyCatchUp,
+    lostTeams: (teams) => void told.push(teams),
+  })
+  await made.catchUp(RELAY, [filter], async () => whole)
+  await settle()
+  assert.deepEqual(told, [])
 })
