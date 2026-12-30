@@ -3,7 +3,7 @@
  * lane, a catch-up on the open that first fills the copy, a list comparison that stands for a few seconds, and a set
  * the copy holds only in part.
  */
-import { test, beforeEach } from 'node:test'
+import { test, beforeEach, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SignedEvent } from '@estiva-app/protocol'
 import {
@@ -322,26 +322,63 @@ test('the app is told once a page load of the teams the person is out of, and as
   assert.deepEqual(told, [['one'], ['two']])
 })
 
-test('a comparison refused window after window is made again, and its question is downloaded whole only after 30 s of refusals', async (t) => {
+/** An engine that compares as the catch-up does: a refusal for the allowance is compared once more, then asked whole. */
+const comparing: CopyCatchUp['catchUpFromCopy'] = async (_copy, filters, options) => {
+  let outcome = await options.reconcile(filter, [])
+  if (!outcome.ok && /quota exceeded/.test(outcome.message)) outcome = await options.reconcile(filter, [])
+  return outcome.ok ? whole : options.ask(filters)
+}
+
+/** Reads beside another app that keeps the relay refusing until `answersAt`; the clock moves only by the waits. */
+function refusedReads(t: TestContext, copy: { answer(): unknown; isOpen(): boolean } = { answer: () => [issue], isOpen: () => true }) {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
-  const from = Date.now()
-  let relayAnswersAt = from + 12_000
-  let downloads = 0
-  const engine: CopyCatchUp['catchUpFromCopy'] = async (_copy, filters, options) => ((await options.reconcile(filter, [])).ok ? whole : options.ask(filters))
-  const { made } = reads(engine, {
-    reader: () => readerThat(() => (Date.now() < relayAnswersAt ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 2s' } : same)),
+  const relay = { answersAt: 0 }
+  const held = { answer: copy.answer } as never
+  const { made } = reads(comparing, {
+    copy: { toCatchUp: async () => held, isOpen: copy.isOpen, keep: () => {} },
+    reader: () => readerThat(() => (Date.now() < relay.answersAt ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 2s' } : same)),
     timers: { setTimeout: (run, ms) => (t.mock.timers.tick(ms), run()) },
   })
-  const ask = async () => (downloads++, whole)
+  const read = async () => {
+    const from = Date.now()
+    let downloads = 0
+    await made.catchUp(RELAY, [filter], async () => (downloads++, whole))
+    return { downloads, waited: Date.now() - from }
+  }
+  return { relay, read }
+}
 
-  assert.deepEqual(await made.catchUp(RELAY, [filter], ask), whole)
-  assert.equal(downloads, 0)
+test('a read on screen from the copy waits for the relay’s next window instead of downloading the whole question', async (t) => {
+  const { relay, read } = refusedReads(t)
+  relay.answersAt = Date.now() + 12_000
+  assert.deepEqual(await read(), { downloads: 0, waited: 12_000 })
+})
 
-  relayAnswersAt = Infinity
-  const refusedFrom = Date.now()
-  assert.deepEqual(await made.catchUp(RELAY, [filter], ask), whole)
-  assert.equal(downloads, 1)
-  assert.ok(Date.now() - refusedFrom >= 30_000)
+test('refused for 30 s, a read is downloaded whole, once', async (t) => {
+  const { relay, read } = refusedReads(t)
+  relay.answersAt = Infinity
+  assert.deepEqual(await read(), { downloads: 1, waited: 30_000 })
+})
+
+test('a view with nothing on screen yet does not wait out the refusals', async (t) => {
+  const { relay, read } = refusedReads(t, { answer: () => null, isOpen: () => true })
+  relay.answersAt = Infinity
+  assert.deepEqual(await read(), { downloads: 1, waited: 0 })
+})
+
+test('a question asked again on the same page, as when someone just commented, does not wait out the refusals', async (t) => {
+  const { relay, read } = refusedReads(t)
+  assert.deepEqual(await read(), { downloads: 0, waited: 0 })
+  relay.answersAt = Infinity
+  assert.deepEqual(await read(), { downloads: 1, waited: 0 })
+})
+
+test('signing out ends the wait', async (t) => {
+  let signedOutAt = Infinity
+  const { relay, read } = refusedReads(t, { answer: () => [issue], isOpen: () => Date.now() < signedOutAt })
+  relay.answersAt = Infinity
+  signedOutAt = Date.now() + 3_000
+  assert.equal((await read()).waited, 3_000)
 })
 
 test('the app stops drawing a team before the relay has compared its pages, and draws again what it still returns', async () => {
@@ -364,6 +401,42 @@ test('the app stops drawing a team before the relay has compared its pages, and 
   compared()
   await settle()
   assert.deepEqual(told, [['lost', 'named-on-a-page'], ['lost']])
+})
+
+test('who is in which team is read plainly after a refusal, not waited for, so a lost team is not drawn meanwhile', async () => {
+  let compared = 0
+  let downloads = 0
+  const rosters = { kinds: [39002], '#d': ['one'] }
+  const { made } = reads(async (_copy, filters, options) => ((await options.reconcile(rosters, [])).ok ? whole : options.ask(filters)), {
+    reader: () => readerThat(() => (compared++, { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 2s' })),
+    // A wait for the relay's next window would never end here.
+    timers: { setTimeout: () => assert.fail('waited') },
+  })
+  assert.deepEqual(await made.catchUp(RELAY, [rosters], async () => (downloads++, whole)), whole)
+  assert.deepEqual([compared, downloads], [1, 1])
+})
+
+test('a team hidden by a refused try is drawn again when the next try finds the person back in it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+  const told: string[][] = []
+  let tries = 0
+  const { made } = reads(async () => whole, {
+    catchUp: {
+      catchUpFromCopy: async () => whole,
+      dropLostTeams: async (_held: unknown, _options: unknown, tell: (teams: string[]) => void) => {
+        if (++tries > 1) return { lost: [], again: false }
+        tell(['back'])
+        return { lost: [], again: true }
+      },
+    } as unknown as CopyCatchUp,
+    outOfTeams: (teams) => void told.push(teams),
+  })
+  for (let read = 0; read < 2; read += 1) {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+    t.mock.timers.tick(5_000)
+  }
+  assert.deepEqual(told, [['back'], []])
 })
 
 test('a team already dropped stays undrawn when the rest is tried again', async (t) => {
