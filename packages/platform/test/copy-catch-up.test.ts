@@ -684,7 +684,10 @@ describe('what the copy holds of a team the person is out of leaves it (LEAFO-7)
     const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
       'ids' in asked[0] && refusals-- > 0 ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
 
-    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: [], again: true })
+    const out: string[][] = []
+    assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }, (teams) => void out.push(teams)), { lost: [], again: true })
+    // Refused to say which pages may be read, the relay has still said who is in the teams.
+    assert.deepEqual(out.map((teams) => [...teams].sort()), [['front', 'lost']])
     refusals = 1
     assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: ['lost'], again: false })
   })

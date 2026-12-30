@@ -322,6 +322,73 @@ test('the app is told once a page load of the teams the person is out of, and as
   assert.deepEqual(told, [['one'], ['two']])
 })
 
+test('a comparison refused window after window is made again, and its question is downloaded whole only after 30 s of refusals', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+  const from = Date.now()
+  let relayAnswersAt = from + 12_000
+  let downloads = 0
+  const engine: CopyCatchUp['catchUpFromCopy'] = async (_copy, filters, options) => ((await options.reconcile(filter, [])).ok ? whole : options.ask(filters))
+  const { made } = reads(engine, {
+    reader: () => readerThat(() => (Date.now() < relayAnswersAt ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 2s' } : same)),
+    timers: { setTimeout: (run, ms) => (t.mock.timers.tick(ms), run()) },
+  })
+  const ask = async () => (downloads++, whole)
+
+  assert.deepEqual(await made.catchUp(RELAY, [filter], ask), whole)
+  assert.equal(downloads, 0)
+
+  relayAnswersAt = Infinity
+  const refusedFrom = Date.now()
+  assert.deepEqual(await made.catchUp(RELAY, [filter], ask), whole)
+  assert.equal(downloads, 1)
+  assert.ok(Date.now() - refusedFrom >= 30_000)
+})
+
+test('the app stops drawing a team before the relay has compared its pages, and draws again what it still returns', async () => {
+  const told: string[][] = []
+  let compared = () => {}
+  const { made } = reads(async () => whole, {
+    catchUp: {
+      catchUpFromCopy: async () => whole,
+      dropLostTeams: async (_held: unknown, _options: unknown, out: (teams: string[]) => void) => {
+        out(['lost', 'named-on-a-page'])
+        await new Promise<void>((done) => (compared = done))
+        return { lost: ['lost'], again: false }
+      },
+    } as unknown as CopyCatchUp,
+    outOfTeams: (teams) => void told.push(teams),
+  })
+  await made.catchUp(RELAY, [filter], async () => whole)
+  await settle()
+  assert.deepEqual(told, [['lost', 'named-on-a-page']])
+  compared()
+  await settle()
+  assert.deepEqual(told, [['lost', 'named-on-a-page'], ['lost']])
+})
+
+test('a team already dropped stays undrawn when the rest is tried again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+  const told: string[][] = []
+  const tries = [{ out: ['one', 'two'], lost: ['one'], again: true }, { out: ['two'], lost: ['two'], again: false }]
+  const { made } = reads(async () => whole, {
+    catchUp: {
+      catchUpFromCopy: async () => whole,
+      dropLostTeams: async (_held: unknown, _options: unknown, tell: (teams: string[]) => void) => {
+        const { out, ...result } = tries.shift()!
+        tell(out)
+        return result
+      },
+    } as unknown as CopyCatchUp,
+    outOfTeams: (teams) => void told.push(teams),
+  })
+  for (let read = 0; read < 2; read += 1) {
+    await made.catchUp(RELAY, [filter], async () => whole)
+    await settle()
+    t.mock.timers.tick(5_000)
+  }
+  assert.deepEqual(told, [['one', 'two'], ['one', 'two'], ['one', 'two']])
+})
+
 test('another copy opened in the same page load has its lost teams dropped too', async () => {
   const copies = [{ answer: () => [issue] }, { answer: () => [issue] }] as never[]
   let opened = 0

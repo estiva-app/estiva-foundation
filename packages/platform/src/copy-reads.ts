@@ -16,13 +16,17 @@
 import type { SignedEvent } from '@estiva-app/protocol'
 import type { TimedOutcome } from './catch-up.js'
 import type { CaughtUpAt } from './caught-up-at.js'
-import { isList, quickable, ROSTERS_AGAIN_MS, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
+import { isList, quickable, ROSTERS_AGAIN_MS, type CatchUpFromCopyOptions, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
 import { askClock, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 import type { ReadLane } from './read-pacer.js'
 import type { LanedSocketReader } from './socket-reader.js'
 
 /** A question answered quickly on a reopen is compared in full this long after, in the background, by default. */
 export const COMPARE_AFTER_MS = 20_000
+
+/** How long a refused comparison is made again before its question is asked whole: six of the relay's 5 s windows. */
+export const REFUSED_WAIT_MS = 30_000
+const REFUSED_AGAIN_MS = 1_000
 
 /** The read over HTTP, not kept in the copy: what a catch-up asks for what is new and fetches by id. */
 export type PlainRead = (filters: Record<string, unknown>[]) => Promise<SignedEvent[]>
@@ -63,6 +67,11 @@ export interface CopyReadsSetup {
   speaksNip77?(relayUrl: string): boolean | Promise<boolean>
   /** What the copy held of these teams is gone, the person being out of them: the app forgets what else it kept of them. */
   lostTeams?(teams: string[]): void
+  /**
+   * The private teams whose roster no longer names the person, the whole list each time: the app draws nothing of theirs
+   * from the copy. Told before the relay has said what may still be read, which it can refuse to say for some seconds.
+   */
+  outOfTeams?(teams: string[]): void
   /** A full comparison after a quick answer changed what the screen drew: it reads again. */
   changedLater?(): void
   /** {@link COMPARE_AFTER_MS} by default. */
@@ -107,8 +116,9 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
 
   function compare(relayUrl: string, me: string, lane: ReadLane, filter: SnapshotFilter, held: readonly { id: string; created_at: number }[]): Promise<TimedOutcome> {
     const reader = setup.reader()
-    const once = (): Promise<TimedOutcome> =>
+    const ask = (): Promise<TimedOutcome> =>
       reader?.reconcile ? reader.reconcile(relayUrl, filter, held, me, { lane }) : Promise.resolve({ ok: false, reason: 'unsupported', message: 'no socket reader' })
+    const once = () => waitedOut(ask)
     if (!listStandsMs || !isList(filter)) return once()
     const now = Date.now()
     for (const [old, entry] of lists) if (entry.until <= now) lists.delete(old)
@@ -127,6 +137,20 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
       else forget()
     }, forget)
     return entry.outcome
+  }
+
+  /**
+   * A comparison refused for the person's allowance is made again in the relay's next window, and the one after, instead
+   * of the question being asked whole: that is megabytes, and what the relay just said to hold back (LEAFO-7). What the
+   * screen shows from the copy stays meanwhile. The reader waits out the pause itself before it sends.
+   */
+  async function waitedOut(ask: () => Promise<TimedOutcome>): Promise<TimedOutcome> {
+    const from = Date.now()
+    for (;;) {
+      const outcome = await ask()
+      if (outcome.ok || !/quota exceeded|socket paused/.test(outcome.message) || Date.now() - from >= REFUSED_WAIT_MS) return outcome
+      await new Promise<void>((done) => void timers.setTimeout(done, REFUSED_AGAIN_MS))
+    }
   }
 
   const canCompare = (relayUrl: string, me: string): boolean => {
@@ -164,25 +188,36 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   let checked: EventSnapshot | undefined
   /** When a read asks for them again, the relay having refused to say for every team. */
   let checkAgainAt = Infinity
+  /** The teams already dropped from it: a try made again finds only the rest. */
+  let gone: string[] = []
 
   /** Who is in which team is asked first, and what the copy holds of a team the person is out of goes (LEAFO-7). */
   async function dropLostTeams(relayUrl: string, held: EventSnapshot, ask: CopyAsk, me: string): Promise<void> {
     if (checked === held && Date.now() < checkAgainAt) return
+    if (checked !== held) gone = []
     checked = held
     checkAgainAt = Infinity
+    let told = false
+    const options: CatchUpFromCopyOptions = {
+      relayUrl,
+      reconcile: (filter, ids) => compare(relayUrl, me, 'click', filter, ids),
+      ask: (asking) => ask(asking, 'click'),
+      keep: (asked, events, at) => {
+        if (copy.isOpen(held)) copy.keep(asked, events, at)
+      },
+      member: me,
+    }
     const { lost, again } = await catchUp
-      .dropLostTeams(held, {
-        relayUrl,
-        reconcile: (filter, ids) => compare(relayUrl, me, 'click', filter, ids),
-        ask: (asking) => ask(asking, 'click'),
-        keep: (asked, events, at) => {
-          if (copy.isOpen(held)) copy.keep(asked, events, at)
-        },
-        member: me,
+      .dropLostTeams(held, options, (teams) => {
+        told = true
+        if (copy.isOpen(held)) setup.outOfTeams?.([...gone, ...teams])
       })
       .catch(() => ({ lost: [], again: true }))
     if (again && checked === held) checkAgainAt = Date.now() + ROSTERS_AGAIN_MS
+    if (checked === held) gone = [...gone, ...lost]
     if (lost.length && copy.isOpen(held)) setup.lostTeams?.(lost)
+    // What the relay still returns of the others, such as a page the person was named on, is drawn again.
+    if (told && !again && copy.isOpen(held)) setup.outOfTeams?.(gone)
   }
 
   async function caughtUp(
