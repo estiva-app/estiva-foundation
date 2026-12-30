@@ -435,4 +435,5 @@ export {
  * {@link filePathOf} writes reads back through {@link matchObjectUrl} as the
  * same file on every app's host.
  */
+export { followManifests, MANIFESTS_MAX_AGE_MS, type FollowManifestsOptions, type ManifestFollower } from './followManifests.js'
 export { fileLinkWordsOf, filePathOf, fileUrlOf, type FileLinkWords, type LinkManifest } from './fileLink.js'
