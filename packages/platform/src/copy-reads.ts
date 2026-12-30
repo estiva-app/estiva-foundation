@@ -16,7 +16,7 @@
 import type { SignedEvent } from '@estiva-app/protocol'
 import type { TimedOutcome } from './catch-up.js'
 import type { CaughtUpAt } from './caught-up-at.js'
-import { isList, quickable, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
+import { isList, quickable, ROSTERS_AGAIN_MS, type CopyCatchUp, type CopyCatchUpAnswer } from './copy-catch-up.js'
 import { askClock, type EventSnapshot, type SnapshotFilter } from './event-snapshot.js'
 import type { ReadLane } from './read-pacer.js'
 import type { LanedSocketReader } from './socket-reader.js'
@@ -141,6 +141,8 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
   async function compareAfter(relayUrl: string, held: EventSnapshot, filters: Record<string, unknown>[], ask: CopyAsk, me: string): Promise<void> {
     // Signed out since, or another person's copy open: nothing more is read for the one who left.
     if (!copy.isOpen(held)) return
+    // Refused while the screen was reading: nobody may read again before the tab closes.
+    if (canCompare(relayUrl, me)) void dropLostTeams(relayUrl, held, ask, me)
     const drawn = () => new Set((held.answer(filters as SnapshotFilter[]) ?? []).map((event) => event.id))
     const before = setup.changedLater ? drawn() : undefined
     // A socket paused for longer than a catch-up waits would send its packs' whole unions over HTTP (THE-15).
@@ -158,14 +160,17 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
     if (before && after.ok && (after.events.length !== before.size || after.events.some((event) => !before.has(event.id)))) setup.changedLater?.()
   }
 
-  /** The copy whose lost teams were dropped, or are being: once a page load, and again after the relay could not say. */
+  /** The copy whose lost teams were dropped, or are being: once a page load. */
   let checked: EventSnapshot | undefined
+  /** When a read asks for them again, the relay having refused to say for every team. */
+  let checkAgainAt = Infinity
 
   /** Who is in which team is asked first, and what the copy holds of a team the person is out of goes (LEAFO-7). */
   async function dropLostTeams(relayUrl: string, held: EventSnapshot, ask: CopyAsk, me: string): Promise<void> {
-    if (checked === held) return
+    if (checked === held && Date.now() < checkAgainAt) return
     checked = held
-    const lost = await catchUp
+    checkAgainAt = Infinity
+    const { lost, again } = await catchUp
       .dropLostTeams(held, {
         relayUrl,
         reconcile: (filter, ids) => compare(relayUrl, me, 'click', filter, ids),
@@ -175,9 +180,9 @@ export function createCopyReads(setup: CopyReadsSetup): CopyReads {
         },
         member: me,
       })
-      .catch(() => null)
-    if (lost === null && checked === held) checked = undefined
-    if (lost?.length && copy.isOpen(held)) setup.lostTeams?.(lost)
+      .catch(() => ({ lost: [], again: true }))
+    if (again && checked === held) checkAgainAt = Date.now() + ROSTERS_AGAIN_MS
+    if (lost.length && copy.isOpen(held)) setup.lostTeams?.(lost)
   }
 
   async function caughtUp(

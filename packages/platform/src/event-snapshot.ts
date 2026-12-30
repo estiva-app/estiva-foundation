@@ -1292,6 +1292,8 @@ export function createEventSnapshot(options: EventSnapshotOptions): EventSnapsho
     },
     forget(ids) {
       if (!loaded || closed) return
+      // Their questions are no longer answered whole: added back to the team, the person is asked them from the start.
+      forgetAnswersHolding(ids.flatMap((id) => events.get(id)?.event ?? []))
       for (const id of ids) drop(id)
       schedule()
     },
