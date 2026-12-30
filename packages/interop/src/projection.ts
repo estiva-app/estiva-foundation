@@ -2315,7 +2315,8 @@ async function withAbout(objects: readonly (ForeignObject | null | undefined)[],
  * containment, and the bare file's opener below — are the two that cannot ask
  * by kind.
  */
-const HANDLER_SWEEP_LIMIT = 100
+/** @internal followManifests.ts'. */
+export const HANDLER_SWEEP_LIMIT = 100
 
 /**
  * How many recommendations (`kind:31989`) a sweep asks for. One per author and
@@ -2361,8 +2362,12 @@ export function fromAddedApps<E extends { kind: number; pubkey: string; created_
   return apps && events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey))
 }
 
-/** The keys the newest workspace list in `events` holds as `app`, or null when there is no list. */
-function addedAppsOf(events: readonly { kind: number; created_at: number; tags: string[][] }[]): Set<string> | null {
+/**
+ * The keys the newest workspace list in `events` holds as `app`, or null when there is no list.
+ *
+ * @internal followManifests.ts'.
+ */
+export function addedAppsOf(events: readonly { kind: number; created_at: number; tags: string[][] }[]): Set<string> | null {
   const list = events.filter((e) => e.kind === ADDED_APPS_FILTER.kinds[0]).sort((a, b) => b.created_at - a.created_at)[0]
   return list ? new Set(list.tags.filter((t) => t[0] === 'member' && t[2] === 'app').map((t) => t[1])) : null
 }
@@ -2450,6 +2455,20 @@ async function handlerSweepOf(kind: number, limit: number, query: QueryFn, cache
  */
 export async function readAllManifests(query: QueryFn, cache?: ProjectionCache): Promise<readonly SignedEvent[]> {
   return (await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)).events
+}
+
+/**
+ * Empty `cache` and hand it the manifests just read, so every resolve after answers from them and none asks again.
+ * `answered` is the whole answer they came in: whether it was cut short is counted before the ones that do not count
+ * are left out, as {@link handlerSweepOf} counts it.
+ *
+ * @internal followManifests.ts'.
+ */
+export function holdManifests(cache: ProjectionCache, manifests: readonly SignedEvent[], answered: readonly SignedEvent[]): void {
+  cache.clear()
+  const held = answered.filter((e) => e.kind === KIND_HANDLER_INFORMATION).length
+  const sweep: HandlerSweep = { sweep: true, events: manifests, complete: held < HANDLER_SWEEP_LIMIT, listed: true }
+  cache.remember(`sweep:${KIND_HANDLER_INFORMATION}`, sweep, Date.now())
 }
 
 const newestFirst = (a: SignedEvent, b: SignedEvent) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)

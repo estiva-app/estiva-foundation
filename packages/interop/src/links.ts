@@ -80,6 +80,13 @@ export interface LinkReader {
   knownBlock(url: string): PartPointer | undefined
   /** Whether a link's answer has come back, naming something or nothing. */
   answered(url: string): boolean
+  /**
+   * Read every link by these manifests from now on: an app's changed, or one was added or removed ({@link followManifests}).
+   * They are what counts now, so an empty list is an answer: no app is left, and no link is read. Only a link they
+   * read differently is asked again, and it keeps its answer until the new one lands; a removed app's host is an app's
+   * no longer.
+   */
+  askAgain(manifests: readonly { tags: string[][] }[]): void
   /** Called each time an answer comes back, or a failed one may be asked again. Returns the unsubscribe. */
   changed(listener: () => void): () => void
   /** How many times {@link changed} has fired: a snapshot for `useSyncExternalStore`. */
@@ -125,6 +132,11 @@ export const MAX_LINKS_ASKED = 24
 
 const EVENT_ID = /^[0-9a-f]{64}$/i
 const RETRY_MS = 5000
+/** Links asked again for changed manifests, together and how long before the next ones: under half of what a relay lets one person ask. */
+const AGAIN_TOGETHER = 10
+const AGAIN_GAP_MS = 2000
+const AGAIN_RETRY_MAX_MS = 5 * 60_000
+const pause = (ms: number) => new Promise<void>((resolve) => void setTimeout(resolve, ms))
 
 const NADDR_PATH = /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/
 
@@ -206,17 +218,23 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
   const { query, retries = 3 } = options
   const origins = new Set<string>()
   let shapes: Promise<UrlPattern[]> | null = null
+  // Whether the manifests were handed in as what counts now (`askAgain`): then none is an answer, not a read that failed.
+  let handed = false
+  const declare = (found: readonly UrlPattern[]) => {
+    for (const shape of found) {
+      try {
+        origins.add(new URL(shape.pattern).origin)
+      } catch {
+        // A shape that is not a URL declares no host.
+      }
+    }
+  }
   const shapesOf = (): Promise<UrlPattern[]> => {
     if (shapes) return shapes
     const read = (options.manifests ?? (async () => (await askManifests([{ kinds: [KIND_APP_HANDLER], limit: 500 }], query)).manifests))().then((manifests) => {
       const found = manifests.flatMap((manifest) => urlPatternsOf(manifest))
-      for (const shape of found) {
-        try {
-          origins.add(new URL(shape.pattern).origin)
-        } catch {
-          // A shape that is not a URL declares no host.
-        }
-      }
+      // A read overtaken by `askAgain` declares nothing: its manifests may be a removed app's.
+      if (shapes === read) declare(found)
       return found
     })
     shapes = read
@@ -233,10 +251,18 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     return read
   }
 
-  const answer = async (url: string): Promise<LinkAnswer> => {
+  /** How the manifests read a link, before anything is asked: the same again is the same answer. */
+  const readBy = (url: string, shapes: UrlPattern[]) => JSON.stringify([openedAt(url, origins), matchObjectUrl(url, shapes)])
+
+  const answer = async (url: string): Promise<{ found: LinkAnswer; as: string }> => {
     const shapes = await shapesOf()
     // No manifest read yet is no answer: kept as one, the link would name nothing for the reader's life.
-    if (shapes.length === 0) throw new Error('No app manifest has been read yet.')
+    if (shapes.length === 0 && !handed) throw new Error('No app manifest has been read yet.')
+    const as = readBy(url, shapes)
+    return { found: await askedOf(url, shapes), as }
+  }
+
+  const askedOf = async (url: string, shapes: UrlPattern[]): Promise<LinkAnswer> => {
     const opened = openedAt(url, origins)
     if (opened === null) return { value: null }
     if (opened && 'thread' in opened) return { value: opened.thread }
@@ -267,6 +293,8 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
 
   const asked = new Map<string, Promise<LinkAnswer>>()
   const known = new Map<string, LinkAnswer>()
+  /** How each known link was read when it was answered. */
+  const knownAs = new Map<string, string>()
   const failures = new Map<string, number>()
   const listeners = new Set<() => void>()
   let answered = 0
@@ -275,17 +303,25 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     for (const listener of listeners) listener()
   }
 
+  // Moved on by `askAgain`: an answer read by the manifests before it is not kept.
+  let reading = 0
   const answerOf = (url: string): Promise<LinkAnswer> => {
     let pending = asked.get(url)
     if (!pending) {
+      const began = reading
       pending = answer(url).then(
-        (found) => {
+        ({ found, as }) => {
+          if (began !== reading) return answerOf(url)
           known.set(url, found)
+          knownAs.set(url, as)
           changed()
           return found
         },
         (error: unknown) => {
+          if (began !== reading) return answerOf(url)
           asked.delete(url)
+          // Asked again for changed manifests: its last answer stays, and `askAgain` asks once more.
+          if (known.has(url)) throw error
           const failed = failures.get(url) ?? 0
           failures.set(url, failed + 1)
           if (failed < retries) setTimeout(changed, RETRY_MS * 2 ** failed)
@@ -295,6 +331,19 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
       asked.set(url, pending)
     }
     return pending
+  }
+
+  /** Ask these answered links anew, a few at a time, and those that failed after a wait, until the manifests change again. */
+  const refresh = async (urls: readonly string[], mine: number, failed = 0): Promise<void> => {
+    const left: string[] = []
+    for (let at = 0; at < urls.length; at += AGAIN_TOGETHER) {
+      if (at > 0) await pause(AGAIN_GAP_MS)
+      if (mine !== reading) return
+      await Promise.all(urls.slice(at, at + AGAIN_TOGETHER).map((url) => answerOf(url).catch(() => void left.push(url))))
+    }
+    if (left.length === 0) return
+    await pause(Math.min(RETRY_MS * 2 ** failed, AGAIN_RETRY_MAX_MS))
+    if (mine === reading) await refresh(left, mine, failed + 1)
   }
 
   const knownValue: LinkResolver = (url) => known.get(url)?.value ?? undefined
@@ -314,6 +363,30 @@ export function linkReader(options: LinkReaderOptions): LinkReader {
     },
     knownBlock,
     answered: (url) => known.has(url),
+    askAgain(manifests) {
+      const now = manifests.flatMap((manifest) => urlPatternsOf(manifest))
+      shapes = Promise.resolve(now)
+      handed = true
+      origins.clear()
+      declare(now)
+      const mine = (reading += 1)
+      const out = [...asked.keys()].filter((url) => !known.has(url))
+      asked.clear()
+      failures.clear()
+      // Asked before, and never answered: whoever waits is answered by these.
+      for (const url of out) answerOf(url).catch(() => {})
+      const differ: string[] = []
+      for (const [url, answer] of [...known]) {
+        if (knownAs.get(url) === readBy(url, now)) asked.set(url, Promise.resolve(answer))
+        // Read by no app now, which takes no question: said at once.
+        else if (!openedAt(url, origins) && !matchObjectUrl(url, now)) void answerOf(url).catch(() => {})
+        else differ.push(url)
+      }
+      // The last links answered are the likeliest to be on screen.
+      void refresh(differ.reverse(), mine)
+      // The hosts may have changed for a link opened by its address alone.
+      changed()
+    },
     changed(listener) {
       listeners.add(listener)
       return () => {

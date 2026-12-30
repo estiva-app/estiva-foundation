@@ -6,6 +6,21 @@ how a declaration is read, is a MAJOR — in `0.x`, a MINOR — even when no
 TypeScript signature moved. A consumer upgrading must be able to tell whether
 manifests already published still mean what they meant.
 
+## 0.154.0 — 2026-12-30
+
+**An open app follows a changed manifest** (SPEC §2.1, §7; ANE-4). What an app held of the workspace's apps was believed
+for as long as its cache kept it, an hour in Peek, and its links' answers until a reload.
+
+- **Added**: `followManifests`, one per tab. It keeps one request open for `kind:31990`, the workspace's list
+  (`kind:13534`) and an app's deletion of its own manifest, reads the manifests again when one says the apps may have
+  changed, empties the caches it is given, hands them the new manifests, and says so once. A person joining redraws
+  nothing. A failed read, or one without the list, keeps what is held and is tried again. While the relay does not keep
+  the request open, it reads every five minutes.
+- **Added**: `LinkReader.askAgain(manifests)`: links are read by these from now on. Only a link they read differently is
+  asked again, a few at a time, keeping its answer until the new one lands; none left is an answer, and a removed app's
+  host is forgotten. A hand-written `LinkReader` needs the method.
+- **Manifest**: nothing new to declare. An app that takes its manifest back should tag the deletion `["k","31990"]`.
+
 ## 0.153.0 — 2026-12-27
 
 **A link of an app whose shape names no kind is read** (SPEC §7.7; ANE-3). `linkReader` asked the relay for such a link's id
