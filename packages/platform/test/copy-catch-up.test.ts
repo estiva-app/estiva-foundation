@@ -681,13 +681,18 @@ describe('what the copy holds of a team the person is out of leaves it (LEAFO-7)
     const relay = fakeRelay(relayNow)
     const { dropLostTeams } = catchUp()
     let refusals = 2
-    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> =>
-      'ids' in asked[0] && refusals-- > 0 ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
-
     const out: string[][] = []
+    let hiddenBefore: number | undefined
+    const reconcile = async (...asked: Parameters<typeof relay.reconcile>): Promise<ReconcileOutcome> => {
+      if ('ids' in asked[0]) hiddenBefore ??= out.length
+      return 'ids' in asked[0] && refusals-- > 0 ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded' } : relay.reconcile(...asked)
+    }
+
     assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }, (teams) => void out.push(teams)), { lost: [], again: true })
     // Refused to say which pages may be read, the relay has still said who is in the teams.
     assert.deepEqual(out.map((teams) => [...teams].sort()), [['front', 'lost']])
+    // And the app heard it before the first comparison of their pages, which can be refused for a while.
+    assert.equal(hiddenBefore, 1)
     refusals = 1
     assert.deepEqual(await dropLostTeams(copy, { ...options(relay), reconcile, member: ME }), { lost: ['lost'], again: false })
   })

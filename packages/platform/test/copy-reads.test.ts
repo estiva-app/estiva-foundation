@@ -330,11 +330,15 @@ const comparing: CopyCatchUp['catchUpFromCopy'] = async (_copy, filters, options
 }
 
 /** Reads beside another app that keeps the relay refusing until `answersAt`; the clock moves only by the waits. */
-function refusedReads(t: TestContext, copy: { answer(): unknown; isOpen(): boolean } = { answer: () => [issue], isOpen: () => true }) {
+function refusedReads(
+  t: TestContext,
+  copy: { answer(): unknown; isOpen(): boolean } = { answer: () => [issue], isOpen: () => true },
+  engine: CopyCatchUp['catchUpFromCopy'] = comparing,
+) {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
   const relay = { answersAt: 0 }
   const held = { answer: copy.answer } as never
-  const { made } = reads(comparing, {
+  const { made } = reads(engine, {
     copy: { toCatchUp: async () => held, isOpen: copy.isOpen, keep: () => {} },
     reader: () => readerThat(() => (Date.now() < relay.answersAt ? { ok: false, reason: 'refused', message: 'rate-limited: quota exceeded; retry in 2s' } : same)),
     timers: { setTimeout: (run, ms) => (t.mock.timers.tick(ms), run()) },
@@ -343,6 +347,8 @@ function refusedReads(t: TestContext, copy: { answer(): unknown; isOpen(): boole
     const from = Date.now()
     let downloads = 0
     await made.catchUp(RELAY, [filter], async () => (downloads++, whole))
+    // The comparison in the background, too.
+    await settle()
     return { downloads, waited: Date.now() - from }
   }
   return { relay, read }
@@ -358,6 +364,19 @@ test('refused for 30 s, a read is downloaded whole, once', async (t) => {
   const { relay, read } = refusedReads(t)
   relay.answersAt = Infinity
   assert.deepEqual(await read(), { downloads: 1, waited: 30_000 })
+})
+
+test('the comparison in the background after a quick answer waits out the refusals too, and downloads nothing', async (t) => {
+  // On screen or not: a background comparison keeps nobody waiting.
+  const copy = { answer: () => null, isOpen: () => true }
+  const { relay, read } = refusedReads(t, copy, async (held, filters, options) => {
+    if (!options.quickSince) return comparing(held, filters, options)
+    options.later?.(filters)
+    return whole
+  })
+  // Refused from the background comparison's start, 20 s after the quick answer, for 12 s.
+  relay.answersAt = Date.now() + 32_000
+  assert.deepEqual(await read(), { downloads: 0, waited: 32_000 })
 })
 
 test('a view with nothing on screen yet does not wait out the refusals', async (t) => {
