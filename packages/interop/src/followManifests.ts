@@ -27,6 +27,8 @@ const SETTLE_MS = 500
 /** Every open tab hears a change at once: each waits up to this much longer, so they do not all ask together. */
 const SPREAD_MS = 2000
 const RETRY_MS = 5000
+/** The longest a failed read, or a request the relay ended, waits: a removed app is to be gone within five minutes. */
+const RETRY_MAX_MS = 60_000
 
 export interface FollowManifestsOptions {
   /** Keep a request open on the app's one connection: `LiveRelay.subscribe`. */
@@ -85,11 +87,16 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
   let waiting: unknown
   let reading: Promise<void> | null = null
   let again = false
+  /** Heard while a read is out: judged once it lands, as what is held and listed now may be behind them. */
+  let meanwhile: SignedEvent[] = []
+  /** The app read something else than what is held here, so the next answer is handed on whatever it is. */
+  let unsure = false
 
   const take = (manifests: readonly SignedEvent[]) => {
     const next = new Map(manifests.map((manifest) => [manifest.id, manifest]))
     const first = held === null
-    if (!first && sameKeys(new Set(held!.keys()), new Set(next.keys()))) return
+    if (!first && !unsure && sameKeys(new Set(held!.keys()), new Set(next.keys()))) return
+    unsure = false
     held = next
     if (first) return
     options.changed(manifests)
@@ -101,7 +108,7 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
     if (stopped) return
     // Without the list nothing is known of any app: what is shown stays, and it is asked again.
     if (!listed) throw new Error('The relay answered without the list of the workspace’s apps.')
-    const differ = held === null || !sameKeys(new Set(held.keys()), new Set(manifests.map((manifest) => manifest.id)))
+    const differ = unsure || held === null || !sameKeys(new Set(held.keys()), new Set(manifests.map((manifest) => manifest.id)))
     if (differ) for (const cache of options.caches) holdManifests(cache, manifests, answered)
     apps = addedAppsOf(answered)
     for (const id of answering) {
@@ -128,10 +135,13 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
     reading = read()
       .catch(() => {
         failures += 1
-        soon(Math.min(retryMs * 2 ** (failures - 1), maxAgeMs))
+        soon(Math.min(retryMs * 2 ** (failures - 1), RETRY_MAX_MS))
       })
       .finally(() => {
         reading = null
+        const events = meanwhile
+        meanwhile = []
+        for (const event of events) hear(event)
         if (!again || stopped) return
         again = false
         soon(settleMs)
@@ -149,7 +159,9 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
 
   const hear = (event: SignedEvent) => {
     if (stopped || done.has(event.id) || due.has(event.id)) return
-    if (event.kind === KIND_MANIFEST && held?.has(event.id)) return
+    if (reading) return void meanwhile.push(event)
+    // Any member may publish a manifest; one by a key the list does not hold counts for nothing, and adding the key is heard as the list.
+    if (event.kind === KIND_MANIFEST && (held?.has(event.id) || (apps && !apps.has(event.pubkey)))) return
     if (event.kind === KIND_LIST) {
       const now = addedAppsOf([event])
       // The list is everyone's: it changes when a person joins too.
@@ -163,8 +175,7 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
       if (held && !ours) return
     }
     due.add(event.id)
-    if (reading) again = true
-    else soon(settleMs + Math.random() * spreadMs)
+    soon(settleMs + Math.random() * spreadMs)
   }
 
   const since = Math.floor(Date.now() / 1000) - CLOCK_WINDOW_S
@@ -173,6 +184,8 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
   let refusals = 0
   const listen = () => {
     if (stopped) return
+    // A connection keeps a request the relay ended, and sends it again when it reconnects.
+    sub?.close()
     sub = options.subscribe(
       [
         { kinds: [KIND_MANIFEST, KIND_LIST], since },
@@ -189,7 +202,7 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
           open = false
           refusals += 1
           clearTimeout(reopening)
-          reopening = setTimeout(listen, Math.min(retryMs * 2 ** (refusals - 1), maxAgeMs))
+          reopening = setTimeout(listen, Math.min(retryMs * 2 ** (refusals - 1), RETRY_MAX_MS))
         },
       },
     )
@@ -202,13 +215,11 @@ export function followManifests(options: FollowManifestsOptions): ManifestFollow
   return {
     heard(manifests) {
       if (stopped || manifests.length === 0) return
-      const first = held === null
-      const next = new Set(manifests.map((manifest) => manifest.id))
-      if (!first && !sameKeys(new Set(held!.keys()), next)) {
-        // Read by the app's own cache, so that one is new already; the rest of what it holds is not.
-        for (const cache of options.caches) holdManifests(cache, manifests, manifests)
-      }
-      take(manifests)
+      if (held === null) return take(manifests)
+      if (sameKeys(new Set(held.keys()), new Set(manifests.map((manifest) => manifest.id)))) return
+      // Newer than what is held here, or a read that was asked before it: only the relay can say.
+      unsure = true
+      void check()
     },
     check,
     stop() {

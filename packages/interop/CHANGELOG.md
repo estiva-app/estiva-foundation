@@ -17,8 +17,8 @@ for as long as its cache kept it, an hour in Peek, and its links' answers until 
   nothing. A failed read, or one without the list, keeps what is held and is tried again. While the relay does not keep
   the request open, it reads every five minutes.
 - **Added**: `LinkReader.askAgain(manifests)`: links are read by these from now on. Only a link they read differently is
-  asked again, keeping its answer until the new one lands; none left is an answer, and a removed app's host is
-  forgotten. A hand-written `LinkReader` needs the method.
+  asked again, a few at a time, keeping its answer until the new one lands; none left is an answer, and a removed app's
+  host is forgotten. A hand-written `LinkReader` needs the method.
 - **Manifest**: nothing new to declare. An app that takes its manifest back should tag the deletion `["k","31990"]`.
 
 ## 0.153.0 — 2026-12-27

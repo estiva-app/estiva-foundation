@@ -496,7 +496,7 @@ function splitUrl(raw: string): {
   /** A fragment that is not a route — `block-<id>` — as written; '' when none. */
   hash: string
 } | null {
-  const match = /^(https?):\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(raw.trim())
+  const match = /^(https?):\/\/([^/?#]+)((?:\/[^?#]*)?)(?:\?([^#]*))?(?:#(.*))?$/i.exec(raw.trim())
   if (!match) return null
   const [, scheme, host, path, search, fragment] = match
 
